@@ -251,7 +251,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
     const showOpt = editing || !!ex[it.id];   // ค่าปกติซ่อนไว้ — แตะชื่อเพื่อกาง
     const onSel = (k, x) => (editing ? saveDef(it, { loc: "def_for_loc", paid: "def_paid_from" }[k], x) : (setD(it.id, k, x), commit(it, { [k]: x })));
     return (
-      <div key={it.id} className={"qi" + (pend ? " pend" : "") + (busy[it.id] ? " busy" : "")}>
+      <div key={it.id} className={"qi" + (pend ? " pend" : "") + (busy[it.id] ? " busy" : "") + (single(it.id) ? " has" : "") + (showOpt ? " open" : "")}>
         <div className="qn" role="button" aria-expanded={showOpt} onClick={() => !editing && setEx((x) => ({ ...x, [it.id]: !x[it.id] }))}>
           {editing ? <input className="qrename" aria-label="ชื่อสินค้า" value={draft[it.id]?.nm ?? it.name}
               onClick={(e) => e.stopPropagation()} onChange={(e) => setD(it.id, "nm", e.target.value)}

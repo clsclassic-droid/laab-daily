@@ -68,6 +68,11 @@
   .qr{padding:2px 0 8px 14px;background:#faf9f6}
   .qi{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;padding:2px 12px;margin:0 0 4px;background:var(--card);border-radius:10px;box-shadow:0 1px 0 #eee}
   .qi.pend{background:#fff4e5;outline:1px solid #f0a040} .qi.busy{opacity:.6}
+  /* แถวไม่มีกรอบ (29 พ.ย.): เส้นบางคั่น · กรอกแล้วพื้นเหลืองอ่อน · กางแถวแล้วเป็นการ์ดขาวมีขอบ */
+  .qi:not(.st){margin:0;border-radius:0;box-shadow:none;background:transparent;border-bottom:1px solid #e8e3d8}
+  .qi:not(.st).has{background:#fff8dc}
+  .qi:not(.st).open{background:#fff;border-radius:10px;box-shadow:0 0 0 1px #d8d2c4;border-bottom-color:transparent;margin:4px 0}
+  .qi:not(.st).pend{background:#fff4e5}
   .qn{flex:1 1 0;min-width:84px;order:1;cursor:pointer;min-height:40px;display:flex;align-items:center;flex-wrap:nowrap;gap:0 6px;overflow:hidden}.qn b{font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.qn small{display:none;color:var(--muted);font-size:14px;margin-left:0;white-space:nowrap}.qn[aria-expanded=true]{flex-wrap:wrap}.qn[aria-expanded=true] b{white-space:normal}.qn[aria-expanded=true] small{display:block;flex-basis:100%;order:3;margin-top:-6px}
   .qdot{color:#e0a000;font-size:12px} .qmore{color:var(--muted);font-size:18px;padding:0 6px;margin-left:auto}
   .qopt{order:3;flex:1 1 100%;display:flex;align-items:center;flex-wrap:wrap;gap:0 14px;padding:2px 0 6px;border-top:1px dashed var(--line)}
