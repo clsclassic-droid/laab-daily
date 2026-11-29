@@ -1230,7 +1230,7 @@ function ItemsTab({ data, reload, setMsg }) {
 /* ── เมนู คชจ.คงที่ (28 พ.ย. 2569 บอสหนึ่ง "แก้เลย" เฟส 1): ค่าเช่า ไฟ น้ำ POS อินเทอร์เน็ต กรอกรายเดือนทุกร้าน
    เขียนลงตาราง monthly_expenses เหมือนหน้าร้าน · ไม่ลงสมุดบัญชีที่นี่ (หน้าร้านกด "ปิดยอด" ตามเดิม) · ที่ปิดยอดแล้วแก้ไม่ได้ที่นี่ ──
    เฟส 2 (ยังไม่ทำ): ค่าแรง/ข้าวพนักงาน ดึงจากเช็คชื่อรายวัน */
-const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่าบริการเครื่อง POS"], ["6320", "ค่าอินเทอร์เน็ต/โทรศัพท์"]];
+const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่า POS"], ["6320", "ค่าเน็ต/โทรศัพท์"]];
 const FIXED_METHODS = [["cash", "สด"], ["transfer", "โอน"]];
 
 /* หน้าตา (29 พ.ย. 2569 บอสหนึ่ง "แก้เลย"): iPad/คอม = ตารางประเภท × ร้าน · มือถือ = ปุ่มเลือกร้านทีละร้าน
@@ -1314,7 +1314,7 @@ function FixedTab({ date, setMsg }) {
     return (
       <span className="fxc">
         <input className="num" inputMode="decimal" disabled={locked || busy} value={shown}
-          placeholder={pv && A(pv.amount) > 0 ? `เดือนก่อน ${fmt(pv.amount)}` : "0"}
+          placeholder={pv && A(pv.amount) > 0 ? `${wide ? "ก่อน" : "เดือนก่อน"} ${fmt(pv.amount)}` : "0"}
           onChange={(ev) => setDraft((d) => ({ ...d, [key]: ev.target.value.replace(/[^0-9.]/g, "") }))}
           onBlur={() => onBlur(e, code)} />
         <span className="fxm">
