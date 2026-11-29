@@ -1233,80 +1233,131 @@ function ItemsTab({ data, reload, setMsg }) {
 const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่าบริการเครื่อง POS"], ["6320", "ค่าอินเทอร์เน็ต/โทรศัพท์"]];
 const FIXED_METHODS = [["cash", "สด"], ["transfer", "โอน"]];
 
+/* หน้าตา (29 พ.ย. 2569 บอสหนึ่ง "แก้เลย"): iPad/คอม = ตารางประเภท × ร้าน · มือถือ = ปุ่มเลือกร้านทีละร้าน
+   ช่องว่างโชว์ยอดเดือนก่อนจางๆ · ปุ่ม "ใช้ยอดเดือนก่อน" เติมช่องที่ยังว่าง · สด/โอน แตะป้ายใต้ตัวเลข · กรอกแล้วมี ✓ */
+const FIXED_ENTS = [["LS", "ร้านลาบ"], ["NS", "ก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
+const prevPeriod = (p) => { const [y, m] = p.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
+
 function FixedTab({ date, setMsg }) {
-  const period = date.slice(0, 7);
-  const [accs, setAccs] = useState(null), [rows, setRows] = useState(null), [err, setErr] = useState("");
+  const period = date.slice(0, 7), pPeriod = prevPeriod(period);
+  const [accs, setAccs] = useState(null), [rows, setRows] = useState(null), [prev, setPrev] = useState([]), [err, setErr] = useState("");
   const [draft, setDraft] = useState({}), [busy, setBusy] = useState(false);
+  const [wide, setWide] = useState(() => window.innerWidth >= 720), [ent, setEnt] = useState("LS");
+  useEffect(() => { const f = () => setWide(window.innerWidth >= 720); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   const load = useCallback(async () => {
     setErr("");
     try {
-      const codes = ENT_ORDER.flatMap(([e]) => FIXED_BASE.map(([b]) => `${b}-${e}`));
-      const [a, r] = await Promise.all([
+      const codes = FIXED_ENTS.flatMap(([e]) => FIXED_BASE.map(([b]) => `${b}-${e}`));
+      const cols = "id,entity,account_code,amount,payment_method,is_closed";
+      const [a, r, pr] = await Promise.all([
         fetchAll("accounts", "code,name,entity", (q) => q.in("code", codes), "code"),
-        fetchAll("monthly_expenses", "id,entity,account_code,amount,payment_method,is_closed", (q) => q.eq("period", period)),
+        fetchAll("monthly_expenses", cols, (q) => q.eq("period", period)),
+        fetchAll("monthly_expenses", cols, (q) => q.eq("period", pPeriod)),
       ]);
-      setAccs(a); setRows(r); setDraft({});
+      setAccs(a); setRows(r); setPrev(pr); setDraft({});
     } catch (e) { setErr(errText(e)); }
-  }, [period]);
+  }, [period, pPeriod]);
   useEffect(() => { load(); }, [load]);
 
   const rowMap = useMemo(() => Object.fromEntries((rows || []).map((r) => [`${r.entity}|${r.account_code}`, r])), [rows]);
-  // บันทึกหนึ่งช่อง: มีแถวอยู่แล้ว → แก้ยอด/วิธีจ่าย · ยังไม่มี → เพิ่มแถวใหม่ (ค่าเริ่มต้น สด, ไม่มีใบกำกับ)
-  const persist = async (ent, code, patch) => {
-    const key = `${ent}|${code}`, cur = rowMap[key];
+  const prevMap = useMemo(() => Object.fromEntries(prev.map((r) => [`${r.entity}|${r.account_code}`, r])), [prev]);
+  const has = useMemo(() => new Set((accs || []).map((a) => a.code)), [accs]);
+
+  // บันทึกหนึ่งช่อง: มีแถวแล้ว → แก้ · ยังไม่มี → เพิ่ม (ค่าเริ่ม สด, ไม่มีใบกำกับ)
+  const persist = async (e, code, patch) => {
+    const cur = rowMap[`${e}|${code}`];
     if (cur && cur.is_closed) return;
     setBusy(true);
     try {
       const now = new Date().toISOString();
-      if (cur) chk(await supabase.from("monthly_expenses").update({ ...patch, updated_at: now }).eq("entity", ent).eq("period", period).eq("account_code", code));
-      else chk(await supabase.from("monthly_expenses").insert({
-        entity: ent, period, account_code: code, amount: patch.amount ?? 0, payment_method: patch.payment_method || "cash",
-        has_tax_invoice: false, is_closed: false, updated_at: now }));
+      if (cur) chk(await supabase.from("monthly_expenses").update({ ...patch, updated_at: now }).eq("entity", e).eq("period", period).eq("account_code", code));
+      else chk(await supabase.from("monthly_expenses").insert({ entity: e, period, account_code: code, amount: patch.amount ?? 0,
+        payment_method: patch.payment_method || "cash", has_tax_invoice: false, is_closed: false, updated_at: now }));
       setMsg("บันทึกแล้ว");
       await load();
-    } catch (e) { setErr(errText(e)); }
+    } catch (x) { setErr(errText(x)); }
     setBusy(false);
   };
-  const onAmountBlur = (ent, code) => {
-    const key = `${ent}|${code}`, raw = draft[key], cur = rowMap[key];
+  const onBlur = (e, code) => {
+    const key = `${e}|${code}`, raw = draft[key], cur = rowMap[key];
     if (raw === undefined) return;
     if (!cur && String(raw).trim() === "") { setDraft((d) => { const n = { ...d }; delete n[key]; return n; }); return; }
-    persist(ent, code, { amount: A(raw) });
+    if (cur && A(raw) === A(cur.amount)) { setDraft((d) => { const n = { ...d }; delete n[key]; return n; }); return; }
+    persist(e, code, { amount: A(raw) });
+  };
+  // ใช้ยอดเดือนก่อน: เติมเฉพาะช่องที่ยังไม่มีแถว (ไม่ทับที่กรอกแล้ว) · onlyEnt = เฉพาะร้านนั้น (มือถือ)
+  const copyPrev = async (onlyEnt) => {
+    const now = new Date().toISOString();
+    const add = prev.filter((p) => A(p.amount) > 0 && has.has(p.account_code) && !rowMap[`${p.entity}|${p.account_code}`] && (!onlyEnt || p.entity === onlyEnt))
+      .map((p) => ({ entity: p.entity, period, account_code: p.account_code, amount: A(p.amount), payment_method: p.payment_method || "cash",
+        has_tax_invoice: false, is_closed: false, updated_at: now }));
+    if (!add.length) return setMsg("ไม่มีช่องว่างที่เดือนก่อนมียอด");
+    setBusy(true);
+    try { chk(await supabase.from("monthly_expenses").insert(add)); setMsg(`เติมยอดเดือนก่อน ${add.length} ช่อง`); await load(); }
+    catch (x) { setErr(errText(x)); }
+    setBusy(false);
   };
 
   if (!rows || !accs) return err ? <p className="red pad">{err}</p> : <p className="muted pad">กำลังโหลด…</p>;
-  const accByCode = Object.fromEntries(accs.map((a) => [a.code, a]));
-  const lockedAny = rows.some((r) => r.is_closed);
+  const codeOf = (e, b) => `${b}-${e}`;
+  const entTotal = (e) => r2(FIXED_BASE.reduce((s, [b]) => s + A(rowMap[`${e}|${codeOf(e, b)}`]?.amount), 0));
+  const entDone = (e) => FIXED_BASE.every(([b]) => !has.has(codeOf(e, b)) || A(rowMap[`${e}|${codeOf(e, b)}`]?.amount) > 0);
+  const grand = r2(FIXED_ENTS.reduce((s, [e]) => s + entTotal(e), 0));
+  const canCopy = (onlyEnt) => prev.some((p) => A(p.amount) > 0 && has.has(p.account_code) && !rowMap[`${p.entity}|${p.account_code}`] && (!onlyEnt || p.entity === onlyEnt));
+
+  const cell = (e, b) => {   // เรียกเป็นฟังก์ชัน ไม่ใช่คอมโพเนนต์ กันช่องหลุดโฟกัสตอนพิมพ์
+    const code = codeOf(e, b), key = `${e}|${code}`;
+    if (!has.has(code)) return <span className="muted">—</span>;
+    const cur = rowMap[key], pv = prevMap[key], locked = !!(cur && cur.is_closed), filled = A(cur?.amount) > 0;
+    const shown = draft[key] !== undefined ? draft[key] : cur ? String(cur.amount) : "";
+    const method = cur ? cur.payment_method : "cash";
+    return (
+      <span className="fxc">
+        <input className="num" inputMode="decimal" disabled={locked || busy} value={shown}
+          placeholder={pv && A(pv.amount) > 0 ? `เดือนก่อน ${fmt(pv.amount)}` : "0"}
+          onChange={(ev) => setDraft((d) => ({ ...d, [key]: ev.target.value.replace(/[^0-9.]/g, "") }))}
+          onBlur={() => onBlur(e, code)} />
+        <span className="fxm">
+          {filled && <span className="fxok">✓</span>}
+          {filled && <button type="button" className={"fxpay" + (method === "transfer" ? " on" : "")} disabled={locked || busy}
+            onClick={() => persist(e, code, { payment_method: method === "transfer" ? "cash" : "transfer" })}>{method === "transfer" ? "โอน" : "สด"}</button>}
+          {locked && <span className="small muted">ปิดยอดแล้ว</span>}
+        </span>
+      </span>);
+  };
+
   return (
-    <div className="card">
-      <div className="bar"><h2 style={{ margin: 0 }}>คชจ.คงที่ เดือน {period}</h2><span className="muted small" style={{ marginLeft: "auto" }}>กรอกยอดรายเดือน · หน้าร้านกด "ปิดยอด" เพื่อลงสมุดบัญชี</span></div>
+    <div className="card fx">
+      <div className="bar"><h2 style={{ margin: 0 }}>คชจ.คงที่ เดือน {period}</h2>
+        <span className="muted small" style={{ marginLeft: "auto" }}>รวมทุกร้าน <b>{fmt(grand, 2)}</b> บาท</span></div>
+      <p className="small muted" style={{ margin: "4px 0 10px" }}>กรอกแล้วกดออกจากช่อง = บันทึก · ป้าย สด/โอน แตะเพื่อสลับ · หน้าร้านกด "ปิดยอด" เพื่อลงสมุดบัญชี</p>
       {err && <p className="red">{err}</p>}
-      {lockedAny && <p className="small muted">บางช่องปิดยอดแล้ว แก้ได้ที่หน้าร้านนั้น (เปิดแก้ไขก่อน)</p>}
-      {ENT_ORDER.map(([ent, entName]) => {
-        const list = FIXED_BASE.map(([b, label]) => ({ code: `${b}-${ent}`, label })).filter((x) => accByCode[x.code]);
-        if (!list.length) return null;
-        const total = r2(list.reduce((s, x) => s + A(rowMap[`${ent}|${x.code}`]?.amount), 0));
-        return (
-          <div key={ent} style={{ marginTop: 12 }}>
-            <div className="bar"><h2 style={{ margin: 0, fontSize: "1.05em" }}>{entName}</h2><span className="muted small" style={{ marginLeft: "auto" }}>รวม {fmt(total, 2)} บาท</span></div>
-            {list.map((x) => {
-              const key = `${ent}|${x.code}`, cur = rowMap[key], locked = !!(cur && cur.is_closed);
-              const shown = draft[key] !== undefined ? draft[key] : cur ? String(cur.amount) : "";
-              return (
-                <div className="row" key={key} style={{ alignItems: "center" }}>
-                  <span style={{ flex: "1 1 180px" }}>{x.label} <span className="small muted">{x.code}</span></span>
-                  <input className="num" inputMode="decimal" placeholder="0" disabled={locked || busy} value={shown} style={{ width: 120 }}
-                    onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value.replace(/[^0-9.]/g, "") }))}
-                    onBlur={() => onAmountBlur(ent, x.code)} />
-                  <select disabled={locked || busy} value={cur ? cur.payment_method : "cash"}
-                    onChange={(e) => persist(ent, x.code, { payment_method: e.target.value })}>
-                    {FIXED_METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                  {locked && <span className="small muted">ปิดยอดแล้ว</span>}
-                </div>);
-            })}
-          </div>);
-      })}
+      {wide ? (
+        <>
+          <table className="fxt">
+            <thead><tr><th></th>{FIXED_ENTS.map(([e, n]) => <th key={e}>{n}{entDone(e) ? " ✓" : ""}</th>)}</tr></thead>
+            <tbody>
+              {FIXED_BASE.map(([b, label]) => (
+                <tr key={b}><th>{label}</th>{FIXED_ENTS.map(([e]) => <td key={e}>{cell(e, b)}</td>)}</tr>))}
+              <tr className="fxsum"><th>รวม</th>{FIXED_ENTS.map(([e]) => <td key={e}>{fmt(entTotal(e), 2)}</td>)}</tr>
+            </tbody>
+          </table>
+          <button type="button" className="ghost sm" style={{ marginTop: 12 }} disabled={busy || !canCopy()} onClick={() => copyPrev()}>
+            ใช้ยอดเดือนก่อน (เติมช่องที่ยังว่าง ทุกร้าน)</button>
+        </>
+      ) : (
+        <>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {FIXED_ENTS.map(([e, n]) => <button key={e} type="button" className={"chip" + (ent === e ? " on" : "")} onClick={() => setEnt(e)}>{n}{entDone(e) ? " ✓" : ""}</button>)}
+          </div>
+          <div className="bar" style={{ marginTop: 12 }}><b>{FIXED_ENTS.find(([e]) => e === ent)[1]}</b>
+            <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(entTotal(ent), 2)}</b></span></div>
+          {FIXED_BASE.map(([b, label]) => (
+            <div className="fxr" key={b}><span>{label}</span>{cell(ent, b)}</div>))}
+          <button type="button" className="ghost sm" style={{ marginTop: 12, width: "100%" }} disabled={busy || !canCopy(ent)} onClick={() => copyPrev(ent)}>
+            ใช้ยอดเดือนก่อน (ร้านนี้)</button>
+        </>
+      )}
     </div>
   );
 }
