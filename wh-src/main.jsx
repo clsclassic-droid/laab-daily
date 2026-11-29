@@ -151,7 +151,10 @@ const entFor = (loc, paid, ent) => (noEnt(paid) ? null : LOC_ENT[loc] || ent || 
 function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   const [draft, setDraft] = useState({}), [open, setOpen] = useState({}), [editCat, setEditCat] = useState(""), [q, setQ] = useState(""), [ex, setEx] = useState({});
   const [busy, setBusy] = useState({}), [err, setErr] = useState("");
-  const [um, setUm] = useState({});   // item_id → true = กรอกเป็นหน่วยซื้อ (ลัง/แพ็ค/หิ้ว) · false = หน่วยเล็ก
+  const [um, setUm] = useState({});
+  // เรียงตามหมวด | แยกตามร้าน (29 พ.ย. 2569 บอสหนึ่ง เลือกแบบ ก) · จำไว้ในเครื่อง
+  const [byVendor, setByVendor] = useState(() => { try { return localStorage.getItem("wh-buy-by-vendor") === "1"; } catch { return false; } });
+  const setVendorMode = (on) => { setByVendor(on); try { localStorage.setItem("wh-buy-by-vendor", on ? "1" : "0"); } catch { /* ไม่เป็นไร */ } };   // item_id → true = กรอกเป็นหน่วยซื้อ (ลัง/แพ็ค/หิ้ว) · false = หน่วยเล็ก
   const items = data.items.filter((i) => i.is_active && !i.is_produced);
   const today = {};   // item_id → รายการวันนี้
   for (const p of data.purchases) (today[p.item_id] = today[p.item_id] || []).push(p);
@@ -220,6 +223,15 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   if (otherCats.length || items.some((i) => !i.category)) groups.push(["หมวดอื่น", "ยังไม่ได้อยู่ในหัวข้อ", [...otherCats, ...(items.some((i) => !i.category) ? [""] : [])]]);
   const diffs = items.filter((it) => { const p = single(it.id), l = last(it.id); return p && l && A(l.unit_price) > 0 && Math.abs(A(p.unit_price) - A(l.unit_price)) / A(l.unit_price) > 0.1; });
   const quickRows = items.map((it) => single(it.id)).filter(Boolean);
+  /* แยกตามร้าน: ร้าน = "ซื้อร้าน" ของวันนี้ (ไม่มีก็ใช้ค่าปกติ) · ของที่ไม่มีร้านอยู่ท้าย · ยอดรวมร้าน = ของที่ซื้อวันนี้ทุกรายการที่ร้านตรงกัน (รวมในบิล) ไว้เทียบกับบิล */
+  const NOVEND = "ไม่ระบุร้าน";
+  const vendorGroups = (() => {
+    if (!byVendor) return [];
+    const m = new Map();
+    for (const it of items) { if (!shown(it)) continue; const vn = (val(it).vendor || "").trim() || NOVEND; if (!m.has(vn)) m.set(vn, []); m.get(vn).push(it); }
+    return [...m.entries()].sort(([a], [b]) => (a === NOVEND) - (b === NOVEND) || a.localeCompare(b, "th"))
+      .map(([vn, list]) => [vn, list.sort((x, y) => (x.category || "").localeCompare(y.category || "", "th") || x.name.localeCompare(y.name, "th"))]);
+  })();
 
   const restore = async () => {
     const list = diffs.map((it) => [it, single(it.id)]);
@@ -238,7 +250,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
     catch (e) { setErr(errText(e)); }
   };
 
-  const renderRow = (it) => {
+  const renderRow = (it, showCat) => {
     const v = val(it), l = last(it.id), lock = locked(it.id), editing = editCat === (it.category || "");
     const price = priceOf(it, v), qty = A(v.qty), tot = v.am ? (A(v.amt) > 0 ? r2(A(v.amt)) : null) : qty > 0 && price != null ? r2(qty * price) : null;
     const f = fac(it), lp = l ? A(l.unit_price) * f : 0;
@@ -259,7 +271,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
                 if (!x || x === it.name) return drop();
                 if (data.items.some((i) => i.id !== it.id && i.name === x)) { setErr(`มีสินค้าชื่อ "${x}" แล้ว`); return drop(); }
                 saveDef(it, "name", x).then(drop); }} />
-            : <b>{it.name}</b>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
+            : <b>{it.name}</b>}{showCat && !editing && <span className="qcat">{it.category || "ไม่มีหมวด"}</span>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
           <small>{l ? <>เทียบ {dTH(l.purchase_date)} · {fmt(lp, 2)}/{unitOf(it)}</> : "ยังไม่เคยซื้อ"}
             {hasPack(it) && (f > 1 && qty > 0
               ? <> · {fmt(qty)} {it.buy_unit} = {fmt(n4(qty * f))} {it.unit}{price != null ? ` (${fmt(price / f, 2)}/${it.unit})` : ""}</>
@@ -322,8 +334,23 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
         <input placeholder="หาของ... พิมพ์ 2-3 ตัวอักษร" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="sm" onClick={newBill} style={{ whiteSpace: "nowrap" }}>+ ลงบิล</button>
       </div>
+      <div className="qmode" role="group" aria-label="การจัดเรียง">
+        <button type="button" className={"chip" + (!byVendor ? " on" : "")} onClick={() => setVendorMode(false)}>เรียงตามหมวด</button>
+        <button type="button" className={"chip" + (byVendor ? " on" : "")} onClick={() => setVendorMode(true)}>แยกตามร้าน</button>
+      </div>
       {err && <p className="red small">{err}</p>}
       {!items.length && <p className="muted">ยังไม่มีรายการของ — กด "+ เพิ่มของใหม่" ในหมวด หรือใช้ช่อง "ซื้อของใหม่ / ซื้อครั้งเดียว" ด้านล่าง</p>}
+      {byVendor ? vendorGroups.map(([vn, list]) => {
+        const key = "v:" + vn, isOpen = qs ? true : open[key] ?? false;
+        const sum = vn === NOVEND ? 0 : data.purchases.filter((p) => (p.vendor_name || "").trim() === vn).reduce((t, p) => t + A(p.amount), 0);
+        return (
+          <div key={key} className={"qc" + (isOpen ? " open" : "")}>
+            <div className="qh" onClick={() => setOpen((o) => ({ ...o, [key]: !isOpen }))}>
+              <span className="qa">{isOpen ? "▾" : "▸"}</span><span className="qct">{vn}</span>
+              <span className="muted small">{list.length} รายการ</span><span className="qsum">{sum ? fmt(sum, 2) : "—"}</span></div>
+            {isOpen && <div className="qr">{list.map((it) => renderRow(it, true))}</div>}
+          </div>);
+      }) : <>
       {groups.map(([g, sub, cats]) => (
         <div key={g}>
           <div className="qg">{g}{sub && <small>{sub}</small>}</div>
@@ -346,6 +373,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
               </div>);
           })}
         </div>))}
+      </>}
     </div>
   );
 }
