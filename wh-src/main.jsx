@@ -5,7 +5,7 @@ import "../shared/tokens.js";
 // ลงบัญชีอัตโนมัติที่ฐานข้อมูล (trigger wh_after_change → ใบบัญชี wh_purchase / wh_pay / wh_draw ผูก source_id)
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
 import SiteNav, { initialDate, initialParam } from "../shared/site-nav.jsx";
-import React, { useEffect, useMemo, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useState, useCallback, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
 
@@ -239,6 +239,15 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
       .map(([vn, list]) => [vn, list.sort((x, y) => (x.category || "").localeCompare(y.category || "", "th") || x.name.localeCompare(y.name, "th"))]);
   })();
 
+  /* กลุ่มย่อยในหมวด ตาม "คชจ.ของ" ค่าปกติ (30 พ.ย. 2569 บอสหนึ่ง "แก้เลย" 19:56) — ร้านเดียว → กลุ่มร้านนั้น · คลังกลาง = ใช้หลายร้าน
+     มีกลุ่มเดียวไม่ต้องมีหัวข้อ */
+  const SUB_ORDER = ["ls", "ns", "factory", "gbs", "gbk", "home", "main"];
+  const subGroups = (list) => {
+    const m = {};
+    for (const it of list) { const k = SUB_ORDER.includes(it.def_for_loc) ? it.def_for_loc : "main"; (m[k] = m[k] || []).push(it); }
+    const ks = SUB_ORDER.filter((k) => m[k]);
+    return ks.map((k) => [k, ks.length > 1 ? (k === "main" ? "ใช้หลายร้าน" : QLOC.find(([x]) => x === k)[1]) : null, m[k]]);
+  };
   const restore = async () => {
     const list = diffs.map((it) => [it, single(it.id)]);
     if (!list.length) return setMsg("ไม่มีรายการที่ราคาต่างจากครั้งก่อน");
@@ -372,7 +381,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
                   <span className="muted small">{list.length} รายการ</span><span className="qsum">{sum ? fmt(sum, 2) : "—"}</span></div>
                 {isOpen && <div className="qr">
                   {editCat === c && <p className="warn small">แก้ค่าปกติของหมวดนี้: แก้ชื่อ / เลือก คชจ.ของ / ใช้เงิน / VAT ที่ใช้บ่อย — บันทึกทันที <button className="link" onClick={() => setEditCat(null)}>เสร็จ</button></p>}
-                  {list.map((it) => renderRow(it))}
+                  {subGroups(list).map(([k, t, l]) => <Fragment key={k}>{t && <div className="qsub">{t}<span className="muted small"> {l.length}</span></div>}{l.map((it) => renderRow(it))}</Fragment>)}
                   <div className="qadd"><button className="link" onClick={() => openForm(c)}>+ เพิ่มของใหม่<span className="lg">ในหมวดนี้</span></button>
                     <button className="link" onClick={() => setEditCat(editCat === c ? null : c)}>{editCat === c ? "เสร็จ" : <>แก้รายการของ<span className="lg">ในหมวดนี้</span></>}</button></div>
                 </div>}
