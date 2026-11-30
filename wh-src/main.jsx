@@ -13,6 +13,9 @@ import { supabase } from "../supabaseClient.js";
 const LOCS = [["main", "คลังกลาง (ใช้ร่วม)"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ร้านก๋วยเตี๋ยว"], ["home", "บ้าน"]];
 const LOC_NAME = Object.fromEntries(LOCS.map(([k, v]) => [k, v.replace(" (ใช้ร่วม)", "")]));
 const DRAW_TO = [...LOCS.filter(([k]) => k !== "main"), ["waste", "ของเสีย (ทิ้ง)"]];
+// 30 พ.ย. 2569: ใบกำกับภาษีในนามร้าน (vat_entity) — VAT ซื้อลงร้านนั้นทันที ของเข้าคลังทุนไม่รวม VAT (ร้านไม่มีบัญชี VAT = ร้านลาบ ไม่มีในตัวเลือก)
+const VAT_ENTS = [["", "ร้านที่ได้ของ (เดิม)"], ["NS", "ร้านก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
+const VAT_ENT_NAME = Object.fromEntries(VAT_ENTS.filter(([k]) => k));
 const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"], ["waste", "เสีย"]];
 const ENTS = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["NS", "ร้านก๋วยเตี๋ยว"]];
 const ENT_NAME = Object.fromEntries(ENTS);
@@ -399,7 +402,7 @@ function BuySummary({ data }) {
 
 /* ── เมนูซื้อของ ── */
 const EMPTY = { id: null, name: "", cat: "", unit: "", tier2: false, qty: "", price: "", total: "", last: "total",
-  forLoc: "main", paidFrom: "pool", paidEnt: "LS", inv: false, vendor: "", note: "", paidNow: "", nowFrom: "pool", nowEnt: "LS", billId: null, origAmt: 0,
+  forLoc: "main", paidFrom: "pool", paidEnt: "LS", inv: false, vatEnt: "", vendor: "", note: "", paidNow: "", nowFrom: "pool", nowEnt: "LS", billId: null, origAmt: 0,
   inner: "", pack: "", byPack: true };   // หน่วยซื้อ (28 พ.ย.): สินค้าใหม่ หน่วย = ที่ซื้อมา (แพ็ค) · inner/pack = ข้างในมีกี่อะไร (12 ขวด) · byPack = กรอกเป็นหน่วยซื้อ
 const billLeft = (data, b) => r2(A(b.amount) - (data.billSum[b.id] || 0));
 const dm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
@@ -414,7 +417,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
   // เลือกบิลที่จะใส่สินค้า → ใส่ร้านที่ซื้อ/จ่ายจาก/ใบกำกับ ตามบิลให้
   useEffect(() => {
     const b = billId && data.bills.find((x) => x.id === billId);
-    if (b) { setF({ ...EMPTY, billId, vendor: b.vendor_name || "", paidFrom: b.paid_from, paidEnt: b.paid_entity || "LS", inv: b.has_tax_invoice }); showForm(); }
+    if (b) { setF({ ...EMPTY, billId, vendor: b.vendor_name || "", paidFrom: b.paid_from, paidEnt: b.paid_entity || "LS", inv: b.has_tax_invoice, vatEnt: b.vat_entity || "" }); showForm(); }
   }, [billId]);
   const bill = f.billId ? data.bills.find((x) => x.id === f.billId) : null;
   const left = bill ? r2(billLeft(data, bill) + A(f.origAmt)) : 0;   // แก้รายการเดิมในบิล = คืนยอดเดิมก่อน
@@ -460,7 +463,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
           buy_unit: packOK ? pkUnit : null, pack_qty: packOK ? pkQty : null })
           .select("id").single()).id;
       }
-      const row = { purchase_date: bill ? bill.bill_date : data.date, item_id: itemId, qty: baseQty, unit_price: basePrice, amount: total, has_tax_invoice: f.inv,
+      const row = { purchase_date: bill ? bill.bill_date : data.date, item_id: itemId, qty: baseQty, unit_price: basePrice, amount: total, has_tax_invoice: f.inv, vat_entity: f.inv && f.vatEnt ? f.vatEnt : null,
         for_loc: f.forLoc, paid_from: f.paidFrom, paid_entity: noEnt(f.paidFrom) ? null : f.paidEnt,
         vendor_name: f.vendor.trim() || null, note: f.note.trim() || null, bill_id: f.billId || null };
       const now = f.paidFrom === "credit" && !f.id && !bill ? A(f.paidNow) : 0;
@@ -475,7 +478,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
       const done = bill && r2(left - total) <= 0.004;
       setMsg(done ? "บิลครบยอดแล้ว" : f.id ? "แก้รายการแล้ว" : "บันทึกแล้ว");
       if (done) { setBillId(null); setF(EMPTY); }
-      else setF({ ...EMPTY, cat: f.cat, forLoc: f.forLoc, paidFrom: f.paidFrom, paidEnt: f.paidEnt, vendor: f.vendor, inv: bill ? f.inv : false,
+      else setF({ ...EMPTY, cat: f.cat, forLoc: f.forLoc, paidFrom: f.paidFrom, paidEnt: f.paidEnt, vendor: f.vendor, inv: bill ? f.inv : false, vatEnt: bill ? f.vatEnt : "",
         nowFrom: f.nowFrom, nowEnt: f.nowEnt, billId: f.billId });
       await reload();
     } catch (e) { setErr(errText(e)); }
@@ -485,7 +488,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
     const it = data.itemById[p.item_id] || {};
     setF({ id: p.id, name: it.name || "", cat: it.category || "", unit: it.unit || "", tier2: it.tier === 2, qty: String(p.qty),
       price: String(p.unit_price ?? ""), total: String(p.amount), last: "total", forLoc: p.for_loc, paidFrom: p.paid_from,
-      paidEnt: p.paid_entity || "LS", inv: p.has_tax_invoice, vendor: p.vendor_name || "", note: p.note || "", paidNow: "", nowFrom: "pool", nowEnt: "LS",
+      paidEnt: p.paid_entity || "LS", inv: p.has_tax_invoice, vatEnt: p.vat_entity || "", vendor: p.vendor_name || "", note: p.note || "", paidNow: "", nowFrom: "pool", nowEnt: "LS",
       billId: p.bill_id || null, origAmt: p.bill_id ? A(p.amount) : 0, inner: "", pack: "", byPack: false });   // แก้รายการเดิม = กรอกเป็นหน่วยเล็ก
     showForm();
   };
@@ -554,6 +557,8 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
             <select value={f.paidEnt} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>}
           <label className="chk" style={{ paddingBottom: 12 }}><input type="checkbox" checked={f.inv} disabled={!!bill} onChange={(e) => set("inv", e.target.checked)} /> มีใบกำกับภาษี</label>
+          {f.inv && <label>ใบกำกับในนาม<select value={f.vatEnt} disabled={!!bill} onChange={(e) => set("vatEnt", e.target.value)}>
+            {VAT_ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
         </div>
         {f.paidFrom === "credit" && !f.id && !bill && <div className="row">
           <label>จ่ายไปแล้วตอนซื้อ (บาท)<Num value={f.paidNow} onChange={(v) => set("paidNow", v)} ph="0 = ยังไม่จ่าย" w="8em" /></label>
@@ -587,7 +592,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
               const it = data.itemById[p.item_id] || {};
               return (
                 <tr key={p.id} style={f.id === p.id ? { background: "var(--warn)" } : null}>
-                  <td>{it.name}<div className="small muted">{it.category}{p.vendor_name ? " · " + p.vendor_name : ""}{p.has_tax_invoice ? " · ใบกำกับ" : ""}{p.note ? " · " + p.note : ""}</div>{p.bill_id && <span className="tag">ในบิล</span>}</td>
+                  <td>{it.name}<div className="small muted">{it.category}{p.vendor_name ? " · " + p.vendor_name : ""}{p.has_tax_invoice ? " · ใบกำกับ" + (p.vat_entity ? ` (${VAT_ENT_NAME[p.vat_entity]})` : "") : ""}{p.note ? " · " + p.note : ""}</div>{p.bill_id && <span className="tag">ในบิล</span>}</td>
                   <td className="r">{fmt(p.qty)} {it.unit}</td>
                   <td className="r">{fmt(p.amount, 2)}{A(p.vat_amount) ? <div className="small muted">VAT {fmt(p.vat_amount, 2)}</div> : null}</td>
                   <td className="nw">{LOC_NAME[p.for_loc]}</td>
@@ -606,7 +611,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
 }
 
 /* ── บิลยอดเงินก่อน รายละเอียดสินค้าทีหลัง (แบบ ก: บิลไม่ลงบัญชีเอง ลงตามรายการที่ใส่) ── */
-const BILL0 = { id: null, amt: "", vendor: "", from: "pool", ent: "LS", inv: false, note: "" };
+const BILL0 = { id: null, amt: "", vendor: "", from: "pool", ent: "LS", inv: false, vatEnt: "", note: "" };
 function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
   const [b, setB] = useState(null), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const boxRef = React.useRef(null);
@@ -623,10 +628,10 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
     setBusy(true);
     try {
       const row = { amount: amt, vendor_name: b.vendor.trim() || null, paid_from: b.from, paid_entity: noEnt(b.from) ? null : b.ent,
-        has_tax_invoice: b.inv, note: b.note.trim() || null };
+        has_tax_invoice: b.inv, vat_entity: b.inv && b.vatEnt ? b.vatEnt : null, note: b.note.trim() || null };
       if (b.id) {
         if (data.billSum[b.id]) { const o = data.bills.find((x) => x.id === b.id);   // มีสินค้าแล้ว: เปลี่ยนได้แค่ยอดกับหมายเหตุ
-          Object.assign(row, { vendor_name: o.vendor_name, paid_from: o.paid_from, paid_entity: o.paid_entity, has_tax_invoice: o.has_tax_invoice }); }
+          Object.assign(row, { vendor_name: o.vendor_name, paid_from: o.paid_from, paid_entity: o.paid_entity, has_tax_invoice: o.has_tax_invoice, vat_entity: o.vat_entity }); }
         chk(await supabase.from("inv_bills").update({ ...row, updated_at: new Date().toISOString() }).eq("id", b.id));
       } else chk(await supabase.from("inv_bills").insert({ ...row, bill_date: data.date }));
       setB(null); setMsg(b.id ? "แก้บิลแล้ว" : "ลงบิลแล้ว — กด \"ใส่สินค้า\" เมื่อพร้อม"); await reload();
@@ -639,12 +644,12 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
     try { chk(await supabase.from("inv_bills").delete().eq("id", x.id)); setMsg("ลบบิลแล้ว"); await reload(); }
     catch (e) { window.alert(errText(e)); }
   };
-  const edit = (x) => { setErr(""); setB({ id: x.id, amt: String(x.amount), vendor: x.vendor_name || "", from: x.paid_from, ent: x.paid_entity || "LS", inv: x.has_tax_invoice, note: x.note || "" }); };
+  const edit = (x) => { setErr(""); setB({ id: x.id, amt: String(x.amount), vendor: x.vendor_name || "", from: x.paid_from, ent: x.paid_entity || "LS", inv: x.has_tax_invoice, vatEnt: x.vat_entity || "", note: x.note || "" }); };
   const locked = b?.id && data.billSum[b.id];
   const Row = ({ x, left }) => (
     <tr style={activeId === x.id ? { background: "var(--warn)" } : null}>
       <td className="nw">{dm(x.bill_date)}</td>
-      <td>{x.vendor_name || "—"}<div className="small muted">{PAID_NAME[x.paid_from]}{x.paid_entity ? " " + ENT_NAME[x.paid_entity] : ""}{x.has_tax_invoice ? " · ใบกำกับ" : ""}{x.note ? " · " + x.note : ""}</div></td>
+      <td>{x.vendor_name || "—"}<div className="small muted">{PAID_NAME[x.paid_from]}{x.paid_entity ? " " + ENT_NAME[x.paid_entity] : ""}{x.has_tax_invoice ? " · ใบกำกับ" + (x.vat_entity ? ` (${VAT_ENT_NAME[x.vat_entity]})` : "") : ""}{x.note ? " · " + x.note : ""}</div></td>
       <td className="r">{fmt(x.amount, 2)}</td>
       <td className={"r b" + (left > 0.004 ? " red" : left < -0.004 ? " red" : "")}>{Math.abs(left) <= 0.004 ? "ครบ" : left < 0 ? "เกิน " + fmt(-left, 2) : fmt(left, 2)}</td>
       <td className="nw">{left > 0.004 && <button className="link" onClick={() => startBill(x)}>ใส่สินค้า</button>}
@@ -663,6 +668,8 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
           <label>จ่ายจาก<select value={b.from} disabled={locked} onChange={(e) => setB({ ...b, from: e.target.value })}>{PAID.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           {!noEnt(b.from) && <label>ของร้าน<select value={b.ent} disabled={locked} onChange={(e) => setB({ ...b, ent: e.target.value })}>{ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
           <label className="chk" style={{ paddingBottom: 12 }}><input type="checkbox" checked={b.inv} disabled={locked} onChange={(e) => setB({ ...b, inv: e.target.checked })} /> มีใบกำกับภาษี</label>
+          {b.inv && <label>ใบกำกับในนาม<select value={b.vatEnt} disabled={locked} onChange={(e) => setB({ ...b, vatEnt: e.target.value })}>
+            {VAT_ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
           <label style={{ flex: "1 1 120px" }}>หมายเหตุ<input value={b.note} onChange={(e) => setB({ ...b, note: e.target.value })} style={{ width: "100%" }} /></label>
         </div>
         <p className="small muted">{b.id ? "" : `บิลลงวันที่ ${dm(data.date)} · `}ยังไม่ลงบัญชีจนกว่าจะใส่สินค้า (เงินออกจากลิ้นชักจะขึ้นหน้าร้านตอนใส่สินค้า){locked ? " · บิลนี้มีสินค้าแล้ว แก้ได้แค่ยอดและหมายเหตุ" : ""}</p>
