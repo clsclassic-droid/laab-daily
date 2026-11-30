@@ -1255,135 +1255,240 @@ function ItemsTab({ data, reload, setMsg }) {
   );
 }
 
-/* ── เมนู คชจ.คงที่ (28 พ.ย. 2569 บอสหนึ่ง "แก้เลย" เฟส 1): ค่าเช่า ไฟ น้ำ POS อินเทอร์เน็ต กรอกรายเดือนทุกร้าน
-   เขียนลงตาราง monthly_expenses เหมือนหน้าร้าน · ไม่ลงสมุดบัญชีที่นี่ (หน้าร้านกด "ปิดยอด" ตามเดิม) · ที่ปิดยอดแล้วแก้ไม่ได้ที่นี่ ──
-   เฟส 2 (ยังไม่ทำ): ค่าแรง/ข้าวพนักงาน ดึงจากเช็คชื่อรายวัน */
-const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่า POS"], ["6320", "ค่าเน็ต/โทรศัพท์"]];
-const FIXED_METHODS = [["cash", "สด"], ["transfer", "โอน"]];
-
-/* หน้าตา (29 พ.ย. 2569 บอสหนึ่ง "แก้เลย"): iPad/คอม = ตารางประเภท × ร้าน · มือถือ = ปุ่มเลือกร้านทีละร้าน
-   ช่องว่างโชว์ยอดเดือนก่อนจางๆ · ปุ่ม "ใช้ยอดเดือนก่อน" เติมช่องที่ยังว่าง · สด/โอน แตะป้ายใต้ตัวเลข · กรอกแล้วมี ✓ */
+/* ── เมนู คชจ.คงที่ ──
+   28 พ.ย. 2569 เฟส 1: ค่าเช่า ไฟ น้ำ POS อินเทอร์เน็ต ทุกร้าน → monthly_expenses
+   29 พ.ย.: iPad/คอม = ตาราง ประเภท × ร้าน · มือถือ = ปุ่มเลือกร้าน · "ใช้ยอดเดือนก่อน" · สด/โอน แตะป้าย · ✓
+   30 พ.ย. (บอสหนึ่ง เลือกแบบ ข "แก้เลย"): บันทึกแล้วลงสมุดบัญชีทันที (RPC wh_post_monthly → ใบ ME-YYMM วันสิ้นเดือน ใบเดียวต่อร้าน
+   เหมือนปุ่ม "ปิดยอด" หน้าร้าน) · เพิ่ม ค่าโฆษณา (6340) · ค่า Subscribe (6350 = ผลรวมรายการย่อย fixed_subs) · คอลัมน์ "บ้าน"
+   (home_fixed + Subscribe บ้าน — ไม่ลงบัญชีกิจการไหน) · เดือนที่หน้าร้านปิดยอดแล้ว (is_closed) แก้ไม่ได้ที่นี่ */
+const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่า POS"], ["6320", "ค่าเน็ต/โทรศัพท์"], ["6340", "ค่าโฆษณา"], ["6350", "ค่า Subscribe"]];
+const SUB_BASE = "6350";
 const FIXED_ENTS = [["LS", "ร้านลาบ"], ["NS", "ก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
+const HOME = "HOME";
+const FIXED_COLS = [...FIXED_ENTS, [HOME, "บ้าน"]];
+const HOME_KIND = { 6110: "rent", 6120: "elec", 6130: "water", 6320: "net" };
 const prevPeriod = (p) => { const [y, m] = p.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 
 function FixedTab({ date, setMsg }) {
   const period = date.slice(0, 7), pPeriod = prevPeriod(period);
-  const [accs, setAccs] = useState(null), [rows, setRows] = useState(null), [prev, setPrev] = useState([]), [err, setErr] = useState("");
+  const [d, setD] = useState(null), [err, setErr] = useState("");
   const [draft, setDraft] = useState({}), [busy, setBusy] = useState(false);
-  const [wide, setWide] = useState(() => window.innerWidth >= 720), [ent, setEnt] = useState("LS");
+  const [wide, setWide] = useState(() => window.innerWidth >= 720), [ent, setEnt] = useState("NS");
+  const [newSub, setNewSub] = useState({ name: "", owner: "NS", amt: "" });
   useEffect(() => { const f = () => setWide(window.innerWidth >= 720); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   const load = useCallback(async () => {
     setErr("");
     try {
       const codes = FIXED_ENTS.flatMap(([e]) => FIXED_BASE.map(([b]) => `${b}-${e}`));
       const cols = "id,entity,account_code,amount,payment_method,is_closed";
-      const [a, r, pr] = await Promise.all([
+      const [accs, rows, prev, subs, sa, saP, hm, hmP] = await Promise.all([
         fetchAll("accounts", "code,name,entity", (q) => q.in("code", codes), "code"),
         fetchAll("monthly_expenses", cols, (q) => q.eq("period", period)),
         fetchAll("monthly_expenses", cols, (q) => q.eq("period", pPeriod)),
+        fetchAll("fixed_subs", "id,owner,name,default_amount,sort_order", (q) => q.eq("is_active", true), "sort_order"),
+        fetchAll("fixed_sub_amounts", "id,sub_id,amount", (q) => q.eq("period", period)),
+        fetchAll("fixed_sub_amounts", "id,sub_id,amount", (q) => q.eq("period", pPeriod)),
+        fetchAll("home_fixed", "id,kind,amount,payment_method", (q) => q.eq("period", period)),
+        fetchAll("home_fixed", "id,kind,amount,payment_method", (q) => q.eq("period", pPeriod)),
       ]);
-      setAccs(a); setRows(r); setPrev(pr); setDraft({});
+      const by = (list, k) => Object.fromEntries(list.map((r) => [k(r), r]));
+      setD({ has: new Set(accs.map((a) => a.code)), rowMap: by(rows, (r) => `${r.entity}|${r.account_code}`), prev,
+        prevMap: by(prev, (r) => `${r.entity}|${r.account_code}`), subs, subAmt: by(sa, (r) => r.sub_id), subPrev: by(saP, (r) => r.sub_id),
+        home: by(hm, (r) => r.kind), homePrev: by(hmP, (r) => r.kind) });
+      setDraft({});
     } catch (e) { setErr(errText(e)); }
   }, [period, pPeriod]);
   useEffect(() => { load(); }, [load]);
 
-  const rowMap = useMemo(() => Object.fromEntries((rows || []).map((r) => [`${r.entity}|${r.account_code}`, r])), [rows]);
-  const prevMap = useMemo(() => Object.fromEntries(prev.map((r) => [`${r.entity}|${r.account_code}`, r])), [prev]);
-  const has = useMemo(() => new Set((accs || []).map((a) => a.code)), [accs]);
-
-  // บันทึกหนึ่งช่อง: มีแถวแล้ว → แก้ · ยังไม่มี → เพิ่ม (ค่าเริ่ม สด, ไม่มีใบกำกับ)
-  const persist = async (e, code, patch) => {
-    const cur = rowMap[`${e}|${code}`];
-    if (cur && cur.is_closed) return;
-    setBusy(true);
-    try {
-      const now = new Date().toISOString();
-      if (cur) chk(await supabase.from("monthly_expenses").update({ ...patch, updated_at: now }).eq("entity", e).eq("period", period).eq("account_code", code));
-      else chk(await supabase.from("monthly_expenses").insert({ entity: e, period, account_code: code, amount: patch.amount ?? 0,
-        payment_method: patch.payment_method || "cash", has_tax_invoice: false, is_closed: false, updated_at: now }));
-      setMsg("บันทึกแล้ว");
-      await load();
-    } catch (x) { setErr(errText(x)); }
+  const post = async (e) => chk(await supabase.rpc("wh_post_monthly", { p_ent: e, p_period: period }));
+  const now = () => new Date().toISOString();
+  // เขียนแถว monthly_expenses (มีแล้วแก้ · ไม่มีเพิ่ม) — ยังไม่ลงบัญชี
+  const writeMonthly = async (e, code, patch) => {
+    const cur = d.rowMap[`${e}|${code}`];
+    if (cur && cur.is_closed) return false;
+    if (cur) chk(await supabase.from("monthly_expenses").update({ ...patch, updated_at: now() }).eq("entity", e).eq("period", period).eq("account_code", code));
+    else chk(await supabase.from("monthly_expenses").insert({ entity: e, period, account_code: code, amount: patch.amount ?? 0,
+      payment_method: patch.payment_method || (code.startsWith(SUB_BASE) ? "transfer" : "cash"), has_tax_invoice: false, is_closed: false, updated_at: now() }));
+    return true;
+  };
+  const run = async (fn, ok = "บันทึกแล้ว") => {
+    setBusy(true); setErr("");
+    try { await fn(); setMsg(ok); await load(); } catch (x) { setErr(errText(x)); await load(); }
     setBusy(false);
   };
-  const onBlur = (e, code) => {
-    const key = `${e}|${code}`, raw = draft[key], cur = rowMap[key];
-    if (raw === undefined) return;
-    if (!cur && String(raw).trim() === "") { setDraft((d) => { const n = { ...d }; delete n[key]; return n; }); return; }
-    if (cur && A(raw) === A(cur.amount)) { setDraft((d) => { const n = { ...d }; delete n[key]; return n; }); return; }
-    persist(e, code, { amount: A(raw) });
+  // บันทึก 1 ช่องของร้าน → ลงบัญชีร้านนั้นทันที
+  const saveEnt = (e, code, patch) => run(async () => { if (await writeMonthly(e, code, patch)) await post(e); }, "บันทึกและลงบัญชีแล้ว");
+  const saveHome = (kind, patch) => run(async () => {
+    const cur = d.home[kind];
+    if (cur) chk(await supabase.from("home_fixed").update({ ...patch, updated_at: now() }).eq("period", period).eq("kind", kind));
+    else chk(await supabase.from("home_fixed").insert({ period, kind, amount: patch.amount ?? 0, payment_method: patch.payment_method || "cash", updated_at: now() }));
+  });
+  // ยอด Subscribe ของร้าน = ผลรวมรายการย่อย → เขียน 6350-ร้าน แล้วลงบัญชี
+  const syncSubs = async (owner, amtById) => {
+    if (owner === HOME) return;
+    const code = `${SUB_BASE}-${owner}`;
+    if (!d.has.has(code)) return;
+    const sum = r2(d.subs.filter((s) => s.owner === owner).reduce((t, s) => t + A(amtById[s.id] ?? d.subAmt[s.id]?.amount), 0));
+    const cur = d.rowMap[`${owner}|${code}`];
+    if (!cur && !sum) return;
+    if (await writeMonthly(owner, code, { amount: sum })) await post(owner);
   };
-  // ใช้ยอดเดือนก่อน: เติมเฉพาะช่องที่ยังไม่มีแถว (ไม่ทับที่กรอกแล้ว) · onlyEnt = เฉพาะร้านนั้น (มือถือ)
-  const copyPrev = async (onlyEnt) => {
-    const now = new Date().toISOString();
-    const add = prev.filter((p) => A(p.amount) > 0 && has.has(p.account_code) && !rowMap[`${p.entity}|${p.account_code}`] && (!onlyEnt || p.entity === onlyEnt))
-      .map((p) => ({ entity: p.entity, period, account_code: p.account_code, amount: A(p.amount), payment_method: p.payment_method || "cash",
-        has_tax_invoice: false, is_closed: false, updated_at: now }));
-    if (!add.length) return setMsg("ไม่มีช่องว่างที่เดือนก่อนมียอด");
-    setBusy(true);
-    try { chk(await supabase.from("monthly_expenses").insert(add)); setMsg(`เติมยอดเดือนก่อน ${add.length} ช่อง`); await load(); }
-    catch (x) { setErr(errText(x)); }
-    setBusy(false);
+  const saveSub = (s, amount) => run(async () => {
+    chk(await supabase.from("fixed_sub_amounts").upsert({ sub_id: s.id, period, amount, updated_at: now() }, { onConflict: "sub_id,period" }));
+    await syncSubs(s.owner, { [s.id]: amount });
+  }, s.owner === HOME ? "บันทึกแล้ว" : "บันทึกและลงบัญชีแล้ว");
+  const addSub = () => run(async () => {
+    const name = newSub.name.trim();
+    if (!name) throw new Error("ใส่ชื่อรายการ เช่น Spotify");
+    const maxSort = Math.max(0, ...d.subs.filter((s) => s.owner === newSub.owner).map((s) => s.sort_order || 0));
+    chk(await supabase.from("fixed_subs").insert({ owner: newSub.owner, name, default_amount: A(newSub.amt), sort_order: maxSort + 1 }));
+    setNewSub((x) => ({ ...x, name: "", amt: "" }));
+  }, "เพิ่มรายการแล้ว");
+  const hideSub = (s) => {
+    if (!window.confirm(`เลิกใช้ "${s.name}" ? (ยอดเดือนนี้ของรายการนี้จะถูกลบ เดือนก่อนๆ ไม่เปลี่ยน)`)) return;
+    run(async () => {
+      chk(await supabase.from("fixed_sub_amounts").delete().eq("sub_id", s.id).eq("period", period));
+      chk(await supabase.from("fixed_subs").update({ is_active: false }).eq("id", s.id));
+      d.subs = d.subs.filter((x) => x.id !== s.id);
+      await syncSubs(s.owner, { [s.id]: 0 });
+    }, "เลิกใช้รายการแล้ว");
   };
+  // ใช้ยอดเดือนก่อน: เติมเฉพาะช่องที่ยังว่าง (ไม่ทับ) · Subscribe ไม่มีเดือนก่อน = ใช้ยอดปกติ · onlyCol = เฉพาะคอลัมน์นั้น (มือถือ)
+  const copyPrev = (onlyCol) => run(async () => {
+    let n = 0; const touched = new Set();
+    for (const p of d.prev) {
+      if (onlyCol && p.entity !== onlyCol) continue;
+      if (!(A(p.amount) > 0) || !d.has.has(p.account_code) || p.account_code.startsWith(SUB_BASE) || d.rowMap[`${p.entity}|${p.account_code}`]) continue;
+      if (await writeMonthly(p.entity, p.account_code, { amount: A(p.amount), payment_method: p.payment_method })) { n++; touched.add(p.entity); }
+    }
+    if (!onlyCol || onlyCol === HOME) for (const [kind, p] of Object.entries(d.homePrev)) {
+      if (!(A(p.amount) > 0) || d.home[kind]) continue;
+      chk(await supabase.from("home_fixed").insert({ period, kind, amount: A(p.amount), payment_method: p.payment_method, updated_at: now() })); n++;
+    }
+    const fill = {};
+    for (const s of d.subs) {
+      if (onlyCol && s.owner !== onlyCol) continue;
+      if (d.subAmt[s.id]) continue;
+      const amt = A(d.subPrev[s.id]?.amount) || A(s.default_amount);
+      if (!amt) continue;
+      chk(await supabase.from("fixed_sub_amounts").insert({ sub_id: s.id, period, amount: amt, updated_at: now() }));
+      (fill[s.owner] = fill[s.owner] || {})[s.id] = amt; n++;
+    }
+    for (const [owner, m] of Object.entries(fill)) { await syncSubs(owner, m); touched.delete(owner); }
+    for (const e of touched) await post(e);
+    if (!n) throw new Error("ไม่มีช่องว่างที่เดือนก่อนมียอด");
+  }, "เติมยอดเดือนก่อนแล้ว");
 
-  if (!rows || !accs) return err ? <p className="red pad">{err}</p> : <p className="muted pad">กำลังโหลด…</p>;
+  if (!d) return err ? <p className="red pad">{err}</p> : <p className="muted pad">กำลังโหลด…</p>;
   const codeOf = (e, b) => `${b}-${e}`;
-  const entTotal = (e) => r2(FIXED_BASE.reduce((s, [b]) => s + A(rowMap[`${e}|${codeOf(e, b)}`]?.amount), 0));
-  const entDone = (e) => FIXED_BASE.every(([b]) => !has.has(codeOf(e, b)) || A(rowMap[`${e}|${codeOf(e, b)}`]?.amount) > 0);
-  const grand = r2(FIXED_ENTS.reduce((s, [e]) => s + entTotal(e), 0));
-  const canCopy = (onlyEnt) => prev.some((p) => A(p.amount) > 0 && has.has(p.account_code) && !rowMap[`${p.entity}|${p.account_code}`] && (!onlyEnt || p.entity === onlyEnt));
+  const subsOf = (c) => d.subs.filter((s) => s.owner === c);
+  const subSum = (c) => r2(subsOf(c).reduce((t, s) => t + A(d.subAmt[s.id]?.amount), 0));
+  const avail = (c, b) => (c === HOME ? !!HOME_KIND[b] || b === SUB_BASE : d.has.has(codeOf(c, b)));
+  const amountOf = (c, b) => (c === HOME ? (b === SUB_BASE ? subSum(HOME) : A(d.home[HOME_KIND[b]]?.amount)) : A(d.rowMap[`${c}|${codeOf(c, b)}`]?.amount));
+  const colTotal = (c) => r2(FIXED_BASE.reduce((s, [b]) => s + (avail(c, b) ? amountOf(c, b) : 0), 0));
+  const colDone = (c) => FIXED_BASE.every(([b]) => !avail(c, b) || b === SUB_BASE || b === "6340" || amountOf(c, b) > 0);
+  const shopTotal = r2(FIXED_ENTS.reduce((s, [e]) => s + colTotal(e), 0));
+  const subOwners = [...FIXED_ENTS.filter(([e]) => d.has.has(codeOf(e, SUB_BASE))), [HOME, "บ้าน"]];
 
-  const cell = (e, b) => {   // เรียกเป็นฟังก์ชัน ไม่ใช่คอมโพเนนต์ กันช่องหลุดโฟกัสตอนพิมพ์
-    const code = codeOf(e, b), key = `${e}|${code}`;
-    if (!has.has(code)) return <span className="muted">—</span>;
-    const cur = rowMap[key], pv = prevMap[key], locked = !!(cur && cur.is_closed), filled = A(cur?.amount) > 0;
-    const shown = draft[key] !== undefined ? draft[key] : cur ? String(cur.amount) : "";
-    const method = cur ? cur.payment_method : "cash";
-    return (
-      <span className="fxc">
-        <input className="num" inputMode="decimal" disabled={locked || busy} value={shown}
-          placeholder={pv && A(pv.amount) > 0 ? `${wide ? "ก่อน" : "เดือนก่อน"} ${fmt(pv.amount)}` : "0"}
-          onChange={(ev) => setDraft((d) => ({ ...d, [key]: ev.target.value.replace(/[^0-9.]/g, "") }))}
-          onBlur={() => onBlur(e, code)} />
-        <span className="fxm">
-          {filled && <span className="fxok">✓</span>}
-          {filled && <button type="button" className={"fxpay" + (method === "transfer" ? " on" : "")} disabled={locked || busy}
-            onClick={() => persist(e, code, { payment_method: method === "transfer" ? "cash" : "transfer" })}>{method === "transfer" ? "โอน" : "สด"}</button>}
-          {locked && <span className="small muted">ปิดยอดแล้ว</span>}
-        </span>
-      </span>);
+  const amountInput = (key, cur, prevAmt, locked, onSave, big, ph) => {
+    const shown = draft[key] !== undefined ? draft[key] : cur != null ? String(cur) : "";
+    return <input className="num" inputMode="decimal" disabled={locked || busy} value={shown}
+      placeholder={ph || (prevAmt > 0 ? `${wide && !big ? "ก่อน" : "เดือนก่อน"} ${fmt(prevAmt)}` : "0")}
+      onChange={(ev) => setDraft((x) => ({ ...x, [key]: ev.target.value.replace(/[^0-9.]/g, "") }))}
+      onBlur={() => {
+        const raw = draft[key]; if (raw === undefined) return;
+        setDraft((x) => { const n = { ...x }; delete n[key]; return n; });
+        if (cur == null && String(raw).trim() === "") return;
+        if (cur != null && A(raw) === A(cur)) return;
+        onSave(A(raw));
+      }} />;
   };
+  const payChip = (method, locked, onToggle) => <button type="button" className={"fxpay" + (method === "transfer" ? " on" : "")} disabled={locked || busy}
+    onClick={onToggle}>{method === "transfer" ? "โอน" : "สด"}</button>;
+
+  const cell = (c, b) => {
+    if (!avail(c, b)) return <span className="muted">—</span>;
+    const key = `${c}|${b}`;
+    if (b === SUB_BASE) {   // ผลรวมรายการย่อย (แก้ที่รายการย่อย)
+      const sum = subSum(c), row = c === HOME ? null : d.rowMap[`${c}|${codeOf(c, b)}`];
+      return <span className="fxc fxsub"><span className="fxsv">{sum ? fmt(sum, 2) : <span className="muted">{subsOf(c).length ? "0" : "—"}</span>}</span>
+        <span className="fxm">{sum > 0 && <span className="fxok">✓</span>}
+          {row && sum > 0 && payChip(row.payment_method, row.is_closed, () => saveEnt(c, codeOf(c, b), { payment_method: row.payment_method === "transfer" ? "cash" : "transfer" }))}</span></span>;
+    }
+    if (c === HOME) {
+      const kind = HOME_KIND[b], cur = d.home[kind], filled = A(cur?.amount) > 0;
+      return <span className="fxc">{amountInput(key, cur ? cur.amount : null, A(d.homePrev[kind]?.amount), false, (v) => saveHome(kind, { amount: v }))}
+        <span className="fxm">{filled && <span className="fxok">✓</span>}
+          {filled && payChip(cur.payment_method, false, () => saveHome(kind, { payment_method: cur.payment_method === "transfer" ? "cash" : "transfer" }))}</span></span>;
+    }
+    const code = codeOf(c, b), cur = d.rowMap[`${c}|${code}`], pv = d.prevMap[`${c}|${code}`], locked = !!(cur && cur.is_closed), filled = A(cur?.amount) > 0;
+    return <span className="fxc">{amountInput(key, cur ? cur.amount : null, A(pv?.amount), locked, (v) => saveEnt(c, code, { amount: v }))}
+      <span className="fxm">{filled && <span className="fxok">✓</span>}
+        {filled && payChip(cur.payment_method, locked, () => saveEnt(c, code, { payment_method: cur.payment_method === "transfer" ? "cash" : "transfer" }))}
+        {locked && <span className="small muted">ปิดยอดแล้ว</span>}</span></span>;
+  };
+  // รายการย่อย Subscribe ของ 1 เจ้าของ
+  const subList = (c) => {
+    const locked = c !== HOME && !!d.rowMap[`${c}|${codeOf(c, SUB_BASE)}`]?.is_closed;
+    return subsOf(c).map((s) => (
+      <div className="fxr fxsr" key={s.id}><span>{s.name}</span>
+        <span className="fxc">{amountInput(`sub|${s.id}`, d.subAmt[s.id] ? d.subAmt[s.id].amount : null, 0, locked, (v) => saveSub(s, v), !wide,
+          A(d.subPrev[s.id]?.amount) > 0 ? `เดือนก่อน ${fmt(d.subPrev[s.id].amount)}` : A(s.default_amount) > 0 ? `ปกติ ${fmt(s.default_amount)}` : "0")}
+          <span className="fxm">{A(d.subAmt[s.id]?.amount) > 0 && <span className="fxok">✓</span>}
+            {!locked && <button type="button" className="link small" disabled={busy} onClick={() => hideSub(s)} title="เลิกใช้รายการนี้">ลบ</button>}</span></span></div>));
+  };
+  const addSubRow = (fixedOwner) => (
+    <div className="row fxadd">
+      <input placeholder="เพิ่มรายการ เช่น Spotify" value={newSub.name} onChange={(e) => setNewSub((x) => ({ ...x, name: e.target.value }))} />
+      {!fixedOwner && <select value={newSub.owner} onChange={(e) => setNewSub((x) => ({ ...x, owner: e.target.value }))}>
+        {subOwners.map(([o, n]) => <option key={o} value={o}>{n}</option>)}</select>}
+      <input className="num" inputMode="decimal" placeholder="ยอดปกติ" value={newSub.amt} style={{ width: "6em" }}
+        onChange={(e) => setNewSub((x) => ({ ...x, amt: e.target.value.replace(/[^0-9.]/g, "") }))} />
+      <button type="button" className="sm" disabled={busy} onClick={() => { if (fixedOwner) newSub.owner = fixedOwner; addSub(); }}>+ เพิ่ม</button>
+    </div>);
+  const canCopy = true;
 
   return (
     <div className="card fx">
       <div className="bar"><h2 style={{ margin: 0 }}>คชจ.คงที่ เดือน {period}</h2>
-        <span className="muted small" style={{ marginLeft: "auto" }}>รวมทุกร้าน <b>{fmt(grand, 2)}</b> บาท</span></div>
-      <p className="small muted" style={{ margin: "4px 0 10px" }}>กรอกแล้วกดออกจากช่อง = บันทึก · ป้าย สด/โอน แตะเพื่อสลับ · หน้าร้านกด "ปิดยอด" เพื่อลงสมุดบัญชี</p>
+        <span className="muted small" style={{ marginLeft: "auto" }}>รวมร้าน <b>{fmt(shopTotal, 2)}</b> · บ้าน <b>{fmt(colTotal(HOME), 2)}</b> บาท</span></div>
+      <p className="small muted" style={{ margin: "4px 0 10px" }}>กรอกแล้วกดออกจากช่อง = บันทึกและลงบัญชีร้านนั้นทันที · ป้าย สด/โอน แตะเพื่อสลับ · บ้านไม่ลงบัญชีร้านไหน</p>
       {err && <p className="red">{err}</p>}
       {wide ? (
         <>
           <table className="fxt">
-            <thead><tr><th></th>{FIXED_ENTS.map(([e, n]) => <th key={e}>{n}{entDone(e) ? " ✓" : ""}</th>)}</tr></thead>
+            <thead><tr><th></th>{FIXED_COLS.map(([c, n]) => <th key={c} className={c === HOME ? "fxhome" : ""}>{n}{colDone(c) ? " ✓" : ""}</th>)}</tr></thead>
             <tbody>
               {FIXED_BASE.map(([b, label]) => (
-                <tr key={b}><th>{label}</th>{FIXED_ENTS.map(([e]) => <td key={e}>{cell(e, b)}</td>)}</tr>))}
-              <tr className="fxsum"><th>รวม</th>{FIXED_ENTS.map(([e]) => <td key={e}>{fmt(entTotal(e), 2)}</td>)}</tr>
+                <tr key={b}><th>{label}</th>
+                  {FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{cell(c, b)}</td>)}</tr>))}
+              <tr className="fxsum"><th>รวม</th>{FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{fmt(colTotal(c), 2)}</td>)}</tr>
             </tbody>
           </table>
-          <button type="button" className="ghost sm" style={{ marginTop: 12 }} disabled={busy || !canCopy()} onClick={() => copyPrev()}>
-            ใช้ยอดเดือนก่อน (เติมช่องที่ยังว่าง ทุกร้าน)</button>
+          <button type="button" className="ghost sm" style={{ marginTop: 12 }} disabled={busy || !canCopy} onClick={() => copyPrev()}>
+            ใช้ยอดเดือนก่อน (เติมช่องที่ยังว่าง ทุกร้าน + บ้าน)</button>
+          <h3 className="fxh3">ค่า Subscribe รายการย่อย</h3>
+          <div className="fxsubs">
+            {subOwners.map(([c, n]) => (
+              <div key={c} className="fxsg"><div className="bar"><b>{n}</b><span className="muted small" style={{ marginLeft: "auto" }}>รวม {fmt(subSum(c), 2)}</span></div>
+                {subList(c)}{!subsOf(c).length && <p className="small muted">ยังไม่มีรายการ</p>}</div>))}
+          </div>
+          {addSubRow(null)}
         </>
       ) : (
         <>
           <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-            {FIXED_ENTS.map(([e, n]) => <button key={e} type="button" className={"chip" + (ent === e ? " on" : "")} onClick={() => setEnt(e)}>{n}{entDone(e) ? " ✓" : ""}</button>)}
+            {FIXED_COLS.map(([c, n]) => <button key={c} type="button" className={"chip" + (ent === c ? " on" : "")} onClick={() => setEnt(c)}>{n}{colDone(c) ? " ✓" : ""}</button>)}
           </div>
-          <div className="bar" style={{ marginTop: 12 }}><b>{FIXED_ENTS.find(([e]) => e === ent)[1]}</b>
-            <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(entTotal(ent), 2)}</b></span></div>
-          {FIXED_BASE.map(([b, label]) => (
-            <div className="fxr" key={b}><span>{label}</span>{cell(ent, b)}</div>))}
-          <button type="button" className="ghost sm" style={{ marginTop: 12, width: "100%" }} disabled={busy || !canCopy(ent)} onClick={() => copyPrev(ent)}>
-            ใช้ยอดเดือนก่อน (ร้านนี้)</button>
+          <div className="bar" style={{ marginTop: 12 }}><b>{FIXED_COLS.find(([c]) => c === ent)[1]}</b>
+            <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(colTotal(ent), 2)}</b></span></div>
+          {FIXED_BASE.filter(([b]) => avail(ent, b)).map(([b, label]) => (
+            <React.Fragment key={b}>
+              <div className="fxr"><span>{label}</span>{cell(ent, b)}</div>
+              {b === SUB_BASE && <div className="fxsubm">{subList(ent)}{addSubRow(ent)}</div>}
+            </React.Fragment>))}
+          <button type="button" className="ghost sm" style={{ marginTop: 12, width: "100%" }} disabled={busy} onClick={() => copyPrev(ent)}>
+            ใช้ยอดเดือนก่อน ({FIXED_COLS.find(([c]) => c === ent)[1]})</button>
         </>
       )}
     </div>
