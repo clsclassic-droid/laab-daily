@@ -272,7 +272,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
                 if (!x || x === it.name) return drop();
                 if (data.items.some((i) => i.id !== it.id && i.name === x)) { setErr(`มีสินค้าชื่อ "${x}" แล้ว`); return drop(); }
                 saveDef(it, "name", x).then(drop); }} />
-            : <b>{it.name}</b>}{showCat && !editing && <span className="qcat">{it.category || "ไม่มีหมวด"}</span>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
+            : <b>{it.name}</b>}{showCat === true && !editing && <span className="qcat">{it.category || "ไม่มีหมวด"}</span>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
           <small>{l ? <>เทียบ {dTH(l.purchase_date)} · {fmt(lp, 2)}/{unitOf(it)}</> : "ยังไม่เคยซื้อ"}
             {hasPack(it) && (f > 1 && qty > 0
               ? <> · {fmt(qty)} {it.buy_unit} = {fmt(n4(qty * f))} {it.unit}{price != null ? ` (${fmt(price / f, 2)}/${it.unit})` : ""}</>
@@ -367,7 +367,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
                   <span className="muted small">{list.length} รายการ</span><span className="qsum">{sum ? fmt(sum, 2) : "—"}</span></div>
                 {isOpen && <div className="qr">
                   {editCat === c && <p className="warn small">แก้ค่าปกติของหมวดนี้: แก้ชื่อ / เลือก คชจ.ของ / ใช้เงิน / VAT ที่ใช้บ่อย — บันทึกทันที <button className="link" onClick={() => setEditCat(null)}>เสร็จ</button></p>}
-                  {list.map(renderRow)}
+                  {list.map((it) => renderRow(it))}
                   <div className="qadd"><button className="link" onClick={() => openForm(c)}>+ เพิ่มของใหม่<span className="lg">ในหมวดนี้</span></button>
                     <button className="link" onClick={() => setEditCat(editCat === c ? null : c)}>{editCat === c ? "เสร็จ" : <>แก้รายการของ<span className="lg">ในหมวดนี้</span></>}</button></div>
                 </div>}
