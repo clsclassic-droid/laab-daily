@@ -1276,6 +1276,9 @@ function FixedTab({ date, setMsg }) {
   const [draft, setDraft] = useState({}), [busy, setBusy] = useState(false);
   const [wide, setWide] = useState(() => window.innerWidth >= 720), [ent, setEnt] = useState("NS");
   const [newSub, setNewSub] = useState({ name: "", owner: "NS", amt: "" });
+  // 30 พ.ย. 17:11: รายการย่อย Subscribe อยู่ใต้แถวในตาราง · subOpen null = อัตโนมัติ (กางถ้ายังกรอกไม่ครบ) · addOpen = เปิดช่องเพิ่มรายการ
+  const [subOpen, setSubOpen] = useState(null), [addOpen, setAddOpen] = useState(false);
+  useEffect(() => { setSubOpen(null); setAddOpen(false); }, [period]);
   useEffect(() => { const f = () => setWide(window.innerWidth >= 720); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   const load = useCallback(async () => {
     setErr("");
@@ -1343,7 +1346,7 @@ function FixedTab({ date, setMsg }) {
     if (!name) throw new Error("ใส่ชื่อรายการ เช่น Spotify");
     const maxSort = Math.max(0, ...d.subs.filter((s) => s.owner === newSub.owner).map((s) => s.sort_order || 0));
     chk(await supabase.from("fixed_subs").insert({ owner: newSub.owner, name, default_amount: A(newSub.amt), sort_order: maxSort + 1 }));
-    setNewSub((x) => ({ ...x, name: "", amt: "" }));
+    setNewSub((x) => ({ ...x, name: "", amt: "" })); setAddOpen(false); setSubOpen(true);
   }, "เพิ่มรายการแล้ว");
   const hideSub = (s) => {
     if (!window.confirm(`เลิกใช้ "${s.name}" ? (ยอดเดือนนี้ของรายการนี้จะถูกลบ เดือนก่อนๆ ไม่เปลี่ยน)`)) return;
@@ -1428,25 +1431,30 @@ function FixedTab({ date, setMsg }) {
         {filled && payChip(cur.payment_method, locked, () => saveEnt(c, code, { payment_method: cur.payment_method === "transfer" ? "cash" : "transfer" }))}
         {locked && <span className="small muted">ปิดยอดแล้ว</span>}</span></span>;
   };
-  // รายการย่อย Subscribe ของ 1 เจ้าของ
-  const subList = (c) => {
-    const locked = c !== HOME && !!d.rowMap[`${c}|${codeOf(c, SUB_BASE)}`]?.is_closed;
-    return subsOf(c).map((s) => (
-      <div className="fxr fxsr" key={s.id}><span>{s.name}</span>
-        <span className="fxc">{amountInput(`sub|${s.id}`, d.subAmt[s.id] ? d.subAmt[s.id].amount : null, 0, locked, (v) => saveSub(s, v), !wide,
-          A(d.subPrev[s.id]?.amount) > 0 ? `เดือนก่อน ${fmt(d.subPrev[s.id].amount)}` : A(s.default_amount) > 0 ? `ปกติ ${fmt(s.default_amount)}` : "0")}
-          <span className="fxm">{A(d.subAmt[s.id]?.amount) > 0 && <span className="fxok">✓</span>}
-            {!locked && <button type="button" className="link small" disabled={busy} onClick={() => hideSub(s)} title="เลิกใช้รายการนี้">ลบ</button>}</span></span></div>));
+  // ช่องกรอกรายการย่อย Subscribe 1 รายการ (✓ + ✕ เลิกใช้)
+  const subLocked = (c) => c !== HOME && !!d.rowMap[`${c}|${codeOf(c, SUB_BASE)}`]?.is_closed;
+  const subCell = (s) => {
+    const locked = subLocked(s.owner);
+    return <span className="fxc">{amountInput(`sub|${s.id}`, d.subAmt[s.id] ? d.subAmt[s.id].amount : null, 0, locked, (v) => saveSub(s, v), !wide,
+      A(d.subPrev[s.id]?.amount) > 0 ? `${wide ? "ก่อน" : "เดือนก่อน"} ${fmt(d.subPrev[s.id].amount)}` : A(s.default_amount) > 0 ? `ปกติ ${fmt(s.default_amount)}` : "0")}
+      <span className="fxm">{A(d.subAmt[s.id]?.amount) > 0 && <span className="fxok">✓</span>}
+        {!locked && <button type="button" className="fxx" disabled={busy} onClick={() => hideSub(s)} title={`เลิกใช้ ${s.name}`} aria-label={`เลิกใช้ ${s.name}`}>✕</button>}</span></span>;
   };
-  const addSubRow = (fixedOwner) => (
+  const subList = (c) => subsOf(c).map((s) => <div className="fxr fxsr" key={s.id}><span>{s.name}</span>{subCell(s)}</div>);
+  const missingSub = subOwners.some(([c]) => subsOf(c).some((s) => !(A(d.subAmt[s.id]?.amount) > 0)));
+  const isSubOpen = subOpen ?? missingSub;
+  const addForm = (fixedOwner) => addOpen ? (
     <div className="row fxadd">
-      <input placeholder="เพิ่มรายการ เช่น Spotify" value={newSub.name} onChange={(e) => setNewSub((x) => ({ ...x, name: e.target.value }))} />
+      <input autoFocus placeholder="ชื่อรายการ เช่น Spotify" value={newSub.name} onChange={(e) => setNewSub((x) => ({ ...x, name: e.target.value }))} />
       {!fixedOwner && <select value={newSub.owner} onChange={(e) => setNewSub((x) => ({ ...x, owner: e.target.value }))}>
         {subOwners.map(([o, n]) => <option key={o} value={o}>{n}</option>)}</select>}
       <input className="num" inputMode="decimal" placeholder="ยอดปกติ" value={newSub.amt} style={{ width: "6em" }}
         onChange={(e) => setNewSub((x) => ({ ...x, amt: e.target.value.replace(/[^0-9.]/g, "") }))} />
-      <button type="button" className="sm" disabled={busy} onClick={() => { if (fixedOwner) newSub.owner = fixedOwner; addSub(); }}>+ เพิ่ม</button>
-    </div>);
+      <button type="button" className="sm" disabled={busy} onClick={() => { if (fixedOwner) newSub.owner = fixedOwner; addSub(); }}>เพิ่ม</button>
+      <button type="button" className="ghost sm" onClick={() => setAddOpen(false)}>ยกเลิก</button>
+    </div>) : <button type="button" className="link small fxaddbtn" onClick={() => setAddOpen(true)}>+ เพิ่มรายการ</button>;
+  const subToggle = (label) => <button type="button" className="fxtog" onClick={() => setSubOpen(!isSubOpen)} aria-expanded={isSubOpen}>
+    <span className="qa">{isSubOpen ? "▾" : "▸"}</span>{label}</button>;
   const canCopy = true;
 
   return (
@@ -1461,20 +1469,21 @@ function FixedTab({ date, setMsg }) {
             <thead><tr><th></th>{FIXED_COLS.map(([c, n]) => <th key={c} className={c === HOME ? "fxhome" : ""}>{n}{colDone(c) ? " ✓" : ""}</th>)}</tr></thead>
             <tbody>
               {FIXED_BASE.map(([b, label]) => (
-                <tr key={b}><th>{label}</th>
-                  {FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{cell(c, b)}</td>)}</tr>))}
+                <React.Fragment key={b}>
+                  <tr><th>{b === SUB_BASE ? subToggle(label) : label}</th>
+                    {FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{cell(c, b)}</td>)}</tr>
+                  {b === SUB_BASE && isSubOpen && <>
+                    {subOwners.flatMap(([c]) => subsOf(c)).map((s) => (
+                      <tr key={s.id} className="fxsubrow"><th>{s.name}</th>
+                        {FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{c === s.owner ? subCell(s) : null}</td>)}</tr>))}
+                    <tr className="fxsubrow"><th colSpan={FIXED_COLS.length + 1} style={{ textAlign: "left" }}>{addForm(null)}</th></tr>
+                  </>}
+                </React.Fragment>))}
               <tr className="fxsum"><th>รวม</th>{FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{fmt(colTotal(c), 2)}</td>)}</tr>
             </tbody>
           </table>
           <button type="button" className="ghost sm" style={{ marginTop: 12 }} disabled={busy || !canCopy} onClick={() => copyPrev()}>
             ใช้ยอดเดือนก่อน (เติมช่องที่ยังว่าง ทุกร้าน + บ้าน)</button>
-          <h3 className="fxh3">ค่า Subscribe รายการย่อย</h3>
-          <div className="fxsubs">
-            {subOwners.map(([c, n]) => (
-              <div key={c} className="fxsg"><div className="bar"><b>{n}</b><span className="muted small" style={{ marginLeft: "auto" }}>รวม {fmt(subSum(c), 2)}</span></div>
-                {subList(c)}{!subsOf(c).length && <p className="small muted">ยังไม่มีรายการ</p>}</div>))}
-          </div>
-          {addSubRow(null)}
         </>
       ) : (
         <>
@@ -1485,8 +1494,8 @@ function FixedTab({ date, setMsg }) {
             <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(colTotal(ent), 2)}</b></span></div>
           {FIXED_BASE.filter(([b]) => avail(ent, b)).map(([b, label]) => (
             <React.Fragment key={b}>
-              <div className="fxr"><span>{label}</span>{cell(ent, b)}</div>
-              {b === SUB_BASE && <div className="fxsubm">{subList(ent)}{addSubRow(ent)}</div>}
+              <div className="fxr"><span>{b === SUB_BASE ? subToggle(label) : label}</span>{cell(ent, b)}</div>
+              {b === SUB_BASE && isSubOpen && <div className="fxsubm">{subList(ent)}{addForm(ent)}</div>}
             </React.Fragment>))}
           <button type="button" className="ghost sm" style={{ marginTop: 12, width: "100%" }} disabled={busy} onClick={() => copyPrev(ent)}>
             ใช้ยอดเดือนก่อน ({FIXED_COLS.find(([c]) => c === ent)[1]})</button>
