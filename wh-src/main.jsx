@@ -113,7 +113,9 @@ async function loadAll(date) {
   const vendors = [...new Set([...stores.map((s) => s.name), ...items.map((i) => i.def_vendor_name), ...purchases.map((p) => p.vendor_name), ...credits.map((p) => p.vendor_name)]
     .filter((v) => v && v !== "—"))].sort((a, b) => a.localeCompare(b, "th"));
   return { date, vendors, items, cats: cats.filter((c) => c.is_active).sort(bySort), allCats: [...cats].sort(bySort), groups: [...groups].sort(bySort), purchases, moves, monthMoves, stock, credits, payments, paidBy, bills, billSum, locStock,
-    lastBy: Object.fromEntries(lastPrices.map((x) => [x.item_id, x])),
+    // ราคาครั้งก่อน = ราคาซื้อล่าสุด · ยังไม่เคยซื้อ → ราคาตั้งต้น (start_price, 30 พ.ย. 2569) แถวนี้ไม่มีวันที่
+    lastBy: { ...Object.fromEntries(items.filter((i) => i.start_price != null && A(i.start_price) > 0).map((i) => [i.id, { item_id: i.id, purchase_date: null, unit_price: i.start_price, start: true }])),
+      ...Object.fromEntries(lastPrices.map((x) => [x.item_id, x])) },
     itemById: Object.fromEntries(items.map((i) => [i.id, i])), stockById: Object.fromEntries(stock.map((s) => [s.item_id, s])) };
 }
 
@@ -276,7 +278,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
                 if (data.items.some((i) => i.id !== it.id && i.name === x)) { setErr(`มีสินค้าชื่อ "${x}" แล้ว`); return drop(); }
                 saveDef(it, "name", x).then(drop); }} />
             : <b>{it.name}</b>}{showCat === true && !editing && <span className="qcat">{it.category || "ไม่มีหมวด"}</span>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
-          <small>{l ? <>เทียบ {dTH(l.purchase_date)} · {fmt(lp, 2)}/{unitOf(it)}</> : "ยังไม่เคยซื้อ"}
+          <small>{l ? <>{l.start ? "ราคาตั้งต้น" : `เทียบ ${dTH(l.purchase_date)}`} · {fmt(lp, 2)}/{unitOf(it)}</> : "ยังไม่เคยซื้อ"}
             {hasPack(it) && (f > 1 && qty > 0
               ? <> · {fmt(qty)} {it.buy_unit} = {fmt(n4(qty * f))} {it.unit}{price != null ? ` (${fmt(price / f, 2)}/${it.unit})` : ""}</>
               : <> · 1 {it.buy_unit} = {fmt(it.pack_qty)} {it.unit}</>)}</small>
@@ -1205,7 +1207,7 @@ function ItemsTab({ data, reload, setMsg }) {
     try {
       for (const id of dirty) {
         const e = edits[id], it = data.itemById[id], row = {};
-        for (const k of ["category", "unit", "buy_unit", "pack_qty", "tier", "is_active"]) if (k in e && e[k] !== it[k]) row[k] = e[k];
+        for (const k of ["category", "unit", "buy_unit", "pack_qty", "start_price", "tier", "is_active"]) if (k in e && e[k] !== it[k]) row[k] = e[k];
         if (Object.keys(row).length) chk(await supabase.from("inv_items").update({ ...row, updated_at: new Date().toISOString() }).eq("id", id));
       }
       setEdits({}); setMsg("บันทึกสินค้าแล้ว"); await reload();
@@ -1229,7 +1231,7 @@ function ItemsTab({ data, reload, setMsg }) {
         <div className="bar"><h2 style={{ margin: 0 }}>สินค้า ({data.items.length})</h2>
           <input placeholder="ค้นหา" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginLeft: "auto", width: "10em" }} /></div>
         <div className="scroll"><table className="grid">
-          <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>นับสิ้นเดือน</th><th>ใช้อยู่</th></tr></thead>
+          <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>นับสิ้นเดือน</th><th>ใช้อยู่</th></tr></thead>
           <tbody>{list.map((it) => (
             <tr key={it.id} style={edits[it.id] ? { background: "var(--warn)" } : null}>
               <td>{it.name}{it.is_produced && <span className="tag">ผลิตเอง</span>}</td>
@@ -1239,6 +1241,9 @@ function ItemsTab({ data, reload, setMsg }) {
               <td><input value={val(it, "unit") || ""} onChange={(e) => setE(it.id, "unit", e.target.value)} style={{ width: "5em" }} /></td>
               <td className="nw"><input placeholder="ลัง" value={val(it, "buy_unit") || ""} onChange={(e) => setE(it.id, "buy_unit", e.target.value.trim() || null)} style={{ width: "4.5em" }} />
                 {" "}<input inputMode="decimal" placeholder="12" value={val(it, "pack_qty") ?? ""} onChange={(e) => setE(it.id, "pack_qty", A(e.target.value) > 0 ? A(e.target.value) : null)} style={{ width: "3.5em" }} /></td>
+              <td className="r nw"><input inputMode="decimal" placeholder="—" value={val(it, "start_price") ?? ""}
+                onChange={(e) => { const x = e.target.value.replace(/[^0-9.]/g, ""); setE(it.id, "start_price", x === "" ? null : x); }} style={{ width: "5em" }} />
+                {data.lastBy[it.id] && !data.lastBy[it.id].start && <div className="small muted">ซื้อล่าสุด {fmt(A(data.lastBy[it.id].unit_price), 2)}</div>}</td>
               <td className="r"><input type="checkbox" checked={val(it, "tier") === 2} onChange={(e) => setE(it.id, "tier", e.target.checked ? 2 : 1)} /></td>
               <td className="r"><input type="checkbox" checked={!!val(it, "is_active")} onChange={(e) => setE(it.id, "is_active", e.target.checked)} /></td>
             </tr>))}</tbody>
@@ -1246,6 +1251,7 @@ function ItemsTab({ data, reload, setMsg }) {
         {dirty.length > 0 && <div className="row"><button disabled={busy} onClick={saveAll}>บันทึก {dirty.length} รายการ</button>
           <button className="ghost" onClick={() => setEdits({})}>ยกเลิก</button></div>}
         <p className="small muted">หน่วย = หน่วยเล็กที่ใช้ในคลังและตอนเบิก (เช่น ขวด, ถุง) · ซื้อเป็น = หน่วยตอนซื้อ + จำนวนหน่วยเล็กต่อ 1 หน่วยซื้อ (เช่น ลัง 24) — หน้าซื้อของกรอกเป็นลังได้ ระบบแปลงเป็นขวดให้</p>
+        <p className="small muted">ราคาตั้งต้น = ราคาต่อ 1 หน่วยเล็ก ใช้ใส่ให้ในหน้าซื้อของเฉพาะสินค้าที่ยังไม่เคยซื้อ · ซื้อแล้วระบบใช้ราคาซื้อล่าสุดเอง</p>
         <p className="small muted">หมวดใช้เลือกบัญชีต้นทุนของแต่ละร้าน (หมวดที่ร้านนั้นไม่มีคู่บัญชี = ลงเบ็ดเตล็ด)</p>
       </div>
       <div className="card">
