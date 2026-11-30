@@ -4,15 +4,16 @@ import "../shared/tokens.js";
 // ภาพรวมต่อกิจการ = ฟังก์ชัน wh_overview (รวมสมุดบัญชีที่ฐานข้อมูล)
 // ลงบัญชีอัตโนมัติที่ฐานข้อมูล (trigger wh_after_change → ใบบัญชี wh_purchase / wh_pay / wh_draw ผูก source_id)
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
-import SiteNav, { initialDate } from "../shared/site-nav.jsx";
+import SiteNav, { initialDate, initialParam } from "../shared/site-nav.jsx";
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
 
-const LOCS = [["main", "คลังกลาง (ใช้ร่วม)"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ร้านก๋วยเตี๋ยว"]];
+// 30 พ.ย. 2569: "บ้าน" (home) = ปลายทางเบิก/ซื้อของใช้ที่บ้าน ไม่มีกิจการ → ไม่ลงบัญชีร้านไหน (ดูสรุปที่แท็บ "บ้าน")
+const LOCS = [["main", "คลังกลาง (ใช้ร่วม)"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ร้านก๋วยเตี๋ยว"], ["home", "บ้าน"]];
 const LOC_NAME = Object.fromEntries(LOCS.map(([k, v]) => [k, v.replace(" (ใช้ร่วม)", "")]));
 const DRAW_TO = [...LOCS.filter(([k]) => k !== "main"), ["waste", "ของเสีย (ทิ้ง)"]];
-const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["waste", "เสีย"]];
+const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"], ["waste", "เสีย"]];
 const ENTS = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["NS", "ร้านก๋วยเตี๋ยว"]];
 const ENT_NAME = Object.fromEntries(ENTS);
 const PAY_FROM = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอน"]];
@@ -143,7 +144,7 @@ const Num = ({ value, onChange, ph, w }) => (
    แต่ละสินค้ามีค่าปกติ คชจ.ของ (for_loc) · ใช้เงิน…จ่าย (paid_from) · VAT — วันไหนต่างจากปกติแตะแก้แถวนั้น (สีเหลือง)
    ราคาว่าง = ใช้ราคาครั้งก่อน · ต่างจากครั้งก่อนเกิน 10% = เตือน */
 /* หัวข้อ/หมวด มาจากฐานข้อมูล (inv_cat_groups · inv_categories.group_id/sort_order) — บอสแก้เองที่เมนูสินค้า (19 พ.ย.) */
-const QLOC = [["main", "คลังกลาง"], ["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"]];
+const QLOC = [["main", "คลังกลาง"], ["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["home", "บ้าน"]];
 const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "เงินโอน"], ["credit", "เงินเชื่อ"]];
 const dTH = (d) => { const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${+d.slice(8)} ${m[+d.slice(5, 7) - 1]}`; };
 const entFor = (loc, paid, ent) => (noEnt(paid) ? null : LOC_ENT[loc] || ent || "LS");
@@ -567,7 +568,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
         <p className="small muted">
           {total ? <>รวม <b>{fmt(total, 2)}</b> บาท{vat ? <> · VAT ซื้อ {fmt(vat, 2)}</> : null} · </> : null}
           {usePack && qty > 0 ? <>เข้าคลัง <b>{fmt(baseQty)} {unitTxt}</b>{basePrice ? ` (${fmt(basePrice, 2)}/${unitTxt})` : ""} · </> : null}
-          {f.forLoc === "main" ? "เข้าสต๊อกคลังกลาง แล้วร้านกดเบิก" : `เป็นต้นทุนของ${LOC_NAME[f.forLoc]}ทันที`}
+          {f.forLoc === "main" ? "เข้าสต๊อกคลังกลาง แล้วร้านกดเบิก" : f.forLoc === "home" ? "เป็นรายจ่ายบ้าน (ไม่ลงบัญชีร้านไหน · ถ้าจ่ายจากเงินร้าน = ถอนจากร้านนั้น)" : `เป็นต้นทุนของ${LOC_NAME[f.forLoc]}ทันที`}
         </p>
         {err && <p className="red">{err}</p>}
         <div className="row">
@@ -742,7 +743,7 @@ function DebtCard({ data, reload, setMsg }) {
 
 /* ── เมนูสต๊อก (27 พ.ย. 2569 บอสหนึ่ง "แก้เลย"): รายการของในคลังกลาง · แตะชื่อ → เลือกร้าน + จำนวน → ย้าย / ของเสีย ──
    ย้ายไปร้าน = ร้านนั้นใช้ไปแล้ว (ต้นทุนร้านตามราคาเฉลี่ย) เหมือนการเบิกเดิม (inv_moves kind draw) */
-const MOVE_TO = [["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"]];
+const MOVE_TO = [["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["home", "บ้าน"]];
 function StockTab({ data, reload, setMsg }) {
   const [op, setOp] = useState(null);   // { id, to, qty, note, editId }
   const [busy, setBusy] = useState(false), [err, setErr] = useState(""), [all, setAll] = useState(false), [q, setQ] = useState("");
@@ -1495,6 +1496,77 @@ function FixedTab({ date, setMsg }) {
   );
 }
 
+/* ── แท็บ "บ้าน" (30 พ.ย. 2569 บอสหนึ่ง "แก้เลย"): สรุปรายจ่ายบ้านรายเดือน — ดูอย่างเดียว ──
+   1) เบิกจากคลังกลาง (inv_moves main→home ลบที่คืน home→main) มูลค่าตามทุน (unit_cost + unit_vat)
+   2) ซื้อให้บ้านโดยตรง (inv_purchases for_loc = home) · 3) คชจ.คงที่บ้าน (home_fixed + Subscribe บ้าน)
+   ไม่ลงบัญชีกิจการไหน · ลิงก์แท็บ = wh/?view=home */
+const IS_HOME = initialParam("view", ["home"], "") === "home";
+const HOME_KIND_NAME = { rent: "ค่าเช่า", elec: "ค่าไฟ", water: "ค่าน้ำ", net: "ค่าเน็ต/โทรศัพท์" };
+
+function HomePage({ date }) {
+  const period = date.slice(0, 7);
+  const [d, setD] = useState(null), [err, setErr] = useState(""), [open, setOpen] = useState({});
+  useEffect(() => {
+    let live = true; setD(null); setErr("");
+    (async () => {
+      const from = period + "-01", to = (() => { const [y, m] = period.split("-").map(Number); return `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`; })();
+      const [mvOut, mvBack, pur, hf, subs, sa] = await Promise.all([
+        fetchAll("inv_moves", "id,move_date,item_id,qty,unit_cost,unit_vat,note", (q) => q.eq("to_loc", "home").gte("move_date", from).lte("move_date", to), "move_date"),
+        fetchAll("inv_moves", "id,move_date,item_id,qty,unit_cost,unit_vat,note", (q) => q.eq("from_loc", "home").gte("move_date", from).lte("move_date", to), "move_date"),
+        fetchAll("inv_purchases", "id,purchase_date,item_id,qty,amount,vendor_name", (q) => q.eq("for_loc", "home").gte("purchase_date", from).lte("purchase_date", to), "purchase_date"),
+        fetchAll("home_fixed", "kind,amount,payment_method", (q) => q.eq("period", period)),
+        fetchAll("fixed_subs", "id,name,sort_order", (q) => q.eq("owner", "HOME"), "sort_order"),
+        fetchAll("fixed_sub_amounts", "sub_id,amount", (q) => q.eq("period", period)),
+      ]);
+      const ids = [...new Set([...mvOut, ...mvBack, ...pur].map((r) => r.item_id))];
+      const items = ids.length ? await fetchAll("inv_items", "id,name,unit,category", (q) => q.in("id", ids)) : [];
+      if (live) setD({ mvOut, mvBack, pur, hf, subs, sa, item: Object.fromEntries(items.map((i) => [i.id, i])) });
+    })().catch((e) => live && setErr(errText(e)));
+    return () => { live = false; };
+  }, [period]);
+
+  if (err) return <p className="red pad">{err}</p>;
+  if (!d) return <p className="muted pad">กำลังโหลด…</p>;
+  const val = (m) => r2(A(m.qty) * (A(m.unit_cost) + A(m.unit_vat)));
+  const draws = [...d.mvOut.map((m) => ({ ...m, v: val(m), q: A(m.qty) })), ...d.mvBack.map((m) => ({ ...m, v: -val(m), q: -A(m.qty), back: true }))];
+  const purs = d.pur.map((p) => ({ ...p, v: A(p.amount), q: A(p.qty) }));
+  const saBy = Object.fromEntries(d.sa.map((r) => [r.sub_id, A(r.amount)]));
+  const fixedRows = [...d.hf.filter((r) => A(r.amount) > 0).map((r) => [HOME_KIND_NAME[r.kind] || r.kind, A(r.amount)]),
+    ...d.subs.filter((s) => saBy[s.id] > 0).map((s) => [s.name, saBy[s.id]])];
+  const sum = (list) => r2(list.reduce((t, x) => t + x, 0));
+  const tDraw = sum(draws.map((x) => x.v)), tPur = sum(purs.map((x) => x.v)), tFix = sum(fixedRows.map((x) => x[1])), grand = r2(tDraw + tPur + tFix);
+  // รวมตามหมวด (เบิก + ซื้อ)
+  const byCat = {};
+  for (const x of [...draws, ...purs]) { const c = d.item[x.item_id]?.category || "ไม่มีหมวด"; byCat[c] = r2((byCat[c] || 0) + x.v); }
+  if (tFix) byCat["คชจ.คงที่ (เช่า ไฟ น้ำ เน็ต Subscribe)"] = tFix;
+  const thD = (s) => { const [, m, dd] = s.split("-"); return `${+dd}/${+m}`; };
+  const section = (key, title, total, rows, render) => (
+    <div className="qc open" style={{ marginTop: 10 }}>
+      <div className="qh" onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))}>
+        <span className="qa">{open[key] ? "▾" : "▸"}</span><span className="qct">{title}</span>
+        <span className="muted small">{rows.length} รายการ</span><span className="qsum">{total ? fmt(total, 2) : "—"}</span></div>
+      {open[key] && <div className="qr">{rows.length ? <table className="grid"><tbody>{rows.map(render)}</tbody></table> : <p className="small muted pad">ไม่มีรายการ</p>}</div>}
+    </div>);
+  return (
+    <div className="card">
+      <div className="bar"><h2 style={{ margin: 0 }}>รายจ่ายบ้าน เดือน {period}</h2>
+        <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(grand, 2)}</b> บาท</span></div>
+      <p className="small muted" style={{ margin: "4px 0 6px" }}>ดูอย่างเดียว · กรอกที่คลังกลาง: เบิกไป "บ้าน" (หน้าสต๊อก) · ซื้อของ คชจ.ของ "บ้าน" · คชจ.คงที่ คอลัมน์บ้าน · ไม่ลงบัญชีร้านไหน</p>
+      {section("draw", "เบิกจากคลังกลาง (มูลค่าตามทุน)", tDraw, draws, (x) => { const it = d.item[x.item_id];
+        return <tr key={x.id + (x.back ? "b" : "")}><td className="nw">{thD(x.move_date)}</td><td>{it?.name || "?"}{x.back && <span className="small muted"> (คืนคลัง)</span>}
+          {x.note && <span className="small muted"> · {x.note}</span>}</td><td className="r nw">{fmt(x.q)} {it?.unit || ""}</td><td className="r">{fmt(x.v, 2)}</td></tr>; })}
+      {section("buy", "ซื้อให้บ้านโดยตรง", tPur, purs, (x) => { const it = d.item[x.item_id];
+        return <tr key={x.id}><td className="nw">{thD(x.purchase_date)}</td><td>{it?.name || "?"}{x.vendor_name && <span className="small muted"> · {x.vendor_name}</span>}</td>
+          <td className="r nw">{fmt(x.q)} {it?.unit || ""}</td><td className="r">{fmt(x.v, 2)}</td></tr>; })}
+      {section("fix", "คชจ.คงที่บ้าน", tFix, fixedRows, ([n, v]) => <tr key={n}><td>{n}</td><td className="r">{fmt(v, 2)}</td></tr>)}
+      <h3 className="fxh3">แยกตามหมวด</h3>
+      <table className="grid"><tbody>
+        {Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([c, v]) => <tr key={c}><td>{c}</td><td className="r">{fmt(v, 2)}</td></tr>)}
+        {!Object.keys(byCat).length && <tr><td className="muted">ยังไม่มีรายจ่ายบ้านเดือนนี้</td></tr>}
+      </tbody><tfoot><tr><td>รวม</td><td className="r">{fmt(grand, 2)}</td></tr></tfoot></table>
+    </div>);
+}
+
 function App() {
   const [session, setSession] = useState(undefined);
   const [date, setDate] = useState(() => initialDate(todayTH())), [tab, setTab] = useState("ov");
@@ -1513,10 +1585,22 @@ function App() {
       catch (e) { if (i) setErr(errText(e)); else await new Promise((r) => setTimeout(r, 800)); }
     }
   }, [date]);
-  useEffect(() => { if (session) { setData(null); reload(); } }, [session, date]);
+  useEffect(() => { if (session && !IS_HOME) { setData(null); reload(); } }, [session, date]);
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(""), 4000); return () => clearTimeout(t); } }, [msg]);
   if (session === undefined) return <p className="muted pad">กำลังโหลด…</p>;
   if (!session) return <Login />;
+  if (IS_HOME) return (
+    <>
+      <SiteNav current="home" date={date} />
+      <div className="tabrow"><nav className="tabs"><button className="on">รายจ่ายบ้าน</button></nav>
+        <div className="datepill">
+          <button onClick={() => setDate(addDays(date, -1))} aria-label="วันก่อน">‹</button>
+          <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+          <button onClick={() => setDate(addDays(date, 1))} aria-label="วันถัดไป">›</button>
+        </div></div>
+      <HomePage date={date} />
+      <p className="muted small pad">ผู้ใช้: {session.user.email} · <button className="link" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
+    </>);
   const TABS = [["ov", "ภาพรวม"], ["buy", "ซื้อของ"], ["fixed", "คชจ.คงที่"], ["stock", "สต๊อก"], ["items", "สินค้า"]];
   const p = { data, reload, setMsg, setTab, billId, setBillId, setDate };
   return (
