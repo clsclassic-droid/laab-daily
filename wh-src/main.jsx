@@ -664,6 +664,21 @@ const BILL0 = { id: null, amt: "", vendor: "", from: "pool", ent: "LS", inv: fal
 /* ลงบิลพร้อมสินค้าในหน้าเดียว (2 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 12:55) — แถวสินค้า: ชื่อ · จำนวน · หน่วย (แตะสลับหน่วยซื้อ) · ราคา/หน่วย · รวม · คชจ.ของ
    ราคาเริ่ม = ราคาครั้งก่อน (หรือราคาตั้งต้น) · ยอดบิลว่าง = ผลรวมสินค้า · ใส่สินค้าไม่ครบยอดได้ (บิลขึ้น "ยังขาด" ใส่ต่อแบบเดิม) */
 const LINE0 = { name: "", qty: "", pk: true, price: "", total: "", last: "price", loc: "" };
+/* ชื่อสินค้าใกล้เคียง (กันสร้างซ้ำจากสะกดผิด): ตัดช่องว่าง/วรรณยุกต์ แล้วเทียบ เท่ากัน · ครอบกัน · ต่างกันไม่เกิน 2 ตัวอักษร */
+const normName = (x) => (x || "").toLowerCase().replace(/[\s\u0e48-\u0e4c\u0e47]/g, "");
+function lev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function similarItems(items, name) {
+  const n = normName(name);
+  if (n.length < 2) return [];
+  return items.filter((i) => { const x = normName(i.name); return x === n || (n.length >= 3 && (x.includes(n) || n.includes(x))) || lev(x, n) <= (n.length >= 5 ? 2 : 1); }).slice(0, 5);
+}
+
 function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
   const [b, setB] = useState(null), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const boxRef = React.useRef(null);
@@ -688,6 +703,20 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
   };
   const flipUnit = (i) => setB((x) => ({ ...x, lines: x.lines.map((l, j) => { if (j !== i) return l;
     const n = { ...l, pk: !l.pk }; n.last = "price"; n.price = String(lastP(itemOf(n), n)); return n; }) }));
+  const createItem = async (i) => {
+    const l = b.lines[i], nm = l.name.trim(), spec = l.nw || {};
+    if (!nm || !spec.cat || !(spec.unit || "").trim()) return setErr("สินค้าใหม่: เลือกหมวด และใส่หน่วย");
+    if (data.items.some((x) => normName(x.name) === normName(nm))) return setErr("มีสินค้าชื่อนี้แล้ว (ชื่อซ้ำกัน) — เลือกจากรายการ");
+    const loc = spec.loc || "main";
+    if (!window.confirm(`สร้างสินค้าใหม่ ?\nชื่อ: ${nm}\nหมวด: ${spec.cat}\nหน่วย: ${spec.unit.trim()}\nคชจ.ของ: ${LOC_NAME[loc] || "ใช้หลายร้าน"}`)) return;
+    setErr("");
+    try {
+      chk(await supabase.from("inv_items").insert({ name: nm, unit: spec.unit.trim(), category: spec.cat, tier: 1, def_for_loc: loc }));
+      await reload();
+      setL(i, { nw: null, loc, pk: true, last: "price", price: "" });
+      setMsg("เพิ่มสินค้าใหม่แล้ว: " + nm);
+    } catch (e) { setErr(errText(e)); }
+  };
   const billItemNames = data.items.filter((i) => i.is_active && !i.is_produced).map((i) => i.name);
   const lines = b?.lines || [];
   const calcs = lines.map(lineCalc);
@@ -782,6 +811,17 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
                   <button type="button" className="link red" aria-label="ลบแถว" onClick={() => setB((x) => ({ ...x, lines: x.lines.filter((_, j) => j !== i) }))}>✕</button>
                 </span>
                 {it && pkOf(it) && <div className="small muted">1 {it.buy_unit} = {fmt(it.pack_qty)} {it.unit}{data.lastBy[it.id] ? "" : " · ยังไม่มีราคาครั้งก่อน"}</div>}
+                {!it && l.name.trim().length >= 2 && (() => { const sim = similarItems(data.items.filter((x) => x.is_active && !x.is_produced), l.name), sp = l.nw || { cat: "", unit: "", loc: "main" };
+                  return <div className="nw-box">
+                    {sim.length > 0 && <div className="small red">มีสินค้าชื่อใกล้เคียง — ใช่ตัวนี้ไหม? {sim.map((x) => <button key={x.id} type="button" className="link" onClick={() => onLineName(i, x.name)}>{x.name}</button>)}</div>}
+                    <div className="small b">ไม่มี "{l.name.trim()}" ในรายการ — สร้างเป็นสินค้าใหม่</div>
+                    <div className="row">
+                      <label>หมวด<select value={sp.cat} onChange={(e) => setL(i, { nw: { ...sp, cat: e.target.value } })}><option value="">— เลือก —</option>{data.cats.map((c) => <option key={c.name}>{c.name}</option>)}</select></label>
+                      <label>หน่วย<input value={sp.unit} placeholder="ถุง" onChange={(e) => setL(i, { nw: { ...sp, unit: e.target.value } })} style={{ width: "5em" }} /></label>
+                      <label>คชจ.ของ<select value={sp.loc} onChange={(e) => setL(i, { nw: { ...sp, loc: e.target.value } })}>{QLOC.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+                      <button type="button" onClick={() => createItem(i)}>สร้างสินค้า</button>
+                    </div>
+                  </div>; })()}
               </div>); })}
           <button type="button" className="link" onClick={() => setB((x) => ({ ...x, lines: [...x.lines, { ...LINE0 }] }))}>+ เพิ่มสินค้า</button>
           {lines.length > 0 && <p className="small">สินค้ารวม <b>{fmt(linesSum, 2)}</b> บาท{b.amt === "" ? " · ยอดบิลใช้ยอดนี้" : Math.abs(A(b.amt) - linesSum) > 0.004
@@ -1320,7 +1360,13 @@ function ItemsTab({ data, reload, setMsg }) {
     try {
       for (const id of dirty) {
         const e = edits[id], it = data.itemById[id], row = {};
-        for (const k of ["category", "unit", "buy_unit", "pack_qty", "start_price", "tier", "is_active"]) if (k in e && e[k] !== it[k]) row[k] = e[k];
+        if ("name" in e) {
+          const nm = (e.name || "").trim();
+          if (!nm) throw new Error("ชื่อสินค้าว่างไม่ได้");
+          if (data.items.some((x) => x.id !== id && x.name === nm)) throw new Error(`มีสินค้าชื่อ "${nm}" อยู่แล้ว`);
+          e.name = nm;
+        }
+        for (const k of ["name", "category", "unit", "buy_unit", "pack_qty", "start_price", "tier", "is_active"]) if (k in e && e[k] !== it[k]) row[k] = e[k];
         if (Object.keys(row).length) chk(await supabase.from("inv_items").update({ ...row, updated_at: new Date().toISOString() }).eq("id", id));
       }
       setEdits({}); setMsg("บันทึกสินค้าแล้ว"); await reload();
@@ -1347,7 +1393,7 @@ function ItemsTab({ data, reload, setMsg }) {
           <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>นับสิ้นเดือน</th><th>ใช้อยู่</th></tr></thead>
           <tbody>{list.map((it) => (
             <tr key={it.id} style={edits[it.id] ? { background: "var(--warn)" } : null}>
-              <td>{it.name}{it.is_produced && <span className="tag">ผลิตเอง</span>}</td>
+              <td><input value={val(it, "name") || ""} onChange={(e) => setE(it.id, "name", e.target.value)} style={{ minWidth: "10em", width: "100%" }} />{it.is_produced && <span className="tag">ผลิตเอง</span>}</td>
               <td><select value={val(it, "category") || ""} onChange={(e) => setE(it.id, "category", e.target.value)}>
                 <option value="">—</option>{data.cats.map((c) => <option key={c.name}>{c.name}</option>)}
                 {it.category && !data.cats.some((c) => c.name === it.category) && <option>{it.category}</option>}</select></td>
