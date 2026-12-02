@@ -315,7 +315,7 @@ function MovesTab({ day, reload, setMsg }) {
             {from === "ns" && <option value="use">ร้านก๋วยเตี๋ยวใช้เอง</option>}</select></label>
         </div>
         {sameDay && <p className="warn">วันนี้มีรายการ {LOC_NAME[from]} → {LOC_NAME[to]} แล้ว ถ้าเป็นรอบใหม่บันทึกต่อได้เลย (ระวังลงซ้ำ)</p>}
-        <table className="grid"><tbody>
+        <table className="grid mvq"><tbody>
           {items.map((i) => (
             <tr key={i.id}><td>{i.name}</td><td className="r"><Num value={qty[i.id] ?? ""} onChange={(v) => setQty({ ...qty, [i.id]: v })} w="6em" /></td><td className="muted">{i.unit}</td></tr>
           ))}
