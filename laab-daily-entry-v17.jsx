@@ -992,6 +992,21 @@ function whSplit(entries) {
   });
 }
 
+/* จัดรายการคลังกลางเป็นกลุ่ม: เบิกจากคลังกลาง → หมวดของที่ซื้อ (ตามลำดับ CATS) → จ่ายแทน/อื่นๆ — แสดงยอดรวมต่อกลุ่ม */
+const whAmt = (w) => (w.type === "wh_pay" ? (w.cash || w.bank) : w.cost);
+function whGroups(list) {
+  const catKeys = Object.keys(CATS);
+  const catOf = (w) => catKeys.find((k) => w.codes && A(w.codes[CATS[k].code]) !== 0);
+  const info = (w) => {
+    if (w.type === "wh_draw") return { key: "0draw", label: "เบิกจากคลังกลาง" };
+    if (w.type === "wh_pay") return { key: "9pay", label: "จ่ายแทน (เงินสด/โอน)" };
+    const c = catOf(w);
+    return c ? { key: "1" + String(catKeys.indexOf(c)).padStart(3, "0"), label: CATS[c].label } : { key: "8other", label: "อื่นๆ" };
+  };
+  const m = new Map();
+  for (const w of list) { const i = info(w); if (!m.has(i.key)) m.set(i.key, { ...i, rows: [], sum: 0 }); const g = m.get(i.key); g.rows.push(w); g.sum = r2(g.sum + A(whAmt(w))); }
+  return [...m.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
 async function fetchApPaymentsOnDate(date) {
   const { data, error } = await supabase.from("vendor_payments")
     .select("id,vendor_name,amount,payment_method,voucher_no").eq("entity", ENTITY).eq("payment_date", date).order("created_at");
@@ -4253,10 +4268,17 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
           {whToday.length > 0 && (
             <div className="card">
               <p className="eyebrow"><span>จากหน้าซื้อของ / คลังกลาง</span></p>
-              {whToday.map((w) => (
-                <div className="cashline" key={w.id}>
-                  <span>{w.title}{w.type === "wh_pay" ? "" : w.cash ? " · จ่ายสด" : w.bank ? " · โอน" : " · กองกลาง/คลัง"}</span>
-                  <span className="v">{money(w.type === "wh_pay" ? (w.cash || w.bank) : w.cost)}</span>
+              {whGroups(whToday).map((g) => (
+                <div key={g.key}>
+                  <div className="cashline" style={{ marginTop: 10, fontWeight: 600, color: "var(--soft)", fontSize: 13.5 }}>
+                    <span>{g.label} · {g.rows.length} รายการ</span><span className="v">{money(g.sum)}</span>
+                  </div>
+                  {g.rows.map((w) => (
+                    <div className="cashline" key={w.id}>
+                      <span>{w.title}{w.type === "wh_pay" ? "" : w.cash ? " · จ่ายสด" : w.bank ? " · โอน" : " · กองกลาง/คลัง"}</span>
+                      <span className="v">{money(whAmt(w))}</span>
+                    </div>
+                  ))}
                 </div>
               ))}
               {whCost !== 0 && <div className="cashsum"><span>รวมเป็นรายจ่ายวันนี้</span><span className="v">{money(whCost)}</span></div>}
