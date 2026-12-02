@@ -971,10 +971,20 @@ async function deleteVendorPaymentDB(p) {
 const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay"];
 async function fetchWhOnDate(date) {
   const { data, error } = await supabase.from("journal_entries")
-    .select("id,voucher_no,description,source_type,journal_lines(account_code,debit,credit)")
+    .select("id,voucher_no,description,source_type,source_id,journal_lines(account_code,debit,credit)")
     .eq("entity", ENTITY).eq("entry_date", date).in("source_type", WH_SOURCES).order("voucher_no");
   if (error) throw error;
-  return data || [];
+  const rows = data || [];
+  /* หมวดจริงของสินค้า (inv_items.category) ของรายการซื้อ — ใช้ตั้งชื่อกลุ่มเมื่อรหัสบัญชีไม่ตรงหมวดของหน้าร้านลาบ (เช่น อุปกรณ์) */
+  const ids = rows.filter((e) => e.source_type === "wh_purchase" && e.source_id).map((e) => e.source_id);
+  if (ids.length) {
+    try {
+      const { data: ps } = await supabase.from("inv_purchases").select("id,inv_items(category)").in("id", ids);
+      const cat = Object.fromEntries((ps || []).map((x) => [x.id, x.inv_items?.category || null]));
+      rows.forEach((e) => { if (e.source_type === "wh_purchase") e.itemCat = cat[e.source_id] || null; });
+    } catch (_) { /* ไม่มีหมวดก็ขึ้น "อื่นๆ" ตามเดิม */ }
+  }
+  return rows;
 }
 /* แยกรายการคลังกลางเป็น ต้นทุน (ตามหมวดของหน้าร้านลาบ) + เงินสดที่ออกจากลิ้นชัก */
 const CODE_GRP = Object.fromEntries(Object.values(CATS).map((c) => [c.code, c.grp]));
@@ -988,7 +998,7 @@ function whSplit(entries) {
     const bank = r2(L.filter((l) => l.account_code === PAY.transfer.code).reduce((s, l) => s + A(l.credit) - A(l.debit), 0));
     const codes = {};   // ต้นทุนแยกตามรหัสบัญชี → ใช้โชว์ในหัวหมวดของหน้าร้าน (27 พ.ย. 2569)
     for (const l of costLines) codes[l.account_code] = r2((codes[l.account_code] || 0) + A(l.debit) - A(l.credit));
-    return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, cost, grp, cash, bank, codes };
+    return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, cost, grp, cash, bank, codes, itemCat: e.itemCat || null };
   });
 }
 
@@ -1001,7 +1011,8 @@ function whGroups(list) {
     if (w.type === "wh_draw") return { key: "0draw", label: "เบิกจากคลังกลาง" };
     if (w.type === "wh_pay") return { key: "9pay", label: "จ่ายแทน (เงินสด/โอน)" };
     const c = catOf(w);
-    return c ? { key: "1" + String(catKeys.indexOf(c)).padStart(3, "0"), label: CATS[c].label } : { key: "8other", label: "อื่นๆ" };
+    if (c) return { key: "1" + String(catKeys.indexOf(c)).padStart(3, "0"), label: CATS[c].label };
+    return w.itemCat ? { key: "2" + w.itemCat, label: w.itemCat } : { key: "8other", label: "อื่นๆ" };
   };
   const m = new Map();
   for (const w of list) { const i = info(w); if (!m.has(i.key)) m.set(i.key, { ...i, rows: [], sum: 0 }); const g = m.get(i.key); g.rows.push(w); g.sum = r2(g.sum + A(whAmt(w))); }
