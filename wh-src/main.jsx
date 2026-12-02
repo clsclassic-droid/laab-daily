@@ -510,7 +510,23 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
     catch (e) { window.alert(errText(e)); }
   };
 
-  const rows = [...data.purchases].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const [sortBy, setSortBy] = useState(() => { try { return localStorage.getItem("wh-buy-sort") || "cat"; } catch (e) { return "cat"; } });
+  const pickSort = (v) => { setSortBy(v); try { localStorage.setItem("wh-buy-sort", v); } catch (e) { /* ไม่เป็นไร */ } };
+  const catIdx = Object.fromEntries(data.allCats.map((c, i) => [c.name, i]));
+  const locIdx = Object.fromEntries(LOCS.map(([k], i) => [k, i]));
+  const nm = (p) => (data.itemById[p.item_id]?.name || "");
+  const byName = (x, y) => nm(x).localeCompare(nm(y), "th") || x.created_at.localeCompare(y.created_at);
+  const byTime = (x, y) => x.created_at.localeCompare(y.created_at);
+  const SORTS = {
+    cat: (x, y) => (catIdx[data.itemById[x.item_id]?.category] ?? 999) - (catIdx[data.itemById[y.item_id]?.category] ?? 999) || byName(x, y),
+    time: byTime,
+    name: byName,
+    vendor: (x, y) => (!x.vendor_name - !y.vendor_name) || (x.vendor_name || "").localeCompare(y.vendor_name || "", "th") || byName(x, y),
+    loc: (x, y) => (locIdx[x.for_loc] ?? 99) - (locIdx[y.for_loc] ?? 99) || byName(x, y),
+    amount: (x, y) => A(y.amount) - A(x.amount) || byName(x, y),
+    qty: (x, y) => A(y.qty) - A(x.qty) || byName(x, y),
+  };
+  const rows = [...data.purchases].sort(SORTS[sortBy] || SORTS.cat);
   const sum = rows.reduce((t, p) => t + A(p.amount), 0), sumVat = rows.reduce((t, p) => t + A(p.vat_amount), 0);
   return (
     <>
@@ -595,7 +611,12 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
       </div>
 
       <div className="card">
-        <h2>ของที่ซื้อวันนี้ ({rows.length} รายการ)</h2>
+        <div className="bar" style={{ margin: 0, flexWrap: "wrap" }}><h2 style={{ margin: 0 }}>ของที่ซื้อวันนี้ ({rows.length} รายการ)</h2>
+          <label className="small" style={{ marginLeft: "auto" }}>เรียงตาม{" "}
+            <select value={sortBy} onChange={(e) => pickSort(e.target.value)}>
+              <option value="cat">หมวด</option><option value="time">เวลาที่ลง</option><option value="name">ชื่อสินค้า</option><option value="vendor">ร้านที่ซื้อ</option>
+              <option value="loc">สำหรับ</option><option value="amount">ราคารวม (มาก→น้อย)</option><option value="qty">จำนวน (มาก→น้อย)</option>
+            </select></label></div>
         {!rows.length ? <p className="muted">ยังไม่มีรายการ</p> : (
           <div className="scroll"><table className="grid">
             <thead><tr><th>รายการ</th><th>จำนวน</th><th>รวม</th><th>สำหรับ</th><th>จ่ายจาก</th><th></th></tr></thead>
