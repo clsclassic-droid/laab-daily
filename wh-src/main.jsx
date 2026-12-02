@@ -622,19 +622,51 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
 }
 
 /* ── บิลยอดเงินก่อน รายละเอียดสินค้าทีหลัง (แบบ ก: บิลไม่ลงบัญชีเอง ลงตามรายการที่ใส่) ── */
-const BILL0 = { id: null, amt: "", vendor: "", from: "pool", ent: "LS", inv: false, vatEnt: "", note: "" };
+const BILL0 = { id: null, amt: "", vendor: "", from: "pool", ent: "LS", inv: false, vatEnt: "", note: "", lines: [] };
+/* ลงบิลพร้อมสินค้าในหน้าเดียว (2 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 12:55) — แถวสินค้า: ชื่อ · จำนวน · หน่วย (แตะสลับหน่วยซื้อ) · ราคา/หน่วย · รวม · คชจ.ของ
+   ราคาเริ่ม = ราคาครั้งก่อน (หรือราคาตั้งต้น) · ยอดบิลว่าง = ผลรวมสินค้า · ใส่สินค้าไม่ครบยอดได้ (บิลขึ้น "ยังขาด" ใส่ต่อแบบเดิม) */
+const LINE0 = { name: "", qty: "", pk: true, price: "", total: "", last: "price", loc: "" };
 function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
   const [b, setB] = useState(null), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const boxRef = React.useRef(null);
   // ปุ่ม "+ ลงบิล" อยู่ในการ์ดซื้อของวันนี้ → เปิดฟอร์มบิลที่นี่
-  useEffect(() => { if (newReq) { setErr(""); setB({ ...BILL0 }); setTimeout(() => boxRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); } }, [newReq]);
+  useEffect(() => { if (newReq) { setErr(""); setB({ ...BILL0, lines: [{ ...LINE0 }] }); setTimeout(() => boxRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); } }, [newReq]);
+  const n4 = (x) => Math.round(x * 10000) / 10000;
+  const itemOf = (l) => data.items.find((i) => i.is_active && !i.is_produced && i.name === l.name.trim());
+  const pkOf = (it) => !!(it && it.buy_unit && A(it.pack_qty) > 1);
+  const facOf = (it, l) => (pkOf(it) && l.pk ? A(it.pack_qty) : 1);
+  const lastP = (it, l) => { const x = it && data.lastBy[it.id]; return x && A(x.unit_price) > 0 ? r2(A(x.unit_price) * facOf(it, l)) : ""; };
+  const lineCalc = (l) => { const it = itemOf(l), q = A(l.qty);
+    const price = l.last === "total" ? (q ? A(l.total) / q : 0) : A(l.price);
+    const total = l.last === "total" ? A(l.total) : r2(q * A(l.price));
+    return { it, q, price, total, f: facOf(it, l) }; };
+  const setL = (i, patch) => setB((x) => ({ ...x, lines: x.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
+  const onLineName = (i, v) => {
+    const it = data.items.find((x) => x.is_active && !x.is_produced && x.name === v.trim());
+    setB((x) => ({ ...x, lines: x.lines.map((l, j) => { if (j !== i) return l;
+      const n = { ...l, name: v };
+      if (it) { n.pk = true; n.loc = it.def_for_loc || "main"; n.last = "price"; n.price = String(lastP(it, n)); }
+      return n; }) }));
+  };
+  const flipUnit = (i) => setB((x) => ({ ...x, lines: x.lines.map((l, j) => { if (j !== i) return l;
+    const n = { ...l, pk: !l.pk }; n.last = "price"; n.price = String(lastP(itemOf(n), n)); return n; }) }));
+  const lines = b?.lines || [];
+  const calcs = lines.map(lineCalc);
+  const linesSum = r2(calcs.reduce((t, c) => t + (c.it && c.q > 0 ? c.total : 0), 0));
   const rows = data.bills.map((x) => ({ x, left: billLeft(data, x) }));
   const open = rows.filter((r) => r.left > 0.004 || r.left < -0.004).sort((a, c) => a.x.bill_date.localeCompare(c.x.bill_date));
   const doneToday = rows.filter((r) => Math.abs(r.left) <= 0.004 && r.x.bill_date === data.date);
   const save = async () => {
     setErr("");
-    const amt = A(b.amt);
+    const used = lines.map((l, i) => ({ l, c: calcs[i] })).filter(({ l }) => l.name.trim() || A(l.qty));
+    for (const { l, c } of used) {
+      if (!c.it) return setErr(`"${l.name.trim() || "?"}" ไม่มีในรายการสินค้า — เลือกจากรายชื่อ (สินค้าใหม่: บันทึกบิลแล้วกด "ใส่สินค้า")`);
+      if (!(c.q > 0)) return setErr(`${c.it.name}: ใส่จำนวน`);
+      if (!(c.total > 0)) return setErr(`${c.it.name}: ใส่ราคา`);
+    }
+    const amt = b.amt === "" && used.length ? linesSum : A(b.amt);
     if (!(amt > 0)) return setErr("ใส่ยอดเงินในบิล");
+    if (linesSum > amt + 0.004) return setErr(`สินค้ารวม ${fmt(linesSum, 2)} เกินยอดบิล ${fmt(amt, 2)} บาท`);
     if (b.id && amt + 0.004 < (data.billSum[b.id] || 0)) return setErr(`ยอดบิลต่ำกว่าสินค้าที่ใส่ไปแล้ว (${fmt(data.billSum[b.id], 2)})`);
     setBusy(true);
     try {
@@ -644,8 +676,18 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
         if (data.billSum[b.id]) { const o = data.bills.find((x) => x.id === b.id);   // มีสินค้าแล้ว: เปลี่ยนได้แค่ยอดกับหมายเหตุ
           Object.assign(row, { vendor_name: o.vendor_name, paid_from: o.paid_from, paid_entity: o.paid_entity, has_tax_invoice: o.has_tax_invoice, vat_entity: o.vat_entity }); }
         chk(await supabase.from("inv_bills").update({ ...row, updated_at: new Date().toISOString() }).eq("id", b.id));
-      } else chk(await supabase.from("inv_bills").insert({ ...row, bill_date: data.date }));
-      setB(null); setMsg(b.id ? "แก้บิลแล้ว" : "ลงบิลแล้ว — กด \"ใส่สินค้า\" เมื่อพร้อม"); await reload();
+      } else {
+        const billId = chk(await supabase.from("inv_bills").insert({ ...row, bill_date: data.date }).select("id").single()).id;
+        if (used.length) {
+          const prs = used.map(({ l, c }) => ({ purchase_date: data.date, item_id: c.it.id, qty: n4(c.q * c.f), unit_price: n4(c.price / c.f), amount: r2(c.total),
+            has_tax_invoice: row.has_tax_invoice, vat_entity: row.vat_entity, for_loc: l.loc || c.it.def_for_loc || "main",
+            paid_from: row.paid_from, paid_entity: row.paid_entity, vendor_name: row.vendor_name, bill_id: billId }));
+          const { error } = await supabase.from("inv_purchases").insert(prs);
+          if (error) { await supabase.from("inv_bills").delete().eq("id", billId); throw error; }
+        }
+      }
+      const full = !b.id && used.length && Math.abs(amt - linesSum) <= 0.004;
+      setB(null); setMsg(b.id ? "แก้บิลแล้ว" : full ? "ลงบิลพร้อมสินค้าแล้ว — ครบยอด" : used.length ? "ลงบิลแล้ว — สินค้ายังไม่ครบยอด กด \"ใส่สินค้า\" ใส่ต่อได้" : "ลงบิลแล้ว — กด \"ใส่สินค้า\" เมื่อพร้อม"); await reload();
     } catch (e) { setErr(errText(e)); }
     setBusy(false);
   };
@@ -672,7 +714,7 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
       <div className="bar" style={{ margin: 0, flexWrap: "nowrap" }}><span>บิลรอใส่รายละเอียด {open.length ? <span className="tag">{open.length} บิล</span> : null}</span></div>
       {b && <div style={{ background: "var(--warn)", padding: 8, borderRadius: "var(--r-input)", margin: "8px 0" }}>
         <div className="row">
-          <label>ยอดเงินในบิล (บาท)<Num value={b.amt} onChange={(v) => setB({ ...b, amt: v })} w="8em" /></label>
+          <label>ยอดเงินในบิล (บาท)<Num value={b.amt} ph={!b.id && linesSum ? fmt(linesSum, 2) : ""} onChange={(v) => setB({ ...b, amt: v })} w="8em" /></label>
           <label style={{ flex: "1 1 140px" }}>ร้านที่ซื้อ<input list="wh-vendors" value={b.vendor} disabled={locked} onChange={(e) => setB({ ...b, vendor: e.target.value })} style={{ width: "100%" }} /></label>
         </div>
         <div className="row">
@@ -683,7 +725,31 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
             {VAT_ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
           <label style={{ flex: "1 1 120px" }}>หมายเหตุ<input value={b.note} onChange={(e) => setB({ ...b, note: e.target.value })} style={{ width: "100%" }} /></label>
         </div>
-        <p className="small muted">{b.id ? "" : `บิลลงวันที่ ${dm(data.date)} · `}ยังไม่ลงบัญชีจนกว่าจะใส่สินค้า (เงินออกจากลิ้นชักจะขึ้นหน้าร้านตอนใส่สินค้า){locked ? " · บิลนี้มีสินค้าแล้ว แก้ได้แค่ยอดและหมายเหตุ" : ""}</p>
+        {!b.id && <div className="bl-box">
+          <div className="small b">สินค้าในบิล</div>
+          <datalist id="wh-bill-items">{data.items.filter((i) => i.is_active && !i.is_produced).map((i) => <option key={i.id} value={i.name} />)}</datalist>
+          {lines.map((l, i) => { const c = calcs[i], it = c.it, unit = it ? (pkOf(it) && l.pk ? it.buy_unit : it.unit) : "หน่วย";
+            return (
+              <div key={i} className="bl-row">
+                <input className="bl-name" list="wh-bill-items" placeholder="พิมพ์ชื่อสินค้า" value={l.name} onChange={(e) => onLineName(i, e.target.value)} />
+                <span className="bl-nums qm">
+                  <input className="qx" inputMode="decimal" placeholder="จำนวน" value={l.qty} onChange={(e) => setL(i, { qty: e.target.value.replace(/[^0-9.]/g, "") })} />
+                  {pkOf(it) ? <button type="button" className="qu sw" onClick={() => flipUnit(i)}>{unit}</button> : <span className="qu">{unit}</span>}×
+                  <input className="qx" inputMode="decimal" placeholder="ราคา" value={l.last === "total" ? (c.q ? String(r2(c.price)) : "") : l.price}
+                    onChange={(e) => setL(i, { price: e.target.value.replace(/[^0-9.]/g, ""), last: "price" })} />=
+                  <input className="qx qtot" inputMode="decimal" placeholder="รวม" value={l.last === "total" ? l.total : c.q && l.price !== "" ? String(c.total) : ""}
+                    onChange={(e) => setL(i, { total: e.target.value.replace(/[^0-9.]/g, ""), last: "total" })} />
+                  {it && <select className="qs" aria-label="คชจ.ของ" value={l.loc || it.def_for_loc || "main"} onChange={(e) => setL(i, { loc: e.target.value })}>
+                    {QLOC.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
+                  <button type="button" className="link red" aria-label="ลบแถว" onClick={() => setB((x) => ({ ...x, lines: x.lines.filter((_, j) => j !== i) }))}>✕</button>
+                </span>
+                {it && pkOf(it) && <div className="small muted">1 {it.buy_unit} = {fmt(it.pack_qty)} {it.unit}{data.lastBy[it.id] ? "" : " · ยังไม่มีราคาครั้งก่อน"}</div>}
+              </div>); })}
+          <button type="button" className="link" onClick={() => setB((x) => ({ ...x, lines: [...x.lines, { ...LINE0 }] }))}>+ เพิ่มสินค้า</button>
+          {lines.length > 0 && <p className="small">สินค้ารวม <b>{fmt(linesSum, 2)}</b> บาท{b.amt === "" ? " · ยอดบิลใช้ยอดนี้" : Math.abs(A(b.amt) - linesSum) > 0.004
+            ? <span className="red"> · ต่างจากยอดบิล {fmt(r2(A(b.amt) - linesSum), 2)} บาท</span> : " · ตรงยอดบิล"}</p>}
+        </div>}
+        <p className="small muted">{b.id ? "" : `บิลลงวันที่ ${dm(data.date)} · `}{!b.id && linesSum > 0 ? "สินค้าในบิลลงบัญชีทันทีที่บันทึก" : "ยังไม่ลงบัญชีจนกว่าจะใส่สินค้า"} (เงินออกจากลิ้นชักจะขึ้นหน้าร้านตอนใส่สินค้า){locked ? " · บิลนี้มีสินค้าแล้ว แก้ได้แค่ยอดและหมายเหตุ" : ""}</p>
         {err && <p className="red">{err}</p>}
         <div className="row"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : b.id ? "บันทึกที่แก้" : "บันทึกบิล"}</button><button className="ghost" onClick={() => setB(null)}>ยกเลิก</button></div>
       </div>}
