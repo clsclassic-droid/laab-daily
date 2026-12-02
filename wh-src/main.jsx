@@ -298,9 +298,9 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
             onChange={(e) => (editing ? saveDef(it, "def_tax_invoice", e.target.checked) : (setD(it.id, "inv", e.target.checked), commit(it, { inv: e.target.checked })))} />VAT</label>
         <div className="qo">
           <span className="qp"><span className="ql">ซื้อร้าน</span>
-            <input className={"qs qvend" + chg((v.vendor || "").trim(), defVend)} list="wh-vendors" disabled={lock} placeholder="—"
+            <Suggest inputClassName={"qs qvend" + chg((v.vendor || "").trim(), defVend)} style={{ display: "inline-block" }} options={data.vendors || []} disabled={lock} placeholder="—"
               value={editing ? (draft[it.id]?.dv ?? defVend) : v.vendor || ""}
-              onChange={(e) => setD(it.id, editing ? "dv" : "vendor", e.target.value)}
+              onChange={(val) => setD(it.id, editing ? "dv" : "vendor", val)}
               onBlur={(e) => { const x = e.target.value.trim(); if (editing) { if (x !== defVend) saveDef(it, "def_vendor_name", x || null); setDraft((o) => { const n = { ...o }; delete n[it.id]; return n; }); }
                 else if (draft[it.id] && draft[it.id].vendor !== undefined) commit(it, { vendor: x }); }} /></span>
           <span className="qp"><span className="ql">คชจ.ของ</span>
@@ -340,7 +340,6 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
 
   return (
     <div className="card">
-      <datalist id="wh-vendors">{(data.vendors || []).map((x) => <option key={x} value={x} />)}</datalist>
       <div className="bar"><h2 style={{ margin: 0 }}>ซื้อของวันนี้</h2><span className="muted small" style={{ marginLeft: "auto" }}>{data.purchases.length} รายการ</span></div>
       {diffs.length > 0 && <p className="qwarn">⚠ ราคาต่างจากครั้งก่อนเกิน 10% · <span className="nw">{diffs.length} รายการ</span></p>}
       <div className="qtools">
@@ -551,9 +550,8 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
             </select>
           </label>
           <label style={{ flex: "1 1 220px" }}>รายการ
-            <input list="items" value={f.name} onChange={(e) => onName(e.target.value)} placeholder="พิมพ์ชื่อ (ชื่อใหม่ = เพิ่มสินค้าใหม่)" style={{ width: "100%" }} />
+            <Suggest options={data.items.filter((i) => i.is_active && (!f.cat || known || i.category === f.cat)).map((i) => i.name)} value={f.name} onChange={onName} placeholder="พิมพ์ชื่อ (ชื่อใหม่ = เพิ่มสินค้าใหม่)" />
           </label>
-          <datalist id="items">{data.items.filter((i) => i.is_active && (!f.cat || known || i.category === f.cat)).map((i) => <option key={i.id} value={i.name} />)}</datalist>
           <label>{known ? "หน่วย" : "หน่วยที่ซื้อมา"}<input value={f.unit} disabled={!!known} onChange={(e) => set("unit", e.target.value)} style={{ width: "6em" }} /></label>
         </div>
         {f.name.trim() && !known && <p className="warn small">สินค้าใหม่ — จะเพิ่มเข้ารายการสินค้าตอนบันทึก
@@ -594,7 +592,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
         </div>}
         {f.paidFrom === "credit" && <p className="small muted">ซื้อเชื่อ: ยอดที่ยังไม่จ่ายขึ้นใน "หนี้ค่าของค้างจ่าย" ด้านล่าง กดจ่ายเมื่อจ่ายจริง{total && !f.id ? <> · ค้าง <b>{fmt(r2(total - A(f.paidNow)), 2)}</b> บาท</> : null}</p>}
         <div className="row">
-          <label style={{ flex: "1 1 160px" }}>ร้านที่ซื้อ<input list="wh-vendors" value={f.vendor} disabled={!!bill} onChange={(e) => set("vendor", e.target.value)} style={{ width: "100%" }} /></label>
+          <label style={{ flex: "1 1 160px" }}>ร้านที่ซื้อ<Suggest options={data.vendors || []} value={f.vendor} disabled={!!bill} onChange={(v) => set("vendor", v)} style={{ width: "100%" }} /></label>
           <label style={{ flex: "1 1 160px" }}>หมายเหตุ<input value={f.note} onChange={(e) => set("note", e.target.value)} style={{ width: "100%" }} /></label>
         </div>
         <p className="small muted">
@@ -643,14 +641,14 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
 }
 
 /* ช่องพิมพ์ + รายการให้เลือกของแอปเอง (เลื่อนดูได้) แทน datalist ที่ iPad แสดงแค่ 3 รายการบนแถบคีย์บอร์ด */
-function Suggest({ value, options, onChange, className, style, placeholder, disabled }) {
+function Suggest({ value, options, onChange, className, inputClassName, style, placeholder, disabled, onBlur }) {
   const [open, setOpen] = useState(false);
   const q = (value || "").trim().toLowerCase();
   const list = options.filter((o) => !q || o.toLowerCase().includes(q)).slice(0, 80);
   const exact = list.length === 1 && list[0] === (value || "").trim();
   return (
     <span className={"sg-wrap " + (className || "")} style={style}>
-      <input value={value} placeholder={placeholder} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+      <input className={inputClassName} value={value} placeholder={placeholder} disabled={disabled} onFocus={() => setOpen(true)} onBlur={(e) => { setOpen(false); if (onBlur) onBlur(e); }}
         onChange={(e) => { setOpen(true); onChange(e.target.value); }} style={{ width: "100%" }} />
       {open && !disabled && list.length > 0 && !exact && <div className="sg-list">
         {list.map((o) => <div key={o} className="sg-opt" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(o); setOpen(false); }}>{o}</div>)}
