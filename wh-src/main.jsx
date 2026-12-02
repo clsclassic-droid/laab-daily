@@ -245,6 +245,14 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   const subGroups = (list) => {
     const m = {};
     for (const it of list) { const k = SUB_ORDER.includes(it.def_for_loc) ? it.def_for_loc : "main"; (m[k] = m[k] || []).push(it); }
+    /* 2 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": รายการที่ซื้อแล้ววันนี้ขึ้นบนสุดของกลุ่ม เรียงให้ร้านเดียวกันอยู่ติดกัน (ไม่ระบุร้านอยู่ท้ายของกลุ่มที่ซื้อแล้ว) · ที่ยังไม่ซื้ออยู่ล่างตามลำดับเดิม
+       ใช้ร้านที่บันทึกแล้ว (ไม่ใช่ที่กำลังพิมพ์) เพื่อไม่ให้แถวกระโดดตอนพิมพ์ */
+    const bv = (it) => { const l = today[it.id] || []; return l.length ? ((l[0].vendor_name || "").trim() || "\uffff") : null; };
+    for (const k of Object.keys(m)) m[k].sort((a, b) => { const x = bv(a), y = bv(b);
+      if (x === null && y === null) return 0;
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return x.localeCompare(y, "th") || a.name.localeCompare(b.name, "th"); });
     const ks = SUB_ORDER.filter((k) => m[k]);
     return ks.map((k) => [k, ks.length > 1 ? (k === "main" ? "ใช้หลายร้าน" : QLOC.find(([x]) => x === k)[1]) : null, m[k]]);
   };
