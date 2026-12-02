@@ -621,6 +621,23 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
   );
 }
 
+/* ช่องพิมพ์ + รายการให้เลือกของแอปเอง (เลื่อนดูได้) แทน datalist ที่ iPad แสดงแค่ 3 รายการบนแถบคีย์บอร์ด */
+function Suggest({ value, options, onChange, className, style, placeholder, disabled }) {
+  const [open, setOpen] = useState(false);
+  const q = (value || "").trim().toLowerCase();
+  const list = options.filter((o) => !q || o.toLowerCase().includes(q)).slice(0, 80);
+  const exact = list.length === 1 && list[0] === (value || "").trim();
+  return (
+    <span className={"sg-wrap " + (className || "")} style={style}>
+      <input value={value} placeholder={placeholder} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+        onChange={(e) => { setOpen(true); onChange(e.target.value); }} style={{ width: "100%" }} />
+      {open && !disabled && list.length > 0 && !exact && <div className="sg-list">
+        {list.map((o) => <div key={o} className="sg-opt" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(o); setOpen(false); }}>{o}</div>)}
+      </div>}
+    </span>
+  );
+}
+
 /* ── บิลยอดเงินก่อน รายละเอียดสินค้าทีหลัง (แบบ ก: บิลไม่ลงบัญชีเอง ลงตามรายการที่ใส่) ── */
 const BILL0 = { id: null, amt: "", vendor: "", from: "pool", ent: "LS", inv: false, vatEnt: "", note: "", lines: [] };
 /* ลงบิลพร้อมสินค้าในหน้าเดียว (2 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 12:55) — แถวสินค้า: ชื่อ · จำนวน · หน่วย (แตะสลับหน่วยซื้อ) · ราคา/หน่วย · รวม · คชจ.ของ
@@ -650,6 +667,7 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
   };
   const flipUnit = (i) => setB((x) => ({ ...x, lines: x.lines.map((l, j) => { if (j !== i) return l;
     const n = { ...l, pk: !l.pk }; n.last = "price"; n.price = String(lastP(itemOf(n), n)); return n; }) }));
+  const billItemNames = data.items.filter((i) => i.is_active && !i.is_produced).map((i) => i.name);
   const lines = b?.lines || [];
   const calcs = lines.map(lineCalc);
   const linesSum = r2(calcs.reduce((t, c) => t + (c.it && c.q > 0 ? c.total : 0), 0));
@@ -715,7 +733,7 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
       {b && <div style={{ background: "var(--warn)", padding: 8, borderRadius: "var(--r-input)", margin: "8px 0" }}>
         <div className="row">
           <label>ยอดเงินในบิล (บาท)<Num value={b.amt} ph={!b.id && linesSum ? fmt(linesSum, 2) : ""} onChange={(v) => setB({ ...b, amt: v })} w="8em" /></label>
-          <label style={{ flex: "1 1 140px" }}>ร้านที่ซื้อ<input list="wh-vendors" value={b.vendor} disabled={locked} onChange={(e) => setB({ ...b, vendor: e.target.value })} style={{ width: "100%" }} /></label>
+          <label style={{ flex: "1 1 140px" }}>ร้านที่ซื้อ<Suggest options={data.vendors || []} value={b.vendor} disabled={locked} onChange={(v) => setB({ ...b, vendor: v })} style={{ width: "100%" }} /></label>
         </div>
         <div className="row">
           <label>จ่ายจาก<select value={b.from} disabled={locked} onChange={(e) => setB({ ...b, from: e.target.value })}>{PAID.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
@@ -727,11 +745,10 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
         </div>
         {!b.id && <div className="bl-box">
           <div className="small b">สินค้าในบิล</div>
-          <datalist id="wh-bill-items">{data.items.filter((i) => i.is_active && !i.is_produced).map((i) => <option key={i.id} value={i.name} />)}</datalist>
           {lines.map((l, i) => { const c = calcs[i], it = c.it, unit = it ? (pkOf(it) && l.pk ? it.buy_unit : it.unit) : "หน่วย";
             return (
               <div key={i} className="bl-row">
-                <input className="bl-name" list="wh-bill-items" placeholder="พิมพ์ชื่อสินค้า" value={l.name} onChange={(e) => onLineName(i, e.target.value)} />
+                <Suggest className="bl-name" options={billItemNames} placeholder="พิมพ์ชื่อสินค้า" value={l.name} onChange={(v) => onLineName(i, v)} />
                 <span className="bl-nums qm">
                   <input className="qx" inputMode="decimal" placeholder="จำนวน" value={l.qty} onChange={(e) => setL(i, { qty: e.target.value.replace(/[^0-9.]/g, "") })} />
                   {pkOf(it) ? <button type="button" className="qu sw" onClick={() => flipUnit(i)}>{unit}</button> : <span className="qu">{unit}</span>}×
