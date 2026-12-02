@@ -473,7 +473,8 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
           buy_unit: packOK ? pkUnit : null, pack_qty: packOK ? pkQty : null })
           .select("id").single()).id;
       }
-      const row = { purchase_date: bill ? bill.bill_date : data.date, item_id: itemId, qty: baseQty, unit_price: basePrice, amount: total, has_tax_invoice: f.inv, vat_entity: f.inv && f.vatEnt ? f.vatEnt : null,
+      const moveTo = f.id && !f.billId && f.date && /^\d{4}-\d{2}-\d{2}$/.test(f.date) ? f.date : null;   // แก้วันที่ซื้อ (เฉพาะรายการเดี่ยวที่ไม่อยู่ในบิล)
+      const row = { purchase_date: moveTo || (bill ? bill.bill_date : data.date), item_id: itemId, qty: baseQty, unit_price: basePrice, amount: total, has_tax_invoice: f.inv, vat_entity: f.inv && f.vatEnt ? f.vatEnt : null,
         for_loc: f.forLoc, paid_from: f.paidFrom, paid_entity: noEnt(f.paidFrom) ? null : f.paidEnt,
         vendor_name: f.vendor.trim() || null, note: f.note.trim() || null, bill_id: f.billId || null };
       const now = f.paidFrom === "credit" && !f.id && !bill ? A(f.paidNow) : 0;
@@ -486,7 +487,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
           paid_from: f.nowFrom, paid_entity: f.nowFrom === "pool" ? null : f.nowEnt, note: "จ่ายตอนซื้อ" }));
       }
       const done = bill && r2(left - total) <= 0.004;
-      setMsg(done ? "บิลครบยอดแล้ว" : f.id ? "แก้รายการแล้ว" : "บันทึกแล้ว");
+      setMsg(done ? "บิลครบยอดแล้ว" : f.id ? (moveTo && moveTo !== data.date ? `ย้ายไปวันที่ ${moveTo.slice(8)}/${moveTo.slice(5, 7)} แล้ว` : "แก้รายการแล้ว") : "บันทึกแล้ว");
       if (done) { setBillId(null); setF(EMPTY); }
       else setF({ ...EMPTY, cat: f.cat, forLoc: f.forLoc, paidFrom: f.paidFrom, paidEnt: f.paidEnt, vendor: f.vendor, inv: bill ? f.inv : false, vatEnt: bill ? f.vatEnt : "",
         nowFrom: f.nowFrom, nowEnt: f.nowEnt, billId: f.billId });
@@ -496,7 +497,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
   };
   const edit = (p) => {
     const it = data.itemById[p.item_id] || {};
-    setF({ id: p.id, name: it.name || "", cat: it.category || "", unit: it.unit || "", tier2: it.tier === 2, qty: String(p.qty),
+    setF({ id: p.id, date: p.purchase_date, name: it.name || "", cat: it.category || "", unit: it.unit || "", tier2: it.tier === 2, qty: String(p.qty),
       price: String(p.unit_price ?? ""), total: String(p.amount), last: "total", forLoc: p.for_loc, paidFrom: p.paid_from,
       paidEnt: p.paid_entity || "LS", inv: p.has_tax_invoice, vatEnt: p.vat_entity || "", vendor: p.vendor_name || "", note: p.note || "", paidNow: "", nowFrom: "pool", nowEnt: "LS",
       billId: p.bill_id || null, origAmt: p.bill_id ? A(p.amount) : 0, inner: "", pack: "", byPack: false });   // แก้รายการเดิม = กรอกเป็นหน่วยเล็ก
@@ -593,6 +594,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
         {f.paidFrom === "credit" && <p className="small muted">ซื้อเชื่อ: ยอดที่ยังไม่จ่ายขึ้นใน "หนี้ค่าของค้างจ่าย" ด้านล่าง กดจ่ายเมื่อจ่ายจริง{total && !f.id ? <> · ค้าง <b>{fmt(r2(total - A(f.paidNow)), 2)}</b> บาท</> : null}</p>}
         <div className="row">
           <label style={{ flex: "1 1 160px" }}>ร้านที่ซื้อ<Suggest options={data.vendors || []} value={f.vendor} disabled={!!bill} onChange={(v) => set("vendor", v)} style={{ width: "100%" }} /></label>
+          {f.id && !f.billId && <label>วันที่ซื้อ<input type="date" value={f.date || data.date} onChange={(e) => e.target.value && set("date", e.target.value)} /></label>}
           <label style={{ flex: "1 1 160px" }}>หมายเหตุ<input value={f.note} onChange={(e) => set("note", e.target.value)} style={{ width: "100%" }} /></label>
         </div>
         <p className="small muted">
