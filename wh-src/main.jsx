@@ -578,7 +578,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
         </div>}
         {f.paidFrom === "credit" && <p className="small muted">ซื้อเชื่อ: ยอดที่ยังไม่จ่ายขึ้นใน "หนี้ค่าของค้างจ่าย" ด้านล่าง กดจ่ายเมื่อจ่ายจริง{total && !f.id ? <> · ค้าง <b>{fmt(r2(total - A(f.paidNow)), 2)}</b> บาท</> : null}</p>}
         <div className="row">
-          <label style={{ flex: "1 1 160px" }}>ร้านที่ซื้อ<input value={f.vendor} disabled={!!bill} onChange={(e) => set("vendor", e.target.value)} style={{ width: "100%" }} /></label>
+          <label style={{ flex: "1 1 160px" }}>ร้านที่ซื้อ<input list="wh-vendors" value={f.vendor} disabled={!!bill} onChange={(e) => set("vendor", e.target.value)} style={{ width: "100%" }} /></label>
           <label style={{ flex: "1 1 160px" }}>หมายเหตุ<input value={f.note} onChange={(e) => set("note", e.target.value)} style={{ width: "100%" }} /></label>
         </div>
         <p className="small muted">
@@ -673,7 +673,7 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
       {b && <div style={{ background: "var(--warn)", padding: 8, borderRadius: "var(--r-input)", margin: "8px 0" }}>
         <div className="row">
           <label>ยอดเงินในบิล (บาท)<Num value={b.amt} onChange={(v) => setB({ ...b, amt: v })} w="8em" /></label>
-          <label style={{ flex: "1 1 140px" }}>ร้านที่ซื้อ<input value={b.vendor} disabled={locked} onChange={(e) => setB({ ...b, vendor: e.target.value })} style={{ width: "100%" }} /></label>
+          <label style={{ flex: "1 1 140px" }}>ร้านที่ซื้อ<input list="wh-vendors" value={b.vendor} disabled={locked} onChange={(e) => setB({ ...b, vendor: e.target.value })} style={{ width: "100%" }} /></label>
         </div>
         <div className="row">
           <label>จ่ายจาก<select value={b.from} disabled={locked} onChange={(e) => setB({ ...b, from: e.target.value })}>{PAID.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
