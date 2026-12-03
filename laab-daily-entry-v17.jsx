@@ -1003,7 +1003,7 @@ function whSplit(entries) {
     const bank = r2(L.filter((l) => l.account_code === PAY.transfer.code).reduce((s, l) => s + A(l.credit) - A(l.debit), 0));
     const codes = {};   // ต้นทุนแยกตามรหัสบัญชี → ใช้โชว์ในหัวหมวดของหน้าร้าน (27 พ.ย. 2569)
     for (const l of costLines) codes[l.account_code] = r2((codes[l.account_code] || 0) + A(l.debit) - A(l.credit));
-    const ic = L.some((l) => l.account_code === `2100${SFX}` || l.account_code === "1140-NS");   // ร้านลาบเอาของจากร้านก๋วยเตี๋ยว (3 ธ.ค. 2569)
+    const ic = L.some((l) => /^(114\d|210\d)-/.test(l.account_code));   // เอาของข้ามร้าน/หนี้ระหว่างร้าน (บัญชี 114x ลูกหนี้ · 210x เจ้าหนี้ — 3 ธ.ค. 2569)
     return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, cost, grp, cash, bank, codes, itemCat: e.itemCat || null, ic };
   });
 }
@@ -1015,6 +1015,7 @@ function whGroups(list) {
   const catOf = (w) => catKeys.find((k) => w.codes && A(w.codes[CATS[k].code]) !== 0);
   const info = (w) => {
     if (w.type === "wh_draw") return { key: "0draw", label: "เบิกจากคลังกลาง" };
+    if (w.type === "wh_pay" && /^I[PR]-/.test(w.no || "")) return { key: "9icpay", label: "จ่ายคืน/รับคืน หนี้ระหว่างร้าน" };
     if (w.type === "wh_pay") return { key: "9pay", label: "จ่ายแทน (เงินสด/โอน)" };
     const c = catOf(w);
     if (c) return { key: "1" + String(catKeys.indexOf(c)).padStart(3, "0"), label: CATS[c].label };

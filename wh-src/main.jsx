@@ -21,13 +21,20 @@ const ENTS = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ�
 const ENT_NAME = Object.fromEntries(ENTS);
 const PAY_FROM = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอน"]];
 // 3 ธ.ค. 2569: "ic" = ร้านลาบเอาของจากร้านก๋วยเตี๋ยว (คนละผู้เสียภาษี) → ตั้งหนี้ระหว่างกิจการ 2100-LS / 1140-NS · ใช้ได้เฉพาะ คชจ.ของ = ร้านลาบ
-const IC = "ic", IC_NAME = "ค้างร้านก๋วยเตี๋ยว";
-const PAID = [...PAY_FROM, ["credit", "ซื้อเชื่อ (จ่ายทีหลัง)"], [IC, IC_NAME + " (ร้านลาบเอาของ)"]];
+// 3 ธ.ค. 2569 บ่าย (บอสหนึ่ง "แก้เลย" 13:53): ขยายเป็น "เอาจากร้านอื่น" ได้ทุกคู่ (คิดราคาทุน) · paid_entity = ร้านที่ให้ของ
+//   ร้านที่เอาไป: ต้นทุน / เจ้าหนี้ระหว่างกิจการ · ร้านที่ให้: ลูกหนี้ระหว่างกิจการ / ลดต้นทุน (ฐานข้อมูล wh_post_purchase + inv_ic_accounts)
+//   จ่ายคืน = เมนู "หนี้ระหว่างร้าน" (inv_ic_payments)
+const IC = "ic", IC_NAME = "เอาจากร้านอื่น";
+const PAID = [...PAY_FROM, ["credit", "ซื้อเชื่อ (จ่ายทีหลัง)"], [IC, IC_NAME + " (คิดราคาทุน)"]];
 const PAID_BILL = PAID.filter(([k]) => k !== IC);
-const PAID_NAME = { ...Object.fromEntries(PAY_FROM), credit: "ซื้อเชื่อ", [IC]: IC_NAME };
-const icErr = (loc, paid) => (paid === IC && loc !== "ls" ? `"${IC_NAME}" ใช้ได้เฉพาะ คชจ.ของ = ร้านลาบ` : "");
+const PAID_NAME = { ...Object.fromEntries(PAY_FROM), credit: "ซื้อเชื่อ", [IC]: "เอาจาก" };
 const noEnt = (pf) => pf === "pool" || pf === "credit"; // กองกลาง/ซื้อเชื่อ ไม่ระบุร้านที่จ่าย
 const LOC_ENT = { ls: "LS", factory: "FT", gbs: "GBS", gbk: "GBK", ns: "NS" };
+/* ร้านที่ให้ของ: ใช้ที่เลือกไว้ถ้าเป็นคนละร้านกับที่เอาไป ไม่งั้นเดาให้ (ร้านลาบ↔ร้านก๋วยเตี๋ยว ที่เหลือร้านแรกที่ไม่ใช่ตัวเอง) */
+const defGiver = (loc) => (loc === "ls" ? "NS" : loc === "ns" ? "LS" : (ENTS.find(([k]) => k !== LOC_ENT[loc]) || ["LS"])[0]);
+const icGiver = (loc, ent) => (ent && ENT_NAME[ent] && ent !== LOC_ENT[loc] ? ent : defGiver(loc));
+const icErr = (loc, paid) => (paid === IC && !LOC_ENT[loc] ? `"${IC_NAME}" ใช้ได้เมื่อ คชจ.ของ เป็นร้าน (ไม่ใช่คลังกลาง/บ้าน)` : "");
+const paidTxt = (p) => PAID_NAME[p.paid_from] + (p.paid_entity && !noEnt(p.paid_from) ? " " + ENT_NAME[p.paid_entity] : "");
 
 const A = (v) => { const n = parseFloat(String(v ?? "").replace(/,/g, "")); return isFinite(n) ? n : 0; };
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -154,9 +161,9 @@ const Num = ({ value, onChange, ph, w }) => (
    ราคาว่าง = ใช้ราคาครั้งก่อน · ต่างจากครั้งก่อนเกิน 10% = เตือน */
 /* หัวข้อ/หมวด มาจากฐานข้อมูล (inv_cat_groups · inv_categories.group_id/sort_order) — บอสแก้เองที่เมนูสินค้า (19 พ.ย.) */
 const QLOC = [["main", "คลังกลาง"], ["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["home", "บ้าน"]];
-const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "เงินโอน"], ["credit", "เงินเชื่อ"], [IC, IC_NAME]];
+const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "เงินโอน"], ["credit", "เงินเชื่อ"], [IC, "เอาจากร้านอื่น"]];
 const dTH = (d) => { const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${+d.slice(8)} ${m[+d.slice(5, 7) - 1]}`; };
-const entFor = (loc, paid, ent) => (paid === IC ? "NS" : noEnt(paid) ? null : LOC_ENT[loc] || ent || "LS");
+const entFor = (loc, paid, ent) => (paid === IC ? icGiver(loc, ent) : noEnt(paid) ? null : LOC_ENT[loc] || ent || "LS");
 
 function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   const [draft, setDraft] = useState({}), [open, setOpen] = useState({}), [editCat, setEditCat] = useState(""), [q, setQ] = useState(""), [ex, setEx] = useState({});
@@ -209,7 +216,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
       else {
         const f = fac(it);   // เก็บเป็นหน่วยเล็กเสมอ: จำนวน × f · ราคา ÷ f · ยอดเงินเท่าเดิม
         const row = { qty: n4(qty * f), unit_price: n4(price / f), amount: v.am ? r2(A(v.amt)) : r2(qty * price), for_loc: v.loc, paid_from: v.paid,
-          paid_entity: entFor(v.loc, v.paid, v.ent), has_tax_invoice: v.paid === IC ? false : !!v.inv, vendor_name: (v.vendor || "").trim() || null };
+          paid_entity: entFor(v.loc, v.paid, v.ent), has_tax_invoice: v.paid === IC ? false : !!v.inv,
+          vendor_name: v.paid === IC ? ENT_NAME[entFor(v.loc, v.paid, v.ent)] : (v.vendor || "").trim() || null };
         if (p) chk(await supabase.from("inv_purchases").update({ ...row, updated_at: new Date().toISOString() }).eq("id", p.id));
         else chk(await supabase.from("inv_purchases").insert({ ...row, purchase_date: data.date, item_id: it.id }));
       }
@@ -307,7 +315,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
           {!editing && <span className="qmore">{showOpt ? "▴" : "⋯"}</span>}</div>
         {showOpt && <div className="qopt">
         <label className={"qv" + ((editing ? it.def_tax_invoice : v.inv) ? " on" : "")}>
-          <input type="checkbox" disabled={lock} checked={editing ? !!it.def_tax_invoice : !!v.inv}
+          <input type="checkbox" disabled={lock || (editing ? defPaid : v.paid) === IC} checked={editing ? !!it.def_tax_invoice : !!v.inv}
             onChange={(e) => (editing ? saveDef(it, "def_tax_invoice", e.target.checked) : (setD(it.id, "inv", e.target.checked), commit(it, { inv: e.target.checked })))} />VAT</label>
         <div className="qo">
           <span className="qp"><span className="ql">ซื้อร้าน</span>
@@ -322,6 +330,10 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
           <span className="qp"><span className="ql">ใช้เงิน</span>
             <select className={"qs" + chg(v.paid, defPaid)} disabled={lock} value={editing ? defPaid : v.paid} onChange={(e) => onSel("paid", e.target.value)}>
               {QPAY.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>{(editing ? defPaid : v.paid) !== IC && <span className="ql">จ่าย</span>}
+            {(editing ? defPaid : v.paid) === IC && <select className="qs" aria-label="เอาจากร้าน" disabled={lock}
+                value={icGiver(editing ? defLoc : v.loc, editing ? it.def_paid_entity : v.ent)}
+                onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
+                {ENTS.filter(([k]) => k !== LOC_ENT[editing ? defLoc : v.loc]).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
             {!noEnt(editing ? defPaid : v.paid) && (editing ? defPaid : v.paid) !== IC && (editing ? defLoc : v.loc) === "main" &&
               <select className="qs" disabled={lock} value={(editing ? it.def_paid_entity : v.ent) || "LS"}
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
@@ -466,6 +478,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
   const baseQty = n4(qty * fct), basePrice = f.last === "price" ? n4(A(f.price) / fct) : baseQty ? n4(A(f.total) / baseQty) : 0;
   const vat = f.inv ? r2(total * 7 / 107) : 0;
   const forEnt = LOC_ENT[f.forLoc];
+  const giverF = f.paidFrom === IC ? icGiver(f.forLoc, f.paidEnt) : null;   // เอาจากร้านอื่น: ร้านที่ให้ของ
 
   const save = async () => {
     setErr("");
@@ -488,9 +501,10 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
       }
       const moveTo = f.id && !f.billId && f.date && /^\d{4}-\d{2}-\d{2}$/.test(f.date) ? f.date : null;   // แก้วันที่ซื้อ (เฉพาะรายการเดี่ยวที่ไม่อยู่ในบิล)
       if (icErr(f.forLoc, f.paidFrom)) throw new Error(icErr(f.forLoc, f.paidFrom));
-      const row = { purchase_date: moveTo || (bill ? bill.bill_date : data.date), item_id: itemId, qty: baseQty, unit_price: basePrice, amount: total, has_tax_invoice: f.paidFrom === IC ? false : f.inv, vat_entity: f.inv && f.vatEnt ? f.vatEnt : null,
-        for_loc: f.forLoc, paid_from: f.paidFrom, paid_entity: f.paidFrom === IC ? "NS" : noEnt(f.paidFrom) ? null : f.paidEnt,
-        vendor_name: f.vendor.trim() || null, note: f.note.trim() || null, bill_id: f.billId || null };
+      const isIc = f.paidFrom === IC;
+      const row = { purchase_date: moveTo || (bill ? bill.bill_date : data.date), item_id: itemId, qty: baseQty, unit_price: basePrice, amount: total, has_tax_invoice: isIc ? false : f.inv, vat_entity: !isIc && f.inv && f.vatEnt ? f.vatEnt : null,
+        for_loc: f.forLoc, paid_from: f.paidFrom, paid_entity: isIc ? giverF : noEnt(f.paidFrom) ? null : f.paidEnt,
+        vendor_name: isIc ? ENT_NAME[giverF] : f.vendor.trim() || null, note: f.note.trim() || null, bill_id: f.billId || null };
       const now = f.paidFrom === "credit" && !f.id && !bill ? A(f.paidNow) : 0;
       if (now > total) throw new Error("จ่ายไปแล้วมากกว่ายอดซื้อ");
       if (f.id) chk(await supabase.from("inv_purchases").update(row).eq("id", f.id));
@@ -596,8 +610,11 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
           {!noEnt(f.paidFrom) && f.paidFrom !== IC && <label>ของร้าน
             <select value={f.paidEnt} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>}
-          <label className="chk" style={{ paddingBottom: 12 }}><input type="checkbox" checked={f.inv} disabled={!!bill} onChange={(e) => set("inv", e.target.checked)} /> มีใบกำกับภาษี</label>
-          {f.inv && <label>ใบกำกับในนาม<select value={f.vatEnt} disabled={!!bill} onChange={(e) => set("vatEnt", e.target.value)}>
+          {f.paidFrom === IC && <label>เอาจากร้าน
+            <select value={giverF} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.filter(([k]) => k !== LOC_ENT[f.forLoc]).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          </label>}
+          {f.paidFrom !== IC && <label className="chk" style={{ paddingBottom: 12 }}><input type="checkbox" checked={f.inv} disabled={!!bill} onChange={(e) => set("inv", e.target.checked)} /> มีใบกำกับภาษี</label>}
+          {f.inv && f.paidFrom !== IC && <label>ใบกำกับในนาม<select value={f.vatEnt} disabled={!!bill} onChange={(e) => set("vatEnt", e.target.value)}>
             {VAT_ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
         </div>
         {f.paidFrom === "credit" && !f.id && !bill && <div className="row">
@@ -605,10 +622,12 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
           {A(f.paidNow) > 0 && <label>จ่ายจาก<select value={f.nowFrom} onChange={(e) => set("nowFrom", e.target.value)}>{PAY_FROM.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
           {A(f.paidNow) > 0 && f.nowFrom !== "pool" && <label>ของร้าน<select value={f.nowEnt} onChange={(e) => set("nowEnt", e.target.value)}>{ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
         </div>}
-        {f.paidFrom === IC && <p className="small muted">ร้านลาบเอาของจากร้านก๋วยเตี๋ยว: ร้านลาบตั้งหนี้ค้างจ่าย (2100) · ร้านก๋วยเตี๋ยวลดต้นทุนและตั้งลูกหนี้ร้านลาบ (1140) · ไม่มีใบกำกับ · คชจ.ของ ต้องเป็นร้านลาบ</p>}
+        {f.paidFrom === IC && (LOC_ENT[f.forLoc]
+          ? <p className="small muted">{LOC_NAME[f.forLoc]}เอาของจาก{ENT_NAME[giverF]} (ใส่ราคาทุน): {LOC_NAME[f.forLoc]}ลงต้นทุนและตั้งหนี้ค้างจ่าย · {ENT_NAME[giverF]}ลดต้นทุนและตั้งลูกหนี้ · ไม่มีใบกำกับ · จ่ายคืนที่เมนู "หนี้ระหว่างร้าน"</p>
+          : <p className="red small">"{IC_NAME}" ต้องเลือก "สำหรับ" เป็นร้าน (ไม่ใช่คลังกลาง/บ้าน)</p>)}
         {f.paidFrom === "credit" && <p className="small muted">ซื้อเชื่อ: ยอดที่ยังไม่จ่ายขึ้นใน "หนี้ค่าของค้างจ่าย" ด้านล่าง กดจ่ายเมื่อจ่ายจริง{total && !f.id ? <> · ค้าง <b>{fmt(r2(total - A(f.paidNow)), 2)}</b> บาท</> : null}</p>}
         <div className="row">
-          <label style={{ flex: "1 1 160px" }}>ร้านที่ซื้อ<Suggest options={data.vendors || []} value={f.vendor} disabled={!!bill} onChange={(v) => set("vendor", v)} style={{ width: "100%" }} /></label>
+          {f.paidFrom !== IC && <label style={{ flex: "1 1 160px" }}>ร้านที่ซื้อ<Suggest options={data.vendors || []} value={f.vendor} disabled={!!bill} onChange={(v) => set("vendor", v)} style={{ width: "100%" }} /></label>}
           {f.id && !f.billId && <label>วันที่ซื้อ<input type="date" value={f.date || data.date} onChange={(e) => e.target.value && set("date", e.target.value)} /></label>}
           <label style={{ flex: "1 1 160px" }}>หมายเหตุ<input value={f.note} onChange={(e) => set("note", e.target.value)} style={{ width: "100%" }} /></label>
         </div>
@@ -643,7 +662,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
                   <td className="r">{fmt(p.qty)} {it.unit}</td>
                   <td className="r">{fmt(p.amount, 2)}{A(p.vat_amount) ? <div className="small muted">VAT {fmt(p.vat_amount, 2)}</div> : null}</td>
                   <td className="nw">{LOC_NAME[p.for_loc]}</td>
-                  <td className="nw">{PAID_NAME[p.paid_from]}{p.paid_entity && !noEnt(p.paid_from) && p.paid_from !== IC ? " " + ENT_NAME[p.paid_entity] : ""}
+                  <td className="nw">{paidTxt(p)}
                     {p.paid_from === "credit" && <div className="small muted">ค้าง {fmt(r2(A(p.amount) - (data.paidBy[p.id] || 0)), 2)}</div>}</td>
                   <td className="nw"><button className="link" onClick={() => edit(p)}>แก้</button><button className="link red" onClick={() => del(p)}>ลบ</button></td>
                 </tr>);
@@ -915,6 +934,114 @@ function DebtCard({ data, reload, setMsg }) {
       </>}
       <p className="small muted">จ่ายจากลิ้นชัก/บัญชีร้าน = ลงบัญชีเงินออกจากร้านนั้นให้อัตโนมัติ (ขึ้นในหน้าร้านแบบดูอย่างเดียว) · กองกลางจ่าย = ไม่ลงบัญชีร้าน</p>
     </div>
+  );
+}
+
+/* ── เมนู "หนี้ระหว่างร้าน" (3 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 13:53) ──
+   ยอดหนี้ทุกคู่ ณ สิ้นวันที่เลือก (ฟังก์ชัน ic_balances: owed = เจ้าหนี้ในสมุดร้านที่ค้าง · mirror = ลูกหนี้ในสมุดร้านที่ให้ ควรเท่ากัน)
+   จ่ายคืน = inv_ic_payments → ฐานข้อมูลลงใบ IP- (ร้านที่ค้าง) / IR- (ร้านที่ได้คืน) ให้เอง · จ่ายบางส่วนได้ · ลบได้ */
+const ENT_LOCS = Object.fromEntries(ENTS.map(([k]) => [k, Object.keys(LOC_ENT).filter((l) => LOC_ENT[l] === k)]));
+function IcTab({ date, setMsg }) {
+  const [d, setD] = useState(null), [err, setErr] = useState(""), [pay, setPay] = useState(null), [busy, setBusy] = useState(false);
+  const [pair, setPair] = useState(null), [items, setItems] = useState(null);
+  const load = useCallback(async () => {
+    setErr("");
+    try {
+      const [bal, pays, ents, its] = await Promise.all([
+        supabase.rpc("ic_balances", { p_to: date }).then(chk),
+        fetchAll("inv_ic_payments", "*", (q) => q, "pay_date"),
+        fetchAll("inv_entity_accounts", "entity,bank_account", (q) => q, "entity"),
+        fetchAll("inv_items", "id,name,unit"),
+      ]);
+      setD({ bal, pays: pays.sort((a, b) => b.pay_date.localeCompare(a.pay_date) || b.created_at.localeCompare(a.created_at)),
+        bank: Object.fromEntries(ents.map((e) => [e.entity, !!e.bank_account])), itemById: Object.fromEntries(its.map((i) => [i.id, i])) });
+    } catch (e) { setErr(errText(e)); }
+  }, [date]);
+  useEffect(() => { setD(null); load(); }, [load]);
+  // รายการของที่ร้านลูกหนี้เอาจากร้านเจ้าหนี้ (ทุกวัน · ทีละ 1,000 แถว)
+  useEffect(() => {
+    if (!pair) return setItems(null);
+    setItems(null);
+    fetchAll("inv_purchases", "id,purchase_date,item_id,qty,amount,note",
+      (q) => q.eq("paid_from", IC).eq("paid_entity", pair.creditor).in("for_loc", ENT_LOCS[pair.debtor]).lte("purchase_date", date), "purchase_date")
+      .then((r) => setItems(r.sort((a, b) => b.purchase_date.localeCompare(a.purchase_date))))
+      .catch((e) => setErr(errText(e)));
+  }, [pair, date]);
+  if (err) return <p className="red pad">{err} <button className="link" onClick={load}>ลองใหม่</button></p>;
+  if (!d) return <p className="muted pad">กำลังโหลด…</p>;
+  const rows = d.bal.filter((b) => Math.abs(A(b.owed)) > 0.004 || Math.abs(A(b.mirror)) > 0.004)
+    .sort((a, b) => A(b.owed) - A(a.owed));
+  const viaOpts = (ent) => [["cash", "เงินสด"], ...(d.bank[ent] ? [["bank", "ธนาคาร"]] : [])];
+  const save = async () => {
+    setErr("");
+    const amt = A(pay.amt), row = rows.find((b) => b.debtor === pay.debtor && b.creditor === pay.creditor);
+    if (!(amt > 0)) return window.alert("ใส่จำนวนเงิน");
+    if (row && amt > A(row.owed) + 0.004) return window.alert(`เกินยอดค้าง (${fmt(row.owed, 2)} บาท)`);
+    setBusy(true);
+    try {
+      chk(await supabase.from("inv_ic_payments").insert({ pay_date: date, payer: pay.debtor, payee: pay.creditor, amount: r2(amt),
+        payer_via: pay.out, payee_via: pay.in, note: pay.note.trim() || null }));
+      setPay(null); setMsg("บันทึกจ่ายคืนแล้ว"); await load();
+    } catch (e) { window.alert(errText(e)); }
+    setBusy(false);
+  };
+  const del = async (y) => {
+    if (!window.confirm(`ลบการจ่ายคืน ${ENT_NAME[y.payer]} → ${ENT_NAME[y.payee]} ${fmt(y.amount, 2)} บาท (${dm(y.pay_date)}) ? ยอดหนี้จะกลับไปค้าง`)) return;
+    try { chk(await supabase.from("inv_ic_payments").delete().eq("id", y.id)); setMsg("ลบแล้ว"); await load(); }
+    catch (e) { window.alert(errText(e)); }
+  };
+  const VIA = { cash: "เงินสด", bank: "ธนาคาร" };
+  return (
+    <>
+      <div className="card">
+        <h2>หนี้ระหว่างร้าน <span className="muted small">ณ สิ้นวัน {dm(date)}</span></h2>
+        {!rows.length ? <p className="muted">ไม่มีหนี้ค้างระหว่างร้าน</p> : (
+          <div className="scroll"><table className="grid">
+            <thead><tr><th>ร้านที่ค้าง</th><th>ค้างร้าน</th><th>ยอดค้าง</th><th></th></tr></thead>
+            <tbody>{rows.map((b) => { const k = b.debtor + ">" + b.creditor, odd = Math.abs(A(b.owed) - A(b.mirror)) > 0.004, open = pay && pay.debtor === b.debtor && pay.creditor === b.creditor;
+              return (
+                <React.Fragment key={k}>
+                  <tr><td>{ENT_NAME[b.debtor]}</td><td>{ENT_NAME[b.creditor]}</td>
+                    <td className="r b">{fmt(b.owed, 2)}{odd && <div className="small red">ฝั่ง{ENT_NAME[b.creditor]}บันทึกลูกหนี้ {fmt(b.mirror, 2)} — ไม่ตรงกัน</div>}</td>
+                    <td className="nw">{A(b.owed) > 0.004 && <button className="link" onClick={() => setPay({ debtor: b.debtor, creditor: b.creditor, amt: String(r2(A(b.owed))), out: "cash", in: "cash", note: "" })}>จ่ายคืน</button>}
+                      <button className="link" onClick={() => setPair(pair && pair.debtor === b.debtor && pair.creditor === b.creditor ? null : { debtor: b.debtor, creditor: b.creditor })}>ของที่เอาไป</button></td></tr>
+                  {open && <tr><td colSpan={4} style={{ background: "var(--warn)" }}>
+                    <div className="row">
+                      <label>จ่ายคืนวันที่ {dm(date)} (บาท)<Num value={pay.amt} onChange={(v) => setPay({ ...pay, amt: v })} w="8em" /></label>
+                      <label>{ENT_NAME[b.debtor]}จ่ายจาก<select value={pay.out} onChange={(e) => setPay({ ...pay, out: e.target.value })}>{viaOpts(b.debtor).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+                      <label>{ENT_NAME[b.creditor]}รับเข้า<select value={pay.in} onChange={(e) => setPay({ ...pay, in: e.target.value })}>{viaOpts(b.creditor).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+                      <label style={{ flex: "1 1 120px" }}>หมายเหตุ<input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} style={{ width: "100%" }} /></label>
+                    </div>
+                    <div className="row"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกจ่ายคืน"}</button><button className="ghost" onClick={() => setPay(null)}>ยกเลิก</button></div>
+                  </td></tr>}
+                </React.Fragment>); })}</tbody>
+          </table></div>)}
+        <p className="small muted">ยอดค้างมาจากของที่ลงด้วย "ใช้เงิน: เอาจากร้านอื่น" (คิดราคาทุน) หักที่จ่ายคืนแล้ว · จ่ายคืนแล้วระบบลงเงินออกจากร้านที่ค้าง และเงินเข้าร้านที่ได้คืนให้เอง (ขึ้นในหน้ารายวันของร้านนั้น) · จ่ายบางส่วนได้</p>
+      </div>
+      {pair && <div className="card">
+        <div className="bar"><h2 style={{ margin: 0 }}>{ENT_NAME[pair.debtor]}เอาของจาก{ENT_NAME[pair.creditor]}</h2>
+          <button className="link" style={{ marginLeft: "auto" }} onClick={() => setPair(null)}>ปิด</button></div>
+        {!items ? <p className="muted">กำลังโหลด…</p> : !items.length ? <p className="muted">ยังไม่มีรายการ (ยอดอาจมาจากการลงบัญชีแบบเดิม)</p> : (
+          <div className="scroll"><table className="grid">
+            <thead><tr><th>วันที่</th><th>รายการ</th><th>ยอด</th></tr></thead>
+            <tbody>{items.map((p) => { const it = d.itemById[p.item_id] || {};
+              return <tr key={p.id}><td className="nw">{dm(p.purchase_date)}</td><td>{it.name} {fmt(p.qty)} {it.unit}{p.note ? <div className="small muted">{p.note}</div> : null}</td><td className="r">{fmt(p.amount, 2)}</td></tr>; })}</tbody>
+            <tfoot><tr><td colSpan={2}>รวม {items.length} รายการ</td><td className="r">{fmt(items.reduce((t, p) => t + A(p.amount), 0), 2)}</td></tr></tfoot>
+          </table></div>)}
+        <p className="small muted">แก้/ลบรายการที่เมนูซื้อของ (วันที่ของรายการนั้น)</p>
+      </div>}
+      <div className="card">
+        <h2>ประวัติจ่ายคืน</h2>
+        {!d.pays.length ? <p className="muted">ยังไม่มีการจ่ายคืน</p> : (
+          <div className="scroll"><table className="grid">
+            <thead><tr><th>วันที่</th><th>ใครจ่ายใคร</th><th>ยอด</th><th>จ่ายจาก → รับเข้า</th><th></th></tr></thead>
+            <tbody>{d.pays.map((y) => <tr key={y.id}><td className="nw">{dm(y.pay_date)}</td>
+              <td>{ENT_NAME[y.payer]} → {ENT_NAME[y.payee]}{y.note ? <div className="small muted">{y.note}</div> : null}</td>
+              <td className="r">{fmt(y.amount, 2)}</td><td className="nw">{VIA[y.payer_via]} → {VIA[y.payee_via]}</td>
+              <td><button className="link red" onClick={() => del(y)}>ลบ</button></td></tr>)}</tbody>
+          </table></div>)}
+      </div>
+    </>
   );
 }
 
@@ -1797,7 +1924,7 @@ function App() {
       <HomePage date={date} />
       <p className="muted small pad">ผู้ใช้: {session.user.email} · <button className="link" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
     </>);
-  const TABS = [["ov", "ภาพรวม"], ["buy", "ซื้อของ"], ["fixed", "คชจ.คงที่"], ["stock", "สต๊อก"], ["items", "สินค้า"]];
+  const TABS = [["ov", "ภาพรวม"], ["buy", "ซื้อของ"], ["fixed", "คชจ.คงที่"], ["stock", "สต๊อก"], ["ic", "หนี้ระหว่างร้าน"], ["items", "สินค้า"]];
   const p = { data, reload, setMsg, setTab, billId, setBillId, setDate };
   return (
     <>
@@ -1815,7 +1942,7 @@ function App() {
       {msg && <div className="toast">{msg}</div>}
       {err && <p className="red pad">โหลดข้อมูลไม่ได้: {err} <button className="link" onClick={() => location.reload()}>รีเฟรช</button></p>}
       {!data ? (!err && <p className="muted pad">กำลังโหลด…</p>) : (
-        tab === "ov" ? <OverviewTab {...p} /> : tab === "buy" ? <BuyTab {...p} /> : tab === "fixed" ? <FixedTab date={date} setMsg={setMsg} /> : tab === "stock" ? <StockTab {...p} /> : <ItemsTab {...p} />)}
+        tab === "ov" ? <OverviewTab {...p} /> : tab === "buy" ? <BuyTab {...p} /> : tab === "fixed" ? <FixedTab date={date} setMsg={setMsg} /> : tab === "stock" ? <StockTab {...p} /> : tab === "ic" ? <IcTab date={date} setMsg={setMsg} /> : <ItemsTab {...p} />)}
       <p className="muted small pad">ผู้ใช้: {session.user.email} · <button className="link" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
     </>
   );
