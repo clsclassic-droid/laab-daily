@@ -998,7 +998,8 @@ function whSplit(entries) {
     const bank = r2(L.filter((l) => l.account_code === PAY.transfer.code).reduce((s, l) => s + A(l.credit) - A(l.debit), 0));
     const codes = {};   // ต้นทุนแยกตามรหัสบัญชี → ใช้โชว์ในหัวหมวดของหน้าร้าน (27 พ.ย. 2569)
     for (const l of costLines) codes[l.account_code] = r2((codes[l.account_code] || 0) + A(l.debit) - A(l.credit));
-    return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, cost, grp, cash, bank, codes, itemCat: e.itemCat || null };
+    const ic = L.some((l) => l.account_code === `2100${SFX}` || l.account_code === "1140-NS");   // ร้านลาบเอาของจากร้านก๋วยเตี๋ยว (3 ธ.ค. 2569)
+    return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, cost, grp, cash, bank, codes, itemCat: e.itemCat || null, ic };
   });
 }
 
@@ -4286,7 +4287,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                   </div>
                   {g.rows.map((w) => (
                     <div className="cashline" key={w.id}>
-                      <span>{w.title}{w.type === "wh_pay" ? "" : w.cash ? " · จ่ายสด" : w.bank ? " · โอน" : " · กองกลาง/คลัง"}</span>
+                      <span>{w.title}{w.type === "wh_pay" || w.ic ? "" : w.cash ? " · จ่ายสด" : w.bank ? " · โอน" : " · กองกลาง/คลัง"}</span>
                       <span className="v">{money(whAmt(w))}</span>
                     </div>
                   ))}
