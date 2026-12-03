@@ -179,7 +179,7 @@ const shiftMonth = (period, n) => {
 
 const TKEY = { qty: "tq", rate: "tr", amt: "ta" };
 const blankRow = (vendor) => ({ qty: "", rate: "", amt: "", tq: false, tr: false, ta: false, vendor, pay: "" });
-const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", bankWd: "", closed: false });
+const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", closed: false });
 
 /* หัวใจของ v15 — ระบบแก้ได้เฉพาะช่องที่ตัวเองเป็นเจ้าของ (เหมือนเดิม ไม่เปลี่ยน) */
 const recalc = (r) => {
@@ -241,7 +241,7 @@ async function fetchDay(date) {
       .select("item_id,qty,unit_price,amount,qty_manual,price_manual,amount_manual,vendor_name,payment_method_override")
       .eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").select("channel,amount").eq("entity", ENTITY).eq("sale_date", date),
-    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,cash_out,cash_out_to,grab_in,bank_withdraw")
+    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw")
       .eq("entity", ENTITY).eq("count_date", date).maybeSingle(),
   ]);
   if (pr.error) throw pr.error;
@@ -272,6 +272,7 @@ async function fetchDay(date) {
     cashOut: cash && A(cash.cash_out) ? String(cash.cash_out) : "",
     cashOutTo: (cash && cash.cash_out_to) || "pool",
     grabIn: cash && A(cash.grab_in) ? String(cash.grab_in) : "",
+    thaiIn: cash && A(cash.thai_in) ? String(cash.thai_in) : "",
     bankWd: cash && A(cash.bank_withdraw) ? String(cash.bank_withdraw) : "",
     closed: !!(cash && cash.is_closed),
   };
@@ -1041,7 +1042,7 @@ async function saveJournalsDB(date, journals) {
     const sourceType = j.no.endsWith("-A") ? "sales"
       : j.no.endsWith("-F") ? "staff_advance"
       : j.no.endsWith("-G") ? "cash_out"
-      : j.no.endsWith("-H") || j.no.endsWith("-I") ? "cash_adjustment"
+      : /-[HIJ]$/.test(j.no) ? "cash_adjustment"
       : /ค้างจ่ายร้านก๋วยเตี๋ยว|ก๋วยเตี๋ยว/.test(j.title) ? "received_from_ns"
       : /ซื้อเชื่อ/.test(j.title) ? "purchase_credit"
       : /จ่ายโอน/.test(j.title) ? "purchase_transfer"
@@ -2349,6 +2350,7 @@ function LaabEntryApp({ userEmail }) {
   const setCashOut = (v) => { setDayState((d) => ({ ...d, cashOut: v })); track(saveCashDB(date, { cash_out: has(v) ? A(v) : 0 })); };
   const setCashOutTo = (v) => { setDayState((d) => ({ ...d, cashOutTo: v })); track(saveCashDB(date, { cash_out_to: v })); };
   const setGrabIn = (v) => { setDayState((d) => ({ ...d, grabIn: v })); track(saveCashDB(date, { grab_in: has(v) ? A(v) : 0 })); };
+  const setThaiIn = (v) => { setDayState((d) => ({ ...d, thaiIn: v })); track(saveCashDB(date, { thai_in: has(v) ? A(v) : 0 })); };
   const setBankWd = (v) => { setDayState((d) => ({ ...d, bankWd: v })); track(saveCashDB(date, { bank_withdraw: has(v) ? A(v) : 0 })); };
   const setClosed = (v) => { setDayState((d) => ({ ...d, closed: v })); track(saveCashDB(date, { is_closed: v })); };
 
@@ -2564,13 +2566,17 @@ function LaabEntryApp({ userEmail }) {
   const cashOut = r2(A(day.cashOut));
   const cashOutTo = day.cashOutTo || "pool";
   const grabIn = r2(A(day.grabIn));   // Grab โอนเข้าธนาคารวันนี้ (ล้างลูกหนี้ Grab)
+  const thaiIn = r2(A(day.thaiIn));   // ไทยช่วยไทยโอนเข้าธนาคารวันนี้ (ล้างลูกหนี้ไทยช่วยไทย)
   const bankWd = r2(A(day.bankWd));   // ถอนเงินธนาคารเข้าลิ้นชักวันนี้
   /* ลูกหนี้ Grab คงค้าง ณ ต้นวัน (จากบัญชี) — โชว์ช่วยกรอก */
   const [grabDue, setGrabDue] = useState(null);
+  const [thaiDue, setThaiDue] = useState(null);
   useEffect(() => {
-    let off = false; setGrabDue(null);
+    let off = false; setGrabDue(null); setThaiDue(null);
     supabase.rpc("acct_balance_before", { p_code: `1030${SFX}`, p_date: date })
       .then(({ data, error }) => { if (!off && !error) setGrabDue(A(data)); });
+    supabase.rpc("acct_balance_before", { p_code: `1031${SFX}`, p_date: date })
+      .then(({ data, error }) => { if (!off && !error) setThaiDue(A(data)); });
     return () => { off = true; };
   }, [date]);
 
@@ -2981,13 +2987,18 @@ function LaabEntryApp({ userEmail }) {
       out.push({ no: no + "-H", title: "Grab โอนเงินเข้าธนาคาร",
         lines: [{ code: `1020${SFX}`, dr: grabIn, cr: 0 }, { code: `1030${SFX}`, dr: 0, cr: grabIn }] });
     }
+    /* ไทยช่วยไทยโอนเงินเข้าธนาคาร — ล้างลูกหนี้ไทยช่วยไทย */
+    if (thaiIn) {
+      out.push({ no: no + "-J", title: "ไทยช่วยไทยโอนเงินเข้าธนาคาร",
+        lines: [{ code: `1020${SFX}`, dr: thaiIn, cr: 0 }, { code: `1031${SFX}`, dr: 0, cr: thaiIn }] });
+    }
     /* ถอนเงินธนาคารมาใส่ลิ้นชัก */
     if (bankWd) {
       out.push({ no: no + "-I", title: "ถอนเงินธนาคารเข้าลิ้นชัก",
         lines: [{ code: `1010${SFX}`, dr: bankWd, cr: 0 }, { code: `1020${SFX}`, dr: 0, cr: bankWd }] });
     }
     return out;
-  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, bankWd]);
+  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd]);
 
   const sumDr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.dr, 0), 0));
   const sumCr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.cr, 0), 0));
@@ -3043,6 +3054,7 @@ function LaabEntryApp({ userEmail }) {
     if (bankWd) L.push(`ถอนจากธนาคาร\t${bankWd}`);
     L.push(`จ่ายเงินสด\t${cashPaid}`);
     if (grabIn) L.push(`Grab โอนเข้าธนาคาร\t${grabIn}`);
+    if (thaiIn) L.push(`ไทยช่วยไทยโอนเข้าธนาคาร\t${thaiIn}`);
     if (cashOut) L.push(`เอาเงินสดออก (${cashOutTo === "bank" ? "ฝากบัญชีร้าน" : "เข้ากองกลาง"})\t${cashOut}`);
     L.push(`ควรมีในลิ้นชัก\t${cashShould}`);
     if (cashDiff !== null) {
@@ -3057,7 +3069,7 @@ function LaabEntryApp({ userEmail }) {
     });
     L.push(T(["", "", "รวมทั้งสิ้น", String(sumDr), String(sumCr)]));
     return L.join("\n");
-  }, [date, rev, grabPct, active, day.rows, journals, cashOpen, cashCount, cashOut, cashOutTo, grabIn, bankWd, vendors, att, employees, advToday, empById, apToday, whToday]);
+  }, [date, rev, grabPct, active, day.rows, journals, cashOpen, cashCount, cashOut, cashOutTo, grabIn, thaiIn, bankWd, vendors, att, employees, advToday, empById, apToday, whToday]);
 
   const doCopy = async () => {
     try {
@@ -4373,6 +4385,14 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                   onFocus={() => setFocusKey("c:grabin")}
                   onBlur={() => setFocusKey((x) => (x === "c:grabin" ? null : x))}
                   onChange={(e) => { setGrabIn(numStr(e.target.value)); dirty(); }} />
+              </div>
+              <div className="revcell">
+                <label htmlFor="c-thaiin">ไทยช่วยไทยโอนเข้าธนาคาร{thaiDue !== null && <em style={{ fontStyle: "normal", color: "var(--soft)" }}> · ค้างรับ {money(thaiDue)}</em>}</label>
+                <input id="c-thaiin" inputMode="decimal" placeholder="0"
+                  value={focusKey === "c:thaiin" ? day.thaiIn : (day.thaiIn === "" ? "" : dec(A(day.thaiIn)))}
+                  onFocus={() => setFocusKey("c:thaiin")}
+                  onBlur={() => setFocusKey((x) => (x === "c:thaiin" ? null : x))}
+                  onChange={(e) => { setThaiIn(numStr(e.target.value)); dirty(); }} />
               </div>
               <div className="revcell">
                 <label htmlFor="c-bankwd">ถอนเงินธนาคารเข้าลิ้นชัก</label>
