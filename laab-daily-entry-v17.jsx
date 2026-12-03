@@ -1017,6 +1017,7 @@ function whGroups(list) {
     if (w.type === "wh_draw") return { key: "0draw", label: "เบิกจากคลังกลาง" };
     if (w.type === "wh_pay" && /^I[PR]-/.test(w.no || "")) return { key: "9icpay", label: "จ่ายคืน/รับคืน หนี้ระหว่างร้าน" };
     if (w.type === "wh_pay") return { key: "9pay", label: "จ่ายแทน (เงินสด/โอน)" };
+    if (/^FP-/.test(w.no || "")) return { key: "7ic", label: "สินค้าระหว่างกิจการ" };   // ลูกชิ้นจากโรงลูกชิ้น ราคาส่ง (3 ธ.ค. 2569)
     const c = catOf(w);
     if (c) return { key: "1" + String(catKeys.indexOf(c)).padStart(3, "0"), label: CATS[c].label };
     return w.itemCat ? { key: "2" + w.itemCat, label: w.itemCat } : { key: "8other", label: "อื่นๆ" };

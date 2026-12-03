@@ -962,11 +962,26 @@ function IcTab({ date, setMsg }) {
   useEffect(() => {
     if (!pair) return setItems(null);
     setItems(null);
-    fetchAll("inv_purchases", "id,purchase_date,item_id,qty,amount,note",
-      (q) => q.eq("paid_from", IC).eq("paid_entity", pair.creditor).in("for_loc", ENT_LOCS[pair.debtor]).lte("purchase_date", date), "purchase_date")
-      .then((r) => setItems(r.sort((a, b) => b.purchase_date.localeCompare(a.purchase_date))))
-      .catch((e) => setErr(errText(e)));
-  }, [pair, date]);
+    let live = true;
+    (async () => {
+      const ps = await fetchAll("inv_purchases", "id,purchase_date,item_id,qty,amount,note",
+        (q) => q.eq("paid_from", IC).eq("paid_entity", pair.creditor).in("for_loc", ENT_LOCS[pair.debtor]).lte("purchase_date", date));
+      const rows = ps.map((p) => { const it = d?.itemById[p.item_id] || {};
+        return { id: p.id, date: p.purchase_date, label: `${it.name || ""} ${fmt(p.qty)} ${it.unit || ""}`, note: p.note, amount: A(p.amount) }; });
+      // ลูกชิ้นจากโรงลูกชิ้น (ใบ FP- ในสมุดร้านที่ค้าง ลงจากหน้าขาย FT ราคาส่ง — 3 ธ.ค. 2569)
+      if (pair.creditor === "FT") {
+        const js = await fetchAll("journal_entries", "id,entry_date,description,journal_lines(account_code,debit,credit)",
+          (q) => q.eq("entity", pair.debtor).like("voucher_no", "FP-%").lte("entry_date", date));
+        for (const j of js) {
+          const amt = r2((j.journal_lines || []).filter((l) => /^210\d-/.test(l.account_code)).reduce((t, l) => t + A(l.credit) - A(l.debit), 0));
+          const m = /^(.*?)\s*\(ราคาส่ง[^)]*\):\s*(.*)$/.exec(j.description || "");
+          rows.push({ id: j.id, date: j.entry_date, label: m ? m[2] : j.description, note: (m ? m[1] : "") + " · ราคาส่ง", amount: amt });
+        }
+      }
+      if (live) setItems(rows.sort((a, b) => b.date.localeCompare(a.date)));
+    })().catch((e) => setErr(errText(e)));
+    return () => { live = false; };
+  }, [pair, date, d]);
   if (err) return <p className="red pad">{err} <button className="link" onClick={load}>ลองใหม่</button></p>;
   if (!d) return <p className="muted pad">กำลังโหลด…</p>;
   const rows = d.bal.filter((b) => Math.abs(A(b.owed)) > 0.004 || Math.abs(A(b.mirror)) > 0.004)
@@ -1024,11 +1039,18 @@ function IcTab({ date, setMsg }) {
         {!items ? <p className="muted">กำลังโหลด…</p> : !items.length ? <p className="muted">ยังไม่มีรายการ (ยอดอาจมาจากการลงบัญชีแบบเดิม)</p> : (
           <div className="scroll"><table className="grid">
             <thead><tr><th>วันที่</th><th>รายการ</th><th>ยอด</th></tr></thead>
-            <tbody>{items.map((p) => { const it = d.itemById[p.item_id] || {};
-              return <tr key={p.id}><td className="nw">{dm(p.purchase_date)}</td><td>{it.name} {fmt(p.qty)} {it.unit}{p.note ? <div className="small muted">{p.note}</div> : null}</td><td className="r">{fmt(p.amount, 2)}</td></tr>; })}</tbody>
+            <tbody>{items.map((p) => <tr key={p.id}><td className="nw">{dm(p.date)}</td><td>{p.label}{p.note ? <div className="small muted">{p.note}</div> : null}</td>
+              <td className={"r" + (p.amount < 0 ? " red" : "")}>{fmt(p.amount, 2)}</td></tr>)}</tbody>
             <tfoot><tr><td colSpan={2}>รวม {items.length} รายการ</td><td className="r">{fmt(items.reduce((t, p) => t + A(p.amount), 0), 2)}</td></tr></tfoot>
           </table></div>)}
-        <p className="small muted">แก้/ลบรายการที่เมนูซื้อของ (วันที่ของรายการนั้น)</p>
+        {items && (() => { // ตรวจ: ของที่เอาไป − จ่ายคืนแล้ว ต้องเท่ากับยอดค้าง
+          const got = r2(items.reduce((t, p) => t + A(p.amount), 0));
+          const paid = r2(d.pays.filter((y) => y.payer === pair.debtor && y.payee === pair.creditor && y.pay_date <= date).reduce((t, y) => t + A(y.amount), 0));
+          const b = d.bal.find((x) => x.debtor === pair.debtor && x.creditor === pair.creditor), owed = A(b?.owed);
+          const ok = Math.abs(r2(got - paid) - owed) < 0.005;
+          return <p className={"small " + (ok ? "muted" : "red")}>ของที่เอาไป {fmt(got, 2)} − จ่ายคืนแล้ว {fmt(paid, 2)} = {fmt(r2(got - paid), 2)}
+            {ok ? " ตรงกับยอดค้าง" : ` — ไม่ตรงกับยอดค้าง ${fmt(owed, 2)} (ส่วนต่างอาจมาจากการลงบัญชีแบบเดิม/ใบปรับยอด)`}</p>; })()}
+        <p className="small muted">แก้/ลบรายการที่เมนูซื้อของ (วันที่ของรายการนั้น){pair.creditor === "FT" ? " · ลูกชิ้นแก้ที่หน้าขายโรงลูกชิ้น" : ""}</p>
       </div>}
       <div className="card">
         <h2>ประวัติจ่ายคืน</h2>
