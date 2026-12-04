@@ -260,6 +260,36 @@ async function recordMoves(day, items, from, to, qty, note = "", amt = "") {
   return ftRows.length > 0;
 }
 
+/* ── การ์ด "ไม้ปิ้งวันนี้" (4 ธ.ค. 2569 ตามแบบที่บอสหนึ่งวาด) — เฉพาะลูกชิ้นเนื้อปิ้ง/หมูปิ้ง
+   แถว = ที่ (โรงงาน ซัน เกด …) · ตัวลบ = ส่งออก ตัวบวก = รับเข้า (รวมทุกรอบของเส้นทางเดียวกัน)
+   สีตัวเลข = ร้านอีกฝั่ง · โรงงานมีตัวเลขแรก = รวมส่งออกทั้งวัน (สีดำ) */
+const STICK_NAMES = ["ลูกชิ้นเนื้อปิ้ง", "ลูกชิ้นหมูปิ้ง"];
+const PLACE_COLOR = { factory: "#C62828", gbs: "#2E7D32", gbk: "#5E35B1", ns: "#1565C0" };
+function StickFlow({ day }) {
+  const sticks = STICK_NAMES.map((n) => day.items.find((i) => i.name === n)).filter(Boolean);
+  const ids = new Set(sticks.map((i) => i.id));
+  const mv = day.moves.filter((m) => ids.has(m.item_id) && m.from_loc && m.to_loc && m.from_loc !== m.to_loc && A(m.qty));
+  if (!sticks.length || !mv.length) return null;
+  const order = ["factory", "gbs", "gbk", "ns"];
+  const places = order.filter((l) => mv.some((m) => m.from_loc === l || m.to_loc === l));
+  const sum = (f, t, id) => r2(mv.filter((m) => m.from_loc === f && m.to_loc === t && m.item_id === id).reduce((x, m) => x + A(m.qty), 0));
+  const cell = (loc, id) => {
+    const parts = [];
+    if (loc === "factory") { const out = r2(mv.filter((m) => m.from_loc === loc && m.item_id === id).reduce((x, m) => x + A(m.qty), 0)); if (out) parts.push({ t: fmt(out), c: null }); }
+    for (const o of order) { const q = sum(o, loc, id); if (q) parts.push({ t: "+" + fmt(q), c: PLACE_COLOR[o] }); }
+    for (const o of order) { const q = sum(loc, o, id); if (q) parts.push({ t: "−" + fmt(q), c: PLACE_COLOR[o] }); }
+    return parts.length ? parts.map((p, i) => <span key={i} style={{ marginRight: 10, whiteSpace: "nowrap", color: p.c || undefined, fontWeight: p.c ? 600 : 400 }}>{p.t}</span>) : <span className="muted">–</span>;
+  };
+  return (
+    <div className="card">
+      <h2>ไม้ปิ้งวันนี้</h2>
+      <table className="grid"><thead><tr><th></th>{sticks.map((i) => <th key={i.id} style={{ textAlign: "left" }}>{i.name.replace("ลูกชิ้น", "")}</th>)}</tr></thead>
+        <tbody>{places.map((l) => <tr key={l}><td className="b" style={{ color: PLACE_COLOR[l] }}>{LOC_NAME[l]}</td>{sticks.map((i) => <td key={i.id}>{cell(l, i.id)}</td>)}</tr>)}</tbody></table>
+      <p className="small muted">สีตัวเลข = ร้านอีกฝั่ง (ลบ = ส่งไปให้ · บวก = ได้มาจาก) · {places.map((l) => <span key={l} style={{ color: PLACE_COLOR[l], marginRight: 8 }}>■ {LOC_NAME[l]}</span>)}</p>
+    </div>
+  );
+}
+
 /* ── เมนูย้ายของ ── */
 function MovesTab({ day, reload, setMsg }) {
   const [from, setFrom] = useState("factory"), [to, setTo] = useState("gbs");
@@ -357,6 +387,7 @@ function MovesTab({ day, reload, setMsg }) {
         <p className="muted small">ลูกชิ้นแพ็ค/น้ำจิ้ม ที่เบิกหรือคืนโรงงาน = ขึ้นเป็นบิลที่หน้าโรงลูกชิ้นให้เอง (ราคา 0) · บิลซัน/เกดที่ลงจากหน้าโรงลูกชิ้นก็ขึ้นที่นี่ (ป้าย "หน้าโรงลูกชิ้น") ลงที่เดียวพอ · ไม้ปิ้งที่โรงงานได้จากช่อง "ได้กี่ไม้" ของบิลเสียบลูกชิ้นปิ้งที่หน้าโรงลูกชิ้น</p>
         {day.ftUnmapped.length > 0 && <p className="warn">บิลโรงลูกชิ้นของซัน/เกดวันนี้มีสินค้าที่ไม่มีในลูกชิ้นปิ้ง (เช่น เนื้อเอ็น) ไม่ได้นับในหน้านี้</p>}
       </div>
+      <StickFlow day={day} />
       <div className="card">
         <h2>รายการวันนี้</h2>
         {!groups.length && <p className="muted">ยังไม่มี</p>}
