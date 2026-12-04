@@ -441,6 +441,7 @@ const EMPTY = { id: null, name: "", cat: "", unit: "", tier2: false, qty: "", pr
   inner: "", pack: "", byPack: true };   // หน่วยซื้อ (28 พ.ย.): สินค้าใหม่ หน่วย = ที่ซื้อมา (แพ็ค) · inner/pack = ข้างในมีกี่อะไร (12 ขวด) · byPack = กรอกเป็นหน่วยซื้อ
 const billLeft = (data, b) => r2(A(b.amount) - (data.billSum[b.id] || 0));
 const dm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
+const dmy = (d) => `${d.slice(8)}/${d.slice(5, 7)}/${(Number(d.slice(0, 4)) + 543) % 100}`;   // 03/12/69
 
 function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
   const [f, setF] = useState(EMPTY), [busy, setBusy] = useState(false), [err, setErr] = useState("");
@@ -1537,6 +1538,30 @@ function ItemsTab({ data, reload, setMsg }) {
     } catch (e) { setErr(errText(e)); }
     setBusy(false);
   };
+  /* ลบสินค้า (4 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): มีข้อมูลค้าง (ซื้อ/ย้าย/นับ/ตั้งขาย) → เตือนพร้อมวันที่ ไม่ลบ · ไม่มี → ยืนยันแล้วลบ
+     ฐานข้อมูลตรวจซ้ำตอนลบจริง (inv_item_delete) */
+  const delItem = async (it) => {
+    setErr("");
+    if (edits[it.id]) return window.alert("แถวนี้มีการแก้ที่ยังไม่บันทึก — กดบันทึกหรือยกเลิกก่อน");
+    setBusy(true);
+    try {
+      const u = chk(await supabase.rpc("inv_item_usage", { p_item: it.id })) || [];
+      if (u.length) {
+        const kinds = [...new Set(u.map((r) => r.kind))];
+        const lines = kinds.map((k) => {
+          const rs = u.filter((r) => r.kind === k), dated = rs.filter((r) => r.d);
+          if (!dated.length) return `• ${k}`;
+          const shown = dated.slice(0, 10).map((r) => dmy(r.d) + (r.n > 1 ? ` (${r.n} รายการ)` : "")).join(", ");
+          return `• ${k}: ${shown}${dated.length > 10 ? ` และอีก ${dated.length - 10} วัน` : ""}`;
+        });
+        window.alert(`ลบ "${it.name}" ไม่ได้ — ยังมีข้อมูลอยู่\n${lines.join("\n")}\n\nถ้าไม่ใช้แล้ว ให้เอาเครื่องหมายถูก "ใช้อยู่" ออกแทน`);
+      } else if (window.confirm(`ลบ "${it.name}" ถาวร?`)) {
+        chk(await supabase.rpc("inv_item_delete", { p_item: it.id }));
+        setMsg(`ลบ "${it.name}" แล้ว`); await reload();
+      }
+    } catch (e) { window.alert(errText(e)); }
+    setBusy(false);
+  };
   const add = async () => {
     setErr("");
     if (!nw.name.trim() || !nw.cat || !nw.unit.trim()) return setErr("ใส่ชื่อ หมวด และหน่วย");
@@ -1554,7 +1579,7 @@ function ItemsTab({ data, reload, setMsg }) {
         <div className="bar"><h2 style={{ margin: 0 }}>สินค้า ({data.items.length})</h2>
           <input placeholder="ค้นหา" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginLeft: "auto", width: "10em" }} /></div>
         <div className="scroll"><table className="grid">
-          <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>นับสิ้นเดือน</th><th>ใช้อยู่</th></tr></thead>
+          <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>นับสิ้นเดือน</th><th>ใช้อยู่</th><th></th></tr></thead>
           <tbody>{list.map((it) => (
             <tr key={it.id} style={edits[it.id] ? { background: "var(--warn)" } : null}>
               <td><input value={val(it, "name") || ""} onChange={(e) => setE(it.id, "name", e.target.value)} style={{ minWidth: "10em", width: "100%" }} />{it.is_produced && <span className="tag">ผลิตเอง</span>}</td>
@@ -1569,6 +1594,7 @@ function ItemsTab({ data, reload, setMsg }) {
                 {data.lastBy[it.id] && !data.lastBy[it.id].start && <div className="small muted">ซื้อล่าสุด {fmt(A(data.lastBy[it.id].unit_price), 2)}</div>}</td>
               <td className="r"><input type="checkbox" checked={val(it, "tier") === 2} onChange={(e) => setE(it.id, "tier", e.target.checked ? 2 : 1)} /></td>
               <td className="r"><input type="checkbox" checked={!!val(it, "is_active")} onChange={(e) => setE(it.id, "is_active", e.target.checked)} /></td>
+              <td><button className="link red" disabled={busy} onClick={() => delItem(it)}>ลบ</button></td>
             </tr>))}</tbody>
         </table></div>
         {dirty.length > 0 && <div className="row"><button disabled={busy} onClick={saveAll}>บันทึก {dirty.length} รายการ</button>
