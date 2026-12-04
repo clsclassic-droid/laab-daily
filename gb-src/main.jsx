@@ -264,14 +264,21 @@ async function recordMoves(day, items, from, to, qty, note = "", amt = "") {
 function MovesTab({ day, reload, setMsg }) {
   const [from, setFrom] = useState("factory"), [to, setTo] = useState("gbs");
   const [qty, setQty] = useState({}), [amt, setAmt] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
+  const [editG, setEditG] = useState(null);   // แถวที่กำลังแก้ (4 ธ.ค. 2569) — บันทึก = ลงใหม่ก่อน แล้วลบของเดิม
   const items = day.items.filter((i) => i.is_active && ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category));
   const isNew = from === "new";
   useEffect(() => { if (to === "use" && from !== "ns") setTo("factory"); }, [from]);
-  const sameDay = !isNew && from !== to && day.moves.some((m) => m.from_loc === from && m.to_loc === to);
+  const sameDay = !editG && !isNew && from !== to && day.moves.some((m) => m.from_loc === from && m.to_loc === to);
   const save = async () => {
     setBusy(true);
     try {
       const ft = await recordMoves(day, items, from, to, qty, note, amt);
+      if (editG) {   // ลงใหม่สำเร็จแล้ว → ลบรายการเดิม (ถ้าลบไม่ได้ แจ้งให้ลบเอง กันยอดซ้ำ)
+        try { await removeGroup(editG); }
+        catch (e) { setEditG(null); setQty({}); setAmt(""); setNote(""); await reload(); setMsg(`ลงรายการใหม่แล้ว แต่ลบรายการเดิม (${timeTH(editG.m.created_at)}) ไม่ได้: ${e.message} — กรุณากดลบแถวเดิมเอง`); setBusy(false); return; }
+        setEditG(null); setQty({}); setAmt(""); setNote(""); await reload();
+        setMsg("แก้รายการแล้ว"); setBusy(false); return;
+      }
       setQty({}); setAmt(""); setNote("");
       setMsg(ft ? "บันทึกแล้ว · ลูกชิ้นแพ็ค/น้ำจิ้ม ขึ้นเป็นบิลที่หน้าโรงลูกชิ้นด้วย" : "บันทึกการย้ายแล้ว"); await reload();
     } catch (e) { setMsg("บันทึกไม่ได้: " + e.message); }
@@ -280,17 +287,30 @@ function MovesTab({ day, reload, setMsg }) {
   const del = async (g) => {
     const bills = [...new Map(g.bills.map((b) => [b.id, b])).values()];
     const fromFt = bills.some((b) => !String(b.legacy_id || "").startsWith("gb"));
+    if (editG && editG.k === g.k) return setMsg("แถวนี้กำลังแก้อยู่ — กดยกเลิกการแก้ก่อน");
     if (!confirm(bills.length ? `ลบรายการย้ายนี้? บิลที่หน้าโรงลูกชิ้น${fromFt ? " (ลงจากหน้าโรงลูกชิ้น)" : ""} จะถูกยกเลิกด้วย` : "ลบรายการย้ายนี้?")) return;
-    try {
-      if (g.ids.length) chk(await supabase.from("inv_moves").delete().in("id", g.ids));
-      for (const b of bills) {
-        const key = b.legacy_id || b.id;
-        const { error } = await supabase.rpc("ft_save_record", { r: { id: key, action: "cancelSale", confirm: key, reason: "ลบจากหน้าลูกชิ้นปิ้ง" } });
-        if (error) throw error;
-      }
-      await reload();
-    } catch (e) { setMsg(e.message); }
+    try { await removeGroup(g); await reload(); } catch (e) { setMsg(e.message); }
   };
+  async function removeGroup(g, reason = "ลบจากหน้าลูกชิ้นปิ้ง") {
+    const bills = [...new Map(g.bills.map((b) => [b.id, b])).values()];
+    if (g.ids.length) chk(await supabase.from("inv_moves").delete().in("id", g.ids));
+    for (const b of bills) {
+      const key = b.legacy_id || b.id;
+      const { error } = await supabase.rpc("ft_save_record", { r: { id: key, action: "cancelSale", confirm: key, reason } });
+      if (error) throw error;
+    }
+  }
+  const startEdit = (g) => {
+    setFrom(g.m.from_loc || "new");
+    setTo(g.m.kind === "use" ? "use" : g.m.to_loc || "factory");
+    setQty(Object.fromEntries(Object.entries(g.q).map(([k, v]) => [k, String(Math.abs(v))])));
+    setNote(g.m.note || "");
+    const a = r2(day.moves.filter((m) => g.ids.includes(m.id)).reduce((t, m) => t + A(m.amount), 0));
+    setAmt(a ? String(a) : "");
+    setEditG(g); setMsg("");
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { window.scrollTo(0, 0); }
+  };
+  const cancelEdit = () => { setEditG(null); setQty({}); setAmt(""); setNote(""); };
   // รวมรายการที่บันทึกพร้อมกันเป็นแถวเดียว
   const groups = [];
   for (const m of day.moves.filter((m) => m.source === "gb-move" || MOVE_LOCS.includes(m.from_loc) || MOVE_LOCS.includes(m.to_loc))) {
@@ -304,7 +324,7 @@ function MovesTab({ day, reload, setMsg }) {
   return (
     <>
       <div className="card">
-        <h2>บันทึกการย้ายของ</h2>
+        <h2>{editG ? `กำลังแก้รายการ ${timeTH(editG.m.created_at)} ${editG.m.from_loc ? LOC_NAME[editG.m.from_loc] : "เข้าใหม่"} → ${editG.m.kind === "use" ? "ใช้เอง" : LOC_NAME[editG.m.to_loc] || "-"}` : "บันทึกการย้ายของ"}</h2>
         <div className="row">
           <label>จาก<select value={from} onChange={(e) => setFrom(e.target.value)}>
             {MOVE_LOCS.map((l) => <option key={l} value={l}>{LOC_NAME[l]}</option>)}
@@ -322,7 +342,9 @@ function MovesTab({ day, reload, setMsg }) {
         </tbody></table>
         {isNew && <label>ค่าของ (ถ้าซื้อเข้า เช่น โคขุน · ร้านก๋วยเตี๋ยวจ่าย)<Num value={amt} onChange={setAmt} ph="บาท" /></label>}
         <label>หมายเหตุ<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        <button disabled={busy} onClick={save}>บันทึก</button>
+        {editG ? <div className="row"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกการแก้"}</button>
+            <button className="ghost" disabled={busy} onClick={cancelEdit}>ยกเลิกการแก้</button></div>
+          : <button disabled={busy} onClick={save}>บันทึก</button>}
         <p className="muted small">ลูกชิ้นแพ็ค/น้ำจิ้ม ที่เบิกหรือคืนโรงงาน = ขึ้นเป็นบิลที่หน้าโรงลูกชิ้นให้เอง (ราคา 0) · บิลซัน/เกดที่ลงจากหน้าโรงลูกชิ้นก็ขึ้นที่นี่ (ป้าย "หน้าโรงลูกชิ้น") ลงที่เดียวพอ · ไม้ปิ้งที่โรงงานได้จากช่อง "ได้กี่ไม้" ของบิลเสียบลูกชิ้นปิ้งที่หน้าโรงลูกชิ้น</p>
         {day.ftUnmapped.length > 0 && <p className="warn">บิลโรงลูกชิ้นของซัน/เกดวันนี้มีสินค้าที่ไม่มีในลูกชิ้นปิ้ง (เช่น เนื้อเอ็น) ไม่ได้นับในหน้านี้</p>}
       </div>
@@ -333,7 +355,7 @@ function MovesTab({ day, reload, setMsg }) {
           <tbody>{groups.map((g) => (
             <tr key={g.k}><td>{timeTH(g.m.created_at)}</td><td className="nw">{g.m.from_loc ? LOC_NAME[g.m.from_loc] : "เข้าใหม่"} → {g.m.kind === "use" ? "ใช้เอง" : LOC_NAME[g.m.to_loc] || "-"}{g.ft && <span className="tag">หน้าโรงลูกชิ้น</span>}{g.m.kind === "produce" && g.m.ft_sale_id && <span className="tag">เสียบไม้</span>}</td>
               {items.map((i) => <td key={i.id} className="r">{g.q[i.id] ? fmt(g.q[i.id]) : ""}</td>)}
-              <td className="muted">{day.who[g.m.created_by] || ""}</td><td><button className="link" onClick={() => del(g)}>ลบ</button></td></tr>
+              <td className="muted">{day.who[g.m.created_by] || ""}</td><td className="nw"><button className="link" disabled={busy} onClick={() => startEdit(g)}>แก้</button> <button className="link" disabled={busy} onClick={() => del(g)}>ลบ</button></td></tr>
           ))}</tbody></table></div>
       </div>
       <div className="card">
