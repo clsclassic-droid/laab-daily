@@ -844,3 +844,8 @@
 - `gb/index.html`: เพิ่ม CSS `.sg-wrap/.sg-list/.sg-opt` (ก๊อปจาก wh/index.html)
 - build: `npx esbuild gb-src/main.jsx --bundle --minify --format=iife --jsx=automatic --define:process.env.NODE_ENV='"production"' --outfile=gb/app.js` (ต้อง `npm install` ก่อน)
 - ไฟล์ live: `gb/` · ทดสอบ: build ผ่าน · **ยังไม่ได้ทดสอบบน iPad จริง / ยังไม่ได้กดจริงบนเว็บ**
+
+## 2026-12-04 15:35 — ลูกชิ้นปิ้ง: ใบซื้อคลังกลางที่ตั้ง คชจ.ของ ซัน/เกด นับเป็น "รับเข้า" ในตารางนับของ
+- `gb-src/main.jsx` → `gb/app.js`: `loadDay` ดึง `inv_purchases` ของวันนั้นที่ `for_loc` = gbs/gbk เก็บเป็น `day.directIn` · `computeSell` รวมเข้า "รับเข้า" (และเข้าเงื่อนไขแสดงแถวสินค้า) เฉพาะสินค้าที่ตั้งเป็นสินค้าขายของร้านนั้น
+- อ่านอย่างเดียว: ไม่สร้างรายการใน `inv_moves` ไม่แตะบัญชี (ต้นทุนลงที่หน้าคลังกลางแล้ว) → ไม่นับซ้ำ · ใบซื้อที่ตั้ง gbs/gbk ตอนนี้มี 2 ใบ (แคปหมู(ใหญ่) 1 ถุง · พุดดิ้ง 15 ถ้วย เกด 1 ธ.ค.)
+- ไฟล์ live: `gb/` · build เหมือนครั้งก่อน · ทดสอบ: build ผ่าน · **ยังไม่ได้ทดสอบบน iPad จริง / ยังไม่ได้กดจริงบนเว็บ**

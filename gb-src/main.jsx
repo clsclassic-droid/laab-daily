@@ -43,7 +43,7 @@ const chk = ({ data, error }) => { if (error) throw error; return data; };
 
 /* ── โหลดข้อมูลของวันที่เลือก (ทุกร้านพร้อมกัน) ── */
 async function loadDay(date) {
-  const [items, saleItems, rawMoves, counts, prevCounts, sales, cash, expItems, purchases, profiles, ftBills, ftProducts, whEntries] = await Promise.all([
+  const [items, saleItems, rawMoves, counts, prevCounts, sales, cash, expItems, purchases, profiles, ftBills, ftProducts, whEntries, directBuys] = await Promise.all([
     supabase.from("inv_items").select("*").order("sort_order").then(chk),
     supabase.from("inv_sale_items").select("*").in("entity", ["GBS", "GBK"]).order("sort_order").then(chk),
     supabase.from("inv_moves").select("*, ft_sales(is_voided)").eq("move_date", date).order("created_at").then(chk),
@@ -62,6 +62,8 @@ async function loadDay(date) {
     // รายการจากหน้าซื้อของ/คลังกลาง (ลงบัญชีที่หน้าคลังแล้ว) — ดูอย่างเดียว
     supabase.from("journal_entries").select("id,entity,voucher_no,description,source_type,journal_lines(account_code,debit,credit)")
       .in("entity", ["GBS", "GBK"]).eq("entry_date", date).in("source_type", WH_SOURCES).order("voucher_no").then(chk),
+    // ใบซื้อคลังกลางที่ตั้ง "คชจ.ของ" เป็นซัน/เกด = ของเข้าสต๊อกร้านนั้นเลย (อ่านอย่างเดียว ไม่สร้างรายการย้าย ไม่นับต้นทุนซ้ำ)
+    supabase.from("inv_purchases").select("item_id,qty,for_loc").eq("purchase_date", date).in("for_loc", ["gbs", "gbk"]).then(chk),
   ]);
   // การย้ายที่ผูกกับบิลโรงลูกชิ้นที่ถูกยกเลิก (เช่น ยอดไม้จากบิลเสียบที่ยกเลิก) ไม่นับ
   const moves = rawMoves.filter((m) => !m.ft_sales?.is_voided);
@@ -96,7 +98,7 @@ async function loadDay(date) {
   const prev = {};
   for (const c of prevCounts) { const k = c.location + "|" + c.item_id; if (!(k in prev)) prev[k] = A(c.qty); }
   const who = Object.fromEntries(profiles.map((p) => [p.id, p.display_name]));
-  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries };
+  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })) };
 }
 
 /* ── รายการคลังกลางของร้านหนึ่ง: ต้นทุน (บัญชี 5/6) · VAT ซื้อ (1150) · เงินสดที่ออกจากลิ้นชัก (1010) · โอน (1020)
@@ -117,11 +119,11 @@ const whCash = (day, ent) => r2(whRows(day, ent).reduce((t, w) => t + w.cash, 0)
 function computeSell(day, ent, leftDraft) {
   const loc = SHOPS[ent].loc;
   const itemById = Object.fromEntries(day.items.map((i) => [i.id, i]));
-  const usedIds = new Set(day.moves.filter((m) => m.from_loc === loc || m.to_loc === loc).map((m) => m.item_id));
+  const usedIds = new Set([...day.moves.filter((m) => m.from_loc === loc || m.to_loc === loc), ...(day.directIn || []).filter((m) => m.to_loc === loc)].map((m) => m.item_id));
   const rows = day.saleItems.filter((s) => s.entity === ent && (s.is_active || usedIds.has(s.item_id))).map((s) => {
     const it = itemById[s.item_id] || {};
     const open = it.carries_over ? (day.prev[loc + "|" + s.item_id] || 0) : 0;
-    const inn = day.moves.filter((m) => m.item_id === s.item_id && m.to_loc === loc).reduce((t, m) => t + A(m.qty), 0);
+    const inn = [...day.moves, ...(day.directIn || [])].filter((m) => m.item_id === s.item_id && m.to_loc === loc).reduce((t, m) => t + A(m.qty), 0);
     const out = day.moves.filter((m) => m.item_id === s.item_id && m.from_loc === loc).reduce((t, m) => t + A(m.qty), 0);
     const saved = day.counts.find((c) => c.location === loc && c.item_id === s.item_id);
     const leftStr = leftDraft && s.item_id in leftDraft ? leftDraft[s.item_id] : saved ? String(saved.qty) : "";
