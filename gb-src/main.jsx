@@ -181,6 +181,10 @@ async function postDay(day, ent) {
     if (d !== 0) throw new Error(`ใบ ${j.no} เดบิตไม่เท่าเครดิต (${d})`);
     chk(await supabase.from("journal_lines").insert(lines));
   }
+  /* ต้นทุนลูกชิ้นปิ้ง (4 ธ.ค. 2569 บอสหนึ่ง แบบ ข): ไม้ที่ขายได้ × ราคาต่อไม้ → ร้าน Dr 5005 / Cr 2103 ค้างโรงลูกชิ้น · FT Dr 114x / Cr 4060
+     ฐานข้อมูลคิดราคา (gb_stick_price) และลงทั้งสองฝั่ง (gb_post_stick_cost) · ไม่ได้ปิดยอด = ลบใบ · เริ่ม 1 ธ.ค. 2569 */
+  const sold = closed ? Object.fromEntries(computeSell(day, ent).rows.filter((r) => r.it.unit === "ไม้" && r.sold > 0).map((r) => [r.s.item_id, r.sold])) : {};
+  chk(await supabase.rpc("gb_post_stick_cost", { p_ent: ent, p_date: date, p_sold: sold }));
 }
 
 /* ═══════════════ หน้าจอ ═══════════════ */
@@ -678,7 +682,7 @@ function SummaryTab({ day, ent, setMsg }) {
           <tr><td>VAT ในยอดขาย (×7/107)</td><td className="r">{fmt(r2(sell.total * 7 / 107), 2)}</td></tr>
           <tr><td>ไม้ปิ้งที่ขายได้</td><td className="r">{fmt(sell.rows.filter((r) => r.it.unit === "ไม้").reduce((t, r) => t + r.sold, 0))} ไม้</td></tr>
         </tbody></table>
-        <p className="muted small">ตัวเลขบัญชีของวันจะครบหลังกดปิดยอด · ยังไม่หักต้นทุนลูกชิ้น (พักไว้คุยทีหลัง)</p>
+        <p className="muted small">ตัวเลขบัญชีของวันจะครบหลังกดปิดยอด · ต้นทุนลูกชิ้นปิ้งคิดตอนปิดยอด (ไม้ที่ขายได้ × ราคาต่อไม้ ค้างจ่ายโรงลูกชิ้น)</p>
       </div>
       <div className="card">
         <h2>รายเดือน {ym}</h2>
@@ -688,7 +692,7 @@ function SummaryTab({ day, ent, setMsg }) {
               return <tr key={r.d}><td>{r.d.slice(8)}</td><td className="r">{fmt(r.sales)}</td><td className="r">{fmt(r.vat)}</td><td className="r">{fmt(r.cost)}</td><td className="r">{fmt(r.exp)}</td><td className={"r " + (p < 0 ? "red" : "")}>{fmt(p)}</td><td className="r">{fmt(cum)}</td></tr>; })}</tbody>
             <tfoot><tr><td>รวม</td><td className="r">{fmt(T.sales)}</td><td className="r">{fmt(T.vat)}</td><td className="r">{fmt(T.cost)}</td><td className="r">{fmt(T.exp)}</td><td className="r b">{fmt(r2(T.sales - T.cost - T.exp))}</td><td></td></tr></tfoot></table></div>)}
         {rows && <p className="small">เงินสดขาด/เกิน เดือนนี้รวม: <b className={T.diff < 0 ? "red" : ""}>{fmt(r2(T.diff))}</b> บาท (รวมอยู่ในค่าใช้จ่ายแล้ว)</p>}
-        <p className="muted small">ยอดขายสุทธิ = ไม่รวม VAT · กำไรยังไม่หักต้นทุนลูกชิ้น</p>
+        <p className="muted small">ยอดขายสุทธิ = ไม่รวม VAT · ต้นทุนรวมลูกชิ้นปิ้ง (เริ่ม 1 ธ.ค. 2569) และลูกชิ้นแพ็คจากโรงลูกชิ้น</p>
       </div>
     </>
   );
