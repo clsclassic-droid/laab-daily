@@ -265,11 +265,18 @@ function MovesTab({ day, reload, setMsg }) {
   const [from, setFrom] = useState("factory"), [to, setTo] = useState("gbs");
   const [qty, setQty] = useState({}), [amt, setAmt] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
   const [editG, setEditG] = useState(null);   // แถวที่กำลังแก้ (4 ธ.ค. 2569) — บันทึก = ลงใหม่ก่อน แล้วลบของเดิม
+  /* ล็อกเมื่อปิดยอดแล้ว (4 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): รายการที่แตะซัน/เกดที่ปิดยอดวันนี้แล้ว บันทึก/แก้/ลบไม่ได้
+     เพราะยอดขาย/เงินขาดเกินลงบัญชีไปแล้ว — ต้อง "เปิดแก้ไขวันนี้" ที่เมนูขายก่อน */
+  const closedLocs = (...locs) => Object.entries(SHOPS).filter(([e, sh]) => locs.includes(sh.loc) && day.cash.some((c) => c.entity === e && c.is_closed)).map(([, sh]) => sh.name);
+  const lockMsg = (names) => `${names.join(" และ ")}ปิดยอดวันนี้แล้ว — ไปที่เมนูขาย กด "เปิดแก้ไขวันนี้" ก่อน แล้วปิดยอดใหม่หลังแก้เสร็จ`;
+  const gLocked = (g) => closedLocs(g.m.from_loc, g.m.to_loc);
   const items = day.items.filter((i) => i.is_active && ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category));
   const isNew = from === "new";
   useEffect(() => { if (to === "use" && from !== "ns") setTo("factory"); }, [from]);
   const sameDay = !editG && !isNew && from !== to && day.moves.some((m) => m.from_loc === from && m.to_loc === to);
   const save = async () => {
+    const lk = closedLocs(from, to, ...(editG ? [editG.m.from_loc, editG.m.to_loc] : []));
+    if (lk.length) return setMsg(lockMsg([...new Set(lk)]));
     setBusy(true);
     try {
       const ft = await recordMoves(day, items, from, to, qty, note, amt);
@@ -288,6 +295,7 @@ function MovesTab({ day, reload, setMsg }) {
     const bills = [...new Map(g.bills.map((b) => [b.id, b])).values()];
     const fromFt = bills.some((b) => !String(b.legacy_id || "").startsWith("gb"));
     if (editG && editG.k === g.k) return setMsg("แถวนี้กำลังแก้อยู่ — กดยกเลิกการแก้ก่อน");
+    if (gLocked(g).length) return setMsg(lockMsg(gLocked(g)));
     if (!confirm(bills.length ? `ลบรายการย้ายนี้? บิลที่หน้าโรงลูกชิ้น${fromFt ? " (ลงจากหน้าโรงลูกชิ้น)" : ""} จะถูกยกเลิกด้วย` : "ลบรายการย้ายนี้?")) return;
     try { await removeGroup(g); await reload(); } catch (e) { setMsg(e.message); }
   };
@@ -301,6 +309,7 @@ function MovesTab({ day, reload, setMsg }) {
     }
   }
   const startEdit = (g) => {
+    if (gLocked(g).length) return setMsg(lockMsg(gLocked(g)));
     setFrom(g.m.from_loc || "new");
     setTo(g.m.kind === "use" ? "use" : g.m.to_loc || "factory");
     setQty(Object.fromEntries(Object.entries(g.q).map(([k, v]) => [k, String(Math.abs(v))])));
@@ -355,7 +364,8 @@ function MovesTab({ day, reload, setMsg }) {
           <tbody>{groups.map((g) => (
             <tr key={g.k}><td>{timeTH(g.m.created_at)}</td><td className="nw">{g.m.from_loc ? LOC_NAME[g.m.from_loc] : "เข้าใหม่"} → {g.m.kind === "use" ? "ใช้เอง" : LOC_NAME[g.m.to_loc] || "-"}{g.ft && <span className="tag">หน้าโรงลูกชิ้น</span>}{g.m.kind === "produce" && g.m.ft_sale_id && <span className="tag">เสียบไม้</span>}</td>
               {items.map((i) => <td key={i.id} className="r">{g.q[i.id] ? fmt(g.q[i.id]) : ""}</td>)}
-              <td className="muted">{day.who[g.m.created_by] || ""}</td><td className="nw"><button className="link" disabled={busy} onClick={() => startEdit(g)}>แก้</button> <button className="link" disabled={busy} onClick={() => del(g)}>ลบ</button></td></tr>
+              <td className="muted">{day.who[g.m.created_by] || ""}</td><td className="nw">{gLocked(g).length ? <span className="tag" title={lockMsg(gLocked(g))} onClick={() => setMsg(lockMsg(gLocked(g)))}>ปิดยอดแล้ว</span>
+                : <><button className="link" disabled={busy} onClick={() => startEdit(g)}>แก้</button> <button className="link" disabled={busy} onClick={() => del(g)}>ลบ</button></>}</td></tr>
           ))}</tbody></table></div>
       </div>
       <div className="card">
