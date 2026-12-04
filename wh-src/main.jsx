@@ -165,6 +165,29 @@ const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชั�
 const dTH = (d) => { const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${+d.slice(8)} ${m[+d.slice(5, 7) - 1]}`; };
 const entFor = (loc, paid, ent) => (paid === IC ? icGiver(loc, ent) : noEnt(paid) ? null : LOC_ENT[loc] || ent || "LS");
 
+/* ลบสินค้า (4 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): มีข้อมูลค้าง (ซื้อ/ย้าย/นับ/ตั้งขาย) → เตือนพร้อมวันที่ ไม่ลบ · ไม่มี → ยืนยันแล้วลบ
+   ฐานข้อมูลตรวจซ้ำตอนลบจริง (inv_item_delete) · ใช้ทั้งเมนูสินค้า และโหมด "แก้รายการของในหมวดนี้" หน้าซื้อของ */
+async function deleteItem(it, reload, setMsg) {
+  try {
+    const u = chk(await supabase.rpc("inv_item_usage", { p_item: it.id })) || [];
+    if (u.length) {
+      const kinds = [...new Set(u.map((r) => r.kind))];
+      const lines = kinds.map((k) => {
+        const dated = u.filter((r) => r.kind === k && r.d);
+        if (!dated.length) return `• ${k}`;
+        const shown = dated.slice(0, 10).map((r) => dmy(r.d) + (r.n > 1 ? ` (${r.n} รายการ)` : "")).join(", ");
+        return `• ${k}: ${shown}${dated.length > 10 ? ` และอีก ${dated.length - 10} วัน` : ""}`;
+      });
+      window.alert(`ลบ "${it.name}" ไม่ได้ — ยังมีข้อมูลอยู่\n${lines.join("\n")}\n\nถ้าไม่ใช้แล้ว ให้เอาเครื่องหมายถูก "ใช้อยู่" ออกแทน (เมนูสินค้า)`);
+      return false;
+    }
+    if (!window.confirm(`ลบ "${it.name}" ถาวร?`)) return false;
+    chk(await supabase.rpc("inv_item_delete", { p_item: it.id }));
+    setMsg(`ลบ "${it.name}" แล้ว`); await reload();
+    return true;
+  } catch (e) { window.alert(errText(e)); return false; }
+}
+
 function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   const [draft, setDraft] = useState({}), [open, setOpen] = useState({}), [editCat, setEditCat] = useState(""), [q, setQ] = useState(""), [ex, setEx] = useState({});
   const [busy, setBusy] = useState({}), [err, setErr] = useState("");
@@ -307,7 +330,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
                 if (!x || x === it.name) return drop();
                 if (data.items.some((i) => i.id !== it.id && i.name === x)) { setErr(`มีสินค้าชื่อ "${x}" แล้ว`); return drop(); }
                 saveDef(it, "name", x).then(drop); }} />
-            : <b>{it.name}</b>}{showCat === true && !editing && <span className="qcat">{it.category || "ไม่มีหมวด"}</span>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
+            : <b>{it.name}</b>}{editing && <button className="link red" style={{ float: "right", marginLeft: 8 }} disabled={!!busy[it.id]}
+              onClick={async (e) => { e.stopPropagation(); setBusy((b) => ({ ...b, [it.id]: true })); await deleteItem(it, reload, setMsg); setBusy((b) => { const n = { ...b }; delete n[it.id]; return n; }); }}>ลบ</button>}{showCat === true && !editing && <span className="qcat">{it.category || "ไม่มีหมวด"}</span>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
           <small>{l ? <>{l.start ? "ราคาตั้งต้น" : `เทียบ ${dTH(l.purchase_date)}`} · {fmt(lp, 2)}/{unitOf(it)}</> : "ยังไม่เคยซื้อ"}
             {hasPack(it) && (f > 1 && qty > 0
               ? <> · {fmt(qty)} {it.buy_unit} = {fmt(n4(qty * f))} {it.unit}{price != null ? ` (${fmt(price / f, 2)}/${it.unit})` : ""}</>
@@ -1538,29 +1562,10 @@ function ItemsTab({ data, reload, setMsg }) {
     } catch (e) { setErr(errText(e)); }
     setBusy(false);
   };
-  /* ลบสินค้า (4 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): มีข้อมูลค้าง (ซื้อ/ย้าย/นับ/ตั้งขาย) → เตือนพร้อมวันที่ ไม่ลบ · ไม่มี → ยืนยันแล้วลบ
-     ฐานข้อมูลตรวจซ้ำตอนลบจริง (inv_item_delete) */
   const delItem = async (it) => {
     setErr("");
     if (edits[it.id]) return window.alert("แถวนี้มีการแก้ที่ยังไม่บันทึก — กดบันทึกหรือยกเลิกก่อน");
-    setBusy(true);
-    try {
-      const u = chk(await supabase.rpc("inv_item_usage", { p_item: it.id })) || [];
-      if (u.length) {
-        const kinds = [...new Set(u.map((r) => r.kind))];
-        const lines = kinds.map((k) => {
-          const rs = u.filter((r) => r.kind === k), dated = rs.filter((r) => r.d);
-          if (!dated.length) return `• ${k}`;
-          const shown = dated.slice(0, 10).map((r) => dmy(r.d) + (r.n > 1 ? ` (${r.n} รายการ)` : "")).join(", ");
-          return `• ${k}: ${shown}${dated.length > 10 ? ` และอีก ${dated.length - 10} วัน` : ""}`;
-        });
-        window.alert(`ลบ "${it.name}" ไม่ได้ — ยังมีข้อมูลอยู่\n${lines.join("\n")}\n\nถ้าไม่ใช้แล้ว ให้เอาเครื่องหมายถูก "ใช้อยู่" ออกแทน`);
-      } else if (window.confirm(`ลบ "${it.name}" ถาวร?`)) {
-        chk(await supabase.rpc("inv_item_delete", { p_item: it.id }));
-        setMsg(`ลบ "${it.name}" แล้ว`); await reload();
-      }
-    } catch (e) { window.alert(errText(e)); }
-    setBusy(false);
+    setBusy(true); await deleteItem(it, reload, setMsg); setBusy(false);
   };
   const add = async () => {
     setErr("");
