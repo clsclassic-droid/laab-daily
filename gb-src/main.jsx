@@ -698,6 +698,23 @@ function SummaryTab({ day, ent, setMsg }) {
   );
 }
 
+/* ช่องพิมพ์ + รายการให้เลือกของแอปเอง (เลื่อนดูได้) แทน datalist ที่ iPad แสดงแค่ 3 รายการบนแถบคีย์บอร์ด — ก๊อปจากหน้าคลังกลาง */
+function Suggest({ value, options, onChange, placeholder }) {
+  const [open, setOpen] = useState(false);
+  const q = (value || "").trim().toLowerCase();
+  const list = options.filter((o) => !q || o.toLowerCase().includes(q)).slice(0, 80);
+  const exact = list.length === 1 && list[0] === (value || "").trim();
+  return (
+    <span className="sg-wrap">
+      <input value={value} placeholder={placeholder} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+        onChange={(e) => { setOpen(true); onChange(e.target.value); }} style={{ width: "100%" }} />
+      {open && list.length > 0 && !exact && <div className="sg-list">
+        {list.map((o) => <div key={o} className="sg-opt" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(o); setOpen(false); }}>{o}</div>)}
+      </div>}
+    </span>
+  );
+}
+
 /* ── เมนูสินค้า/ราคา ── */
 function ProductsTab({ day, ent, reload, setMsg }) {
   const list = day.saleItems.filter((s) => s.entity === ent).map((s) => ({ s, it: day.items.find((i) => i.id === s.item_id) || {} }));
@@ -743,7 +760,7 @@ function ProductsTab({ day, ent, reload, setMsg }) {
       </div>
       <div className="card">
         <h2>เพิ่มสินค้าซื้อมาขายต่อ</h2>
-        <label>ชื่อ<input value={nw.name} onChange={(e) => setNw({ ...nw, name: e.target.value })} placeholder="เช่น ถั่วลิสง" /></label>
+        <label>ชื่อ<Suggest options={day.items.filter((i) => i.is_active !== false && !i.is_produced).map((i) => i.name)} value={nw.name} placeholder="พิมพ์ชื่อ แล้วเลือกจากรายการสินค้าที่มี" onChange={(v) => { const ex = day.items.find((i) => i.name === v.trim()); setNw({ ...nw, name: v, unit: ex ? ex.unit : nw.unit }); }} /></label>
         <div className="row">
           <label>หน่วย<input value={nw.unit} onChange={(e) => setNw({ ...nw, unit: e.target.value })} style={{ width: "5em" }} /></label>
           <label>ราคาขาย<Num value={nw.price} onChange={(v) => setNw({ ...nw, price: v })} w="6em" /></label>
