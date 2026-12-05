@@ -1101,7 +1101,15 @@ function StockTab({ data, reload, setMsg }) {
   const qs = q.trim();
   const rows = data.items.map((it) => ({ it, s: data.stockById[it.id] }))
     .filter(({ it, s }) => s && (all || A(s.qty) !== 0) && (!qs || it.name.includes(qs)));
-  const cats = [...new Set(rows.map(({ it }) => it.category || ""))];
+  /* 5 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 13:56: กรองตามร้าน + ในหมวดจัดกลุ่มย่อยตามร้าน ("คชจ.ของ" ค่าปกติ) แบบหน้าซื้อของ
+     ร้านเดียว → กลุ่มร้านนั้น · คลังกลาง/ไม่ได้ตั้ง = "ใช้หลายร้าน" · หมวดที่มีกลุ่มเดียวไม่ต้องมีหัวข้อย่อย */
+  const SUB = ["ls", "ns", "factory", "gbs", "gbk", "home", "main"];
+  const locOf = (it) => (SUB.includes(it.def_for_loc) ? it.def_for_loc : "main");
+  const subName = (k) => (k === "main" ? "ใช้หลายร้าน" : QLOC.find(([x]) => x === k)[1]);
+  const [loc, setLoc] = useState("");
+  const shopsHere = SUB.filter((k) => rows.some(({ it }) => locOf(it) === k));
+  const shownRows = loc ? rows.filter(({ it }) => locOf(it) === loc) : rows;
+  const cats = [...new Set(shownRows.map(({ it }) => it.category || ""))];
   const totalVal = r2(rows.reduce((t, { s }) => t + A(s.value), 0));
 
   const openRow = (it) => { setErr(""); setOp((o) => (o && o.id === it.id && !o.editId ? null : { id: it.id, to: o?.to && o.to !== "waste" ? o.to : "ls", qty: "", note: "", editId: null })); };
@@ -1169,11 +1177,17 @@ function StockTab({ data, reload, setMsg }) {
           <input placeholder="หาของ..." value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: "1 1 200px" }} />
           <label className="chk"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> แสดงที่หมดแล้ว</label>
         </div>
+        {shopsHere.length > 1 && <div className="qmode" role="group" aria-label="กรองตามร้าน">
+          <button type="button" className={"chip" + (!loc ? " on" : "")} onClick={() => setLoc("")}>ทั้งหมด</button>
+          {shopsHere.map((k) => <button key={k} type="button" className={"chip" + (loc === k ? " on" : "")} onClick={() => setLoc(loc === k ? "" : k)}>{subName(k)}</button>)}</div>}
         <p className="small muted">แตะชื่อสินค้า → เลือกร้าน ใส่จำนวน → กด "ย้าย" (ร้านนั้นใช้ไป เป็นต้นทุนของร้าน) หรือ "ของเสีย"</p>
         {editOnly && renderRow(editOnly, data.stockById[editOnly.id])}
-        {!rows.length ? <p className="muted">{qs ? "ไม่พบ" : "ยังไม่มีของในคลังกลาง — ของที่ซื้อแบบ คชจ.ของ คลังกลาง จะมาอยู่ที่นี่"}</p> :
-          cats.map((c) => <div key={c}><div className="sthead">{c || "ไม่มีหมวด"}</div>
-            {rows.filter(({ it }) => (it.category || "") === c).map(({ it, s }) => renderRow(it, s))}</div>)}
+        {!shownRows.length ? <p className="muted">{qs ? "ไม่พบ" : "ยังไม่มีของในคลังกลาง — ของที่ซื้อแบบ คชจ.ของ คลังกลาง จะมาอยู่ที่นี่"}</p> :
+          cats.map((c) => { const inCat = shownRows.filter(({ it }) => (it.category || "") === c);
+            const ks = SUB.filter((k) => inCat.some(({ it }) => locOf(it) === k));
+            return <div key={c}><div className="sthead">{c || "ไม่มีหมวด"}</div>
+              {ks.map((k) => <Fragment key={k}>{ks.length > 1 && <div className="qsub">{subName(k)}<span className="muted small"> {inCat.filter(({ it }) => locOf(it) === k).length}</span></div>}
+                {inCat.filter(({ it }) => locOf(it) === k).map(({ it, s }) => renderRow(it, s))}</Fragment>)}</div>; })}
       </div>
 
       <div className="card">
