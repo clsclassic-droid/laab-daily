@@ -650,5 +650,5 @@ header{padding-top:8px;padding-bottom:8px}
 .sale-workspace .sales-matrix .mx-sub .mx-status{color:#2f6b3f}
 .sale-workspace .sales-matrix .mx-sub .mx-status.err{color:#b3261e;font-weight:600}
 .sale-workspace .sales-matrix .mx-draft .mx-rate{display:block;text-align:right;font-size:.72em;line-height:1.1;color:#58697a;font-weight:400;white-space:nowrap;padding:0 2px 1px}
-.sale-workspace .sales-matrix .mx-draft td.mx-prod .mx-in{border:0;border-radius:0;background:transparent;box-shadow:none;outline:none}
-.sale-workspace .sales-matrix .mx-draft td.mx-prod .mx-in:focus{box-shadow:inset 0 0 0 2px #2f6fd6;background:#ffffff99}
+.sale-workspace .sales-matrix .mx-draft td.mx-prod .mx-in{border:0;border-bottom:1.5px dashed #b3bcc6;border-radius:0;background:transparent;box-shadow:none;outline:none}
+.sale-workspace .sales-matrix .mx-draft td.mx-prod .mx-in:focus{border-bottom-color:#2f6fd6;background:#e8f0fd;box-shadow:none;outline:none}
