@@ -27,7 +27,7 @@ const label=(p:string)=>productName(p,business),unit=(p:string)=>productUnit(p,b
   const status=saving?'กำลังบันทึก…':saveError?'บันทึกไม่ผ่าน — แก้แล้วแตะออกนอกแถว':ready?'บันทึกเองเมื่อออกจากแถว':'เลือกลูกค้า + กรอกจำนวน';
   return <><tr ref={rowRef} className="inline-sale-draft mx-draft" id={'draft-'+draft.record.id}>
    <td className="mx-cust"><CustomerCombobox value={f.customer} names={names} disabled={locked} onChange={name=>change('customer',name)}/></td>
-   {matrixProducts.map(p=><td key={p} className="matrix-quantity product-shade" style={productColorStyle(p)}><input className="mx-in" aria-label={'จำนวน '+label(p)} type="number" step="any" inputMode="decimal" placeholder="" value={f['q:'+p]||''} disabled={locked} onChange={e=>change('q:'+p,e.target.value)}/></td>)}
+   {matrixProducts.map(p=><td key={p} className="matrix-quantity product-shade mx-prod" style={productColorStyle(p)}><span className="mx-rate">{free?'×0':Number.isFinite(std[p])?'×'+amount(String(rates[p]??0)):'ยังไม่ตั้งราคา'}</span><input className="mx-in" aria-label={'จำนวน '+label(p)} type="number" step="any" inputMode="decimal" placeholder="" value={f['q:'+p]||''} disabled={locked} onChange={e=>change('q:'+p,e.target.value)}/></td>)}
    <td data-label="ยอดขาย" className="mx-money">{amount(f.total)}</td>
    <td data-label="จ่าย"><input className="mx-in" aria-label="จ่ายแถวใหม่" type="number" step="0.01" inputMode="decimal" placeholder="0" value={f.paid==='0'?'':f.paid} disabled={locked} onChange={e=>change('paid',e.target.value)}/></td>
    <td data-label="ค้าง" className="mx-money">{amount(String(Math.round((totalN-paidN)*100)/100))}</td>

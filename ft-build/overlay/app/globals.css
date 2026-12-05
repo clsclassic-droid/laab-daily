@@ -624,7 +624,8 @@ header{padding-top:8px;padding-bottom:8px}
 @media(max-width:560px){.sale-workspace .sales-matrix .day-count{display:none}}
 
 /* แถวกรอกแบบตาราง (?auto=1, 5 ธ.ค. 69) — ช่องตรงคอลัมน์ ขนาดตามตาราง */
-.sale-workspace .sales-matrix>table>tbody>.mx-draft>td{background:#fffdf3!important;padding:1px 2px!important;overflow:visible;white-space:nowrap!important;vertical-align:middle;border-top:2px solid #6b7a89}
+.sale-workspace .sales-matrix>table>tbody>.mx-draft>td:not(.mx-prod){background:#fffdf3!important}
+.sale-workspace .sales-matrix>table>tbody>.mx-draft>td{padding:1px 2px!important;overflow:visible;white-space:nowrap!important;vertical-align:middle;border-top:2px solid #6b7a89}
 .sale-workspace .sales-matrix>table>tbody>.mx-draft>td.mx-cust{position:sticky;left:0;z-index:3;background:#fffdf3!important}
 .sale-workspace .sales-matrix .mx-draft .inline-customer-picker{width:100%;max-width:100%;flex:none}
 .sale-workspace .sales-matrix .mx-draft .inline-customer-input input{height:auto!important;min-height:0!important;padding:2px 4px!important;font-size:inherit!important}
@@ -639,3 +640,4 @@ header{padding-top:8px;padding-bottom:8px}
 .sale-workspace .sales-matrix .mx-sub button{display:inline-flex;align-items:center;gap:4px;font-size:inherit;min-height:0;padding:2px 8px;border-radius:4px;background:transparent;border:0;color:#58697a}
 .sale-workspace .sales-matrix .mx-sub .mx-status{color:#2f6b3f}
 .sale-workspace .sales-matrix .mx-sub .mx-status.err{color:#b3261e;font-weight:600}
+.sale-workspace .sales-matrix .mx-draft .mx-rate{display:block;text-align:right;font-size:.72em;line-height:1.1;color:#58697a;font-weight:400;white-space:nowrap;padding:0 2px 1px}
