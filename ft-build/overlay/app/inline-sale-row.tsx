@@ -2,22 +2,31 @@
 import {productName,productUnit,productActive,productMode} from '@/lib/product-settings';
 import {productColorStyle} from '@/lib/product-colors';
 import {Save,X} from 'lucide-react';
+import {useEffect,useRef,useState} from 'react';
 import CustomerCombobox from './customer-combobox';
 import {draftRecord,updateDraft,type Draft,type Entry} from '@/lib/record-draft';
 import {basePrices,customerPrices,freeCustomer,type Business} from '@/lib/business';
-export default function InlineSaleRow({colSpan=5,products=Object.keys(basePrices),visibleProducts=products,draft,business,names,disabled,saving,saveError,onSave,onChange,onRemove}:{colSpan?:number;products?:string[];visibleProducts?:string[];draft:Draft;business:Business;names:string[];disabled:boolean;saving:boolean;saveError?:string;onSave:()=>void;onChange:(draft:Draft)=>void;onRemove:()=>void}){
+export default function InlineSaleRow({colSpan=5,products=Object.keys(basePrices),visibleProducts=products,draft,business,names,disabled,saving,saveError,autoSave=false,onSave,onChange,onRemove}:{autoSave?:boolean;colSpan?:number;products?:string[];visibleProducts?:string[];draft:Draft;business:Business;names:string[];disabled:boolean;saving:boolean;saveError?:string;onSave:()=>void;onChange:(draft:Draft)=>void;onRemove:()=>void}){
 const label=(p:string)=>productName(p,business),unit=(p:string)=>productUnit(p,business);
  const f=draft.fields;
- const change=(key:string,value:string)=>onChange(updateDraft(draft,key,value,business));
+ /* autoSave: ช่องจ่ายเท่ายอดขายเอง (จนกว่าจะแก้ช่องจ่ายเอง) · บันทึกเมื่อออกจากแถว */
+ const [paidTouched,setPaidTouched]=useState(false);
+ const change=(key:string,value:string)=>{if(key==='paid')setPaidTouched(true);const next=updateDraft(draft,key,value,business);if(autoSave&&!paidTouched&&key!=='paid')next.fields={...next.fields,paid:next.fields.total};onChange(next);};
+ const ready=!!f.customer.trim()&&products.some(p=>{const n=Number(f['q:'+p]||0);return Number.isFinite(n)&&n!==0;});
+ const rowRef=useRef<HTMLTableRowElement|null>(null);const latest=useRef({ready,onSave,saving,disabled,saveError});latest.current={ready,onSave,saving,disabled,saveError};
+ const lastTried=useRef('');
+ useEffect(()=>{if(!autoSave)return;const row=rowRef.current;if(!row)return;let timer:any;
+  const out=()=>{clearTimeout(timer);timer=setTimeout(()=>{const l=latest.current;if(row.contains(document.activeElement))return;if(!l.ready||l.saving||l.disabled)return;const key=JSON.stringify(draft.fields);if(l.saveError&&lastTried.current===key)return;lastTried.current=key;l.onSave();},350);};
+  row.addEventListener('focusout',out);return()=>{row.removeEventListener('focusout',out);clearTimeout(timer);};},[autoSave,draft.fields]);
  const locked=disabled||saving;const rates={...customerPrices(f.date,f.priceGroup,business,f.customer),...(draft.record.unitPrices||{})};const free=freeCustomer(f.customer,business);
  const rowProducts=Array.from(new Set([...visibleProducts,...products.filter(p=>Number(f['q:'+p]||0)!==0)]));
  function setRate(product:string,value:string){const nextRates={...rates};if(value==='')delete nextRates[product];else nextRates[product]=Number(value);const total=Math.round((Object.entries(nextRates).reduce((sum,[p,price])=>sum+Number(f['q:'+p]||0)*price,0)+Number(f.ship||0)+Number(draft.record.otherAmount||0))*100)/100;onChange({...draft,record:{...draft.record,unitPrices:nextRates},fields:{...f,total:String(total)}});}
  const amount=(value:string)=>Number(value||0).toLocaleString('th-TH',{maximumFractionDigits:2});
- return <tr className="inline-sale-draft" id={'draft-'+draft.record.id}><td colSpan={colSpan}><div className="inline-sale-content">
+ return <tr ref={rowRef} className="inline-sale-draft" id={'draft-'+draft.record.id}><td colSpan={colSpan}><div className="inline-sale-content">
   <div className="inline-customer-controls">
     <CustomerCombobox value={f.customer} names={names} disabled={locked} onChange={name=>change('customer',name)}/>
     <div className="inline-footer-actions">
-     <button type="button" className="rowsave" disabled={locked} onClick={onSave}><Save size={16}/>{saving?'กำลังบันทึก…':saveError?'ลองบันทึกอีกครั้ง':'บันทึก'}</button>
+     <button type="button" className="rowsave" disabled={locked} onClick={onSave}><Save size={16}/>{saving?'กำลังบันทึก…':saveError?'ลองบันทึกอีกครั้ง':autoSave?(ready?'บันทึกเองเมื่อออกจากแถว':'เลือกลูกค้า+กรอกจำนวน'):'บันทึก'}</button>
      <button type="button" disabled={locked} onClick={onRemove}><X size={16}/>เอาแถวออก</button>
     </div>
     <div className="inline-sale-checkout"><span>ยอดขาย <button type="button" className="inline-fill-paid" aria-label={'เติมช่องจ่าย '+amount(f.total)+' บาท'} title="แตะเพื่อเติมยอดนี้ในช่องจ่าย" disabled={locked||!Number.isFinite(Number(f.total||0))||Number(f.total||0)<0} onClick={()=>change('paid',String(Number(f.total||0)))}>{amount(f.total)}</button> บาท</span><label>ค่าส่ง<input aria-label="ค่าส่งแถวใหม่" type="number" step="0.01" min="0" inputMode="decimal" placeholder="0" value={f.ship==='0'?'':f.ship||''} disabled={locked||free} onChange={e=>change('ship',e.target.value)}/></label><label>จ่าย<input aria-label="จ่ายแถวใหม่" type="number" step="0.01" inputMode="decimal" placeholder="0" value={f.paid==='0'?'':f.paid} disabled={locked} onChange={e=>change('paid',e.target.value)}/></label></div>
