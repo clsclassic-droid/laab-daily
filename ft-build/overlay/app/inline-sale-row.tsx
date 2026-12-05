@@ -24,21 +24,17 @@ const label=(p:string)=>productName(p,business),unit=(p:string)=>productUnit(p,b
  const amount=(value:string)=>Number(value||0).toLocaleString('th-TH',{maximumFractionDigits:2});
  /* 5 ธ.ค. 69: แถวกรอกเป็นแถวหนึ่งของตาราง ช่องตรงคอลัมน์สินค้า (โหมด autoSave + ตาราง) */
  if(autoSave&&matrixProducts){const std=customerPrices(f.date,f.priceGroup,business,f.customer);const missing=free?[]:products.filter(p=>Number(f['q:'+p]||0)!==0&&!Number.isFinite(std[p]));const paidN=Number(f.paid||0),totalN=Number(f.total||0);
-  const status=saving?'กำลังบันทึก…':saveError?'บันทึกไม่ผ่าน — แก้แล้วแตะออกนอกแถว':ready?'บันทึกเองเมื่อออกจากแถว':'เลือกลูกค้า + กรอกจำนวน';
   return <><tr ref={rowRef} className="inline-sale-draft mx-draft" id={'draft-'+draft.record.id}>
    <td className="mx-cust"><CustomerCombobox value={f.customer} names={names} disabled={locked} onChange={name=>change('customer',name)}/></td>
    {matrixProducts.map(p=><td key={p} className="matrix-quantity product-shade mx-prod" style={productColorStyle(p)}><span className="mx-rate">{free?'×0':Number.isFinite(std[p])?'×'+amount(String(rates[p]??0)):'ยังไม่ตั้งราคา'}</span><input className="mx-in" aria-label={'จำนวน '+label(p)} type="number" step="any" inputMode="decimal" placeholder="" value={f['q:'+p]||''} disabled={locked} onChange={e=>change('q:'+p,e.target.value)}/></td>)}
    <td data-label="ยอดขาย" className="mx-money">{amount(f.total)}</td>
    <td data-label="จ่าย"><input className="mx-in" aria-label="จ่ายแถวใหม่" type="number" step="0.01" inputMode="decimal" placeholder="0" value={f.paid==='0'?'':f.paid} disabled={locked} onChange={e=>change('paid',e.target.value)}/></td>
    <td data-label="ค้าง" className="mx-money">{amount(String(Math.round((totalN-paidN)*100)/100))}</td>
-  </tr><tr ref={subRef} className="inline-sale-draft mx-draft-sub"><td colSpan={colSpan}><div className="mx-sub">
-   <select aria-label="ราคาที่ใช้แถวใหม่" value={f.priceGroup} disabled={locked} onChange={e=>change('priceGroup',e.target.value)}><option value="retail">ปลีก</option><option value="wholesale">ส่ง</option></select>
-   {missing.map(p=><label key={p} className="mx-price">ราคา {label(p)} ×<input aria-label={'ราคาต่อหน่วย '+p} type="number" inputMode="decimal" min="0" step="any" placeholder="ราคา" value={rates[p]??''} disabled={locked} onChange={e=>setRate(p,e.target.value)}/></label>)}
-   <label>ค่าส่ง<input aria-label="ค่าส่งแถวใหม่" type="number" step="0.01" min="0" inputMode="decimal" placeholder="0" value={f.ship==='0'?'':f.ship||''} disabled={locked||free} onChange={e=>change('ship',e.target.value)}/></label>
-   <label className="mx-note">หมายเหตุ<input aria-label="หมายเหตุแถวใหม่" value={f.note} disabled={locked} onChange={e=>change('note',e.target.value)}/></label>
-   <button type="button" className={'mx-status'+(saveError?' err':'')} disabled={locked} onClick={onSave}><Save size={14}/>{status}</button>
-   <button type="button" className="mx-remove" disabled={locked} onClick={onRemove}><X size={14}/>เอาแถวออก</button>
-  </div>{saveError&&<p className="save-failure" role="alert">{saveError}</p>}</td></tr></>;}
+  </tr><tr ref={subRef} className="inline-sale-draft mx-draft-sub">
+   <td className="mx-cust"><div className="mx-sub"><select aria-label="ราคาที่ใช้แถวใหม่" value={f.priceGroup} disabled={locked} onChange={e=>change('priceGroup',e.target.value)}><option value="retail">ปลีก</option><option value="wholesale">ส่ง</option></select><label>ค่าส่ง<input className="mx-ship" aria-label="ค่าส่งแถวใหม่" type="number" step="0.01" min="0" inputMode="decimal" placeholder="0" value={f.ship==='0'?'':f.ship||''} disabled={locked||free} onChange={e=>change('ship',e.target.value)}/></label></div></td>
+   <td colSpan={matrixProducts.length}><div className="mx-sub mx-sub-wide">{missing.map(p=><label key={p} className="mx-price">ราคา {label(p)} ×<input aria-label={'ราคาต่อหน่วย '+p} type="number" inputMode="decimal" min="0" step="any" placeholder="ราคา" value={rates[p]??''} disabled={locked} onChange={e=>setRate(p,e.target.value)}/></label>)}<label className="mx-note">หมายเหตุ<input aria-label="หมายเหตุแถวใหม่" value={f.note} disabled={locked} onChange={e=>change('note',e.target.value)}/></label></div></td>
+   <td colSpan={3}><div className="mx-sub mx-sub-end">{(saving||saveError)&&<button type="button" className={'mx-status'+(saveError?' err':'')} disabled={locked} onClick={onSave} title={saveError||''}>{saving?'กำลังบันทึก…':'บันทึกไม่ผ่าน · แตะลองใหม่'}</button>}<button type="button" className="mx-remove" aria-label="เอาแถวออก" title="เอาแถวออก" disabled={locked} onClick={onRemove}><X size={16}/></button></div></td>
+  </tr>{saveError&&<tr className="inline-sale-draft mx-draft-err"><td colSpan={colSpan}><p className="save-failure" role="alert">{saveError}</p></td></tr>}</>;}
  return <tr ref={rowRef} className="inline-sale-draft" id={'draft-'+draft.record.id}><td colSpan={colSpan}><div className="inline-sale-content">
   <div className="inline-customer-controls">
     <CustomerCombobox value={f.customer} names={names} disabled={locked} onChange={name=>change('customer',name)}/>

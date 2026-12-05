@@ -631,13 +631,19 @@ header{padding-top:8px;padding-bottom:8px}
 .sale-workspace .sales-matrix .mx-draft .inline-customer-input input{height:auto!important;min-height:0!important;padding:2px 4px!important;font-size:inherit!important}
 .sale-workspace .sales-matrix .mx-draft .mx-in{width:100%;box-sizing:border-box;font-size:inherit!important;min-height:0!important;height:auto!important;padding:2px 4px!important;text-align:right;border:1px solid #b9c4cf;border-radius:4px;background:#fff;font-variant-numeric:tabular-nums}
 .sale-workspace .sales-matrix .mx-draft .mx-money{text-align:right;font-variant-numeric:tabular-nums}
-.sale-workspace .sales-matrix>table>tbody>.mx-draft-sub>td{background:#fffdf3!important;padding:2px 6px 4px!important;white-space:normal!important;text-align:left;font-size:max(calc(12px * min(1,var(--mz,1) / .5)),calc(13px * var(--mz,1)))!important;border-bottom:2px solid #6b7a89}
-.sale-workspace .sales-matrix .mx-sub{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;position:sticky;left:4px;max-width:calc(var(--matrix-entry-width,calc(100vw - 80px)))}
-.sale-workspace .sales-matrix .mx-sub select,.sale-workspace .sales-matrix .mx-sub input{font-size:inherit!important;min-height:0!important;height:auto!important;padding:2px 4px!important;border:1px solid #b9c4cf;border-radius:4px;background:#fff}
-.sale-workspace .sales-matrix .mx-sub label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-.sale-workspace .sales-matrix .mx-sub label input{width:6em}
-.sale-workspace .sales-matrix .mx-sub .mx-note input{width:12em}
-.sale-workspace .sales-matrix .mx-sub button{display:inline-flex;align-items:center;gap:4px;font-size:inherit;min-height:0;padding:2px 8px;border-radius:4px;background:transparent;border:0;color:#58697a}
+.sale-workspace .sales-matrix>table>tbody>.mx-draft-sub>td{background:#fffdf3!important;padding:2px 4px 4px!important;white-space:nowrap!important;text-align:left;vertical-align:middle;border-bottom:2px solid #6b7a89}
+.sale-workspace .sales-matrix>table>tbody>.mx-draft-sub>td.mx-cust{position:sticky;left:0;z-index:3}
+.sale-workspace .sales-matrix>table>tbody>.mx-draft-err>td{background:#fffdf3!important;padding:0 6px 4px!important;white-space:normal!important}
+.sale-workspace .sales-matrix .mx-sub{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+.sale-workspace .sales-matrix .mx-sub-end{justify-content:flex-end}
+.sale-workspace .sales-matrix .mx-sub select,.sale-workspace .sales-matrix .mx-sub input{font-size:inherit!important;min-height:0!important;height:auto!important;padding:2px 4px!important;border:1px solid #b9c4cf;border-radius:4px;background:#fff;box-sizing:border-box}
+.sale-workspace .sales-matrix .mx-sub select{width:auto;flex:0 0 auto}
+.sale-workspace .sales-matrix .mx-sub label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;min-width:0}
+.sale-workspace .sales-matrix .mx-sub .mx-ship{width:4.5em;min-width:0;text-align:right}
+.sale-workspace .sales-matrix .mx-sub .mx-price input{width:5em}
+.sale-workspace .sales-matrix .mx-sub .mx-note{flex:1 1 auto}
+.sale-workspace .sales-matrix .mx-sub .mx-note input{flex:1 1 auto;width:100%;min-width:6em}
+.sale-workspace .sales-matrix .mx-sub button{display:inline-flex;align-items:center;gap:4px;font-size:inherit;min-height:0;padding:2px 6px;border-radius:4px;background:transparent;border:0;color:#58697a}
 .sale-workspace .sales-matrix .mx-sub .mx-status{color:#2f6b3f}
 .sale-workspace .sales-matrix .mx-sub .mx-status.err{color:#b3261e;font-weight:600}
 .sale-workspace .sales-matrix .mx-draft .mx-rate{display:block;text-align:right;font-size:.72em;line-height:1.1;color:#58697a;font-weight:400;white-space:nowrap;padding:0 2px 1px}
