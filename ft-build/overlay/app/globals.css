@@ -660,3 +660,11 @@ header{padding-top:8px;padding-bottom:8px}
 .mx-pm:disabled{opacity:.4}
 /* 5 ธ.ค. 69: ข้อความบันทึกไม่ผ่านของแถวกรอก ติดขอบซ้ายของจอ (ตารางเลื่อนขวาแล้วข้อความเคยหลุดออกนอกจอ เห็นแต่กล่องว่าง) */
 .sale-workspace .sales-matrix>table>tbody>.mx-draft-err .save-failure{position:sticky;left:6px;display:inline-block;max-width:min(92vw,42em);margin:4px 0}
+/* 5 ธ.ค. 69 บอสหนึ่ง "แก้เลย" 16:55 — ตารางขาย: แถวเตี้ยแบบ Numbers · รายการบนมือถือ: แถววันที่ไม่ทับแถวลูกค้า */
+.sale-workspace .sales-matrix [data-label]:before{display:none!important;content:none!important}
+.sale-workspace .daily-sales.sales-matrix.mz .sale-day{height:auto!important}
+@media(max-width:600px){
+ .sale-workspace .daily-sales.single-line-sales .sale-day{height:auto!important}
+ .sale-workspace .daily-sales.single-line-sales .sale-summary-row td:first-child{grid-column:1/4!important}
+ .sale-workspace .daily-sales.single-line-sales .sale-customer{min-height:36px!important;height:auto!important;line-height:1.3!important}
+}
