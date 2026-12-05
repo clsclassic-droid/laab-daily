@@ -581,8 +581,8 @@ header{padding-top:8px;padding-bottom:8px}
 .sale-workspace .sales-matrix.mz .day-toggle,.sale-workspace .sales-matrix.mz .day-add{min-height:0!important;padding-top:1px!important;padding-bottom:1px!important;font-size:inherit}.sale-workspace .sales-matrix.mz .day-toggle,.sale-workspace .sales-matrix.mz .sale-customer{font-size:inherit!important}
 .sale-workspace .sales-matrix.mz .day-toggle strong{font-size:inherit!important}
 .sale-workspace .sales-matrix.mz .day-count{font-size:.8em}
-/* แถบกรอกแถวใหม่ในตารางขาย: ย่อ–ขยายตามเปอร์เซ็นต์เดียวกับตาราง (5 ธ.ค. 69) — ความกว้างที่เห็นยังเท่าหน้าจอ */
-.sale-workspace .sales-matrix.mz .inline-sale-content{zoom:var(--mz,1);width:calc(var(--matrix-entry-width,calc(100vw - 80px)) / var(--mz,1));max-width:none}
+/* แถบกรอกแถวใหม่ในตารางขาย: ย่อ–ขยายด้วยสูตรขนาดตัวอักษรเดียวกับตาราง (5 ธ.ค. 69) — ความกว้างที่เห็นยังเท่าหน้าจอ */
+.sale-workspace .sales-matrix.mz .inline-sale-content{--mzp:calc(max(calc(13.5 * min(1, var(--mz,1) / .5)), calc(15 * var(--mz,1))) / 16);zoom:var(--mzp);width:calc(var(--matrix-entry-width,calc(100vw - 80px)) / var(--mzp));max-width:none}
 /* ย่อ–ขยายตาราง หน้า ผลิต · ย้อนหลัง · สรุปยอด (table-zoom.tsx) — ตัวหนังสือ ≥13.5px คอลัมน์พอดีตัวหนังสือ */
 .mzt.mzt table{table-layout:auto!important;width:max-content!important;min-width:0!important}
 .mzt.mzt col{width:auto!important}
