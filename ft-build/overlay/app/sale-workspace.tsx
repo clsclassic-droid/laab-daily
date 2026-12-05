@@ -32,11 +32,10 @@ const visibleProducts=useStockProducts(products).filter(p=>productActive(p,b));
 const [matrixWidth,setMatrixWidth]=useState(0);
 const matrixViewport=useRef<HTMLDivElement|null>(null);
 const [tableZoom,setTableZoom]=useState(1);const tableZoomRef=useRef(1);tableZoomRef.current=tableZoom;
-const [saleView,setSaleView]=useState<'list'|'table'>('list');
-useEffect(()=>{try{if(localStorage.getItem('daothiam-sale-view')==='table')setSaleView('table');}catch{}},[]);
+const [saleView,setSaleView]=useState<'list'|'table'>('table');   // เปิดเป็นตารางทุกครั้ง ทุกเครื่อง
 useEffect(()=>{const element=matrixViewport.current;if(saleView!=='table'||!element)return;const measure=()=>setMatrixWidth(element.clientWidth);measure();const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(measure):null;observer?.observe(element);window.addEventListener('resize',measure);return()=>{observer?.disconnect();window.removeEventListener('resize',measure);};},[saleView,active]);
 useEffect(()=>{if(saleView!=='table'||!matrixViewport.current)return;return bindTablePinch(matrixViewport.current,()=>tableZoomRef.current,n=>setTableZoom(n));},[saleView]);
-function selectView(view:'list'|'table'){setSaleView(view);try{localStorage.setItem('daothiam-sale-view',view);}catch{}}
+function selectView(view:'list'|'table'){setSaleView(view);}
 
 const [record,setRecord]=useState<Entry|null>(null),[date,setDate]=useState(today),[customer,setCustomer]=useState(''),[group,setGroup]=useState('wholesale'),[q,setQ]=useState<Record<string,string>>({}),[rates,setRates]=useState<Record<string,number>>({...basePrices}),[total,setTotal]=useState('0'),[ship,setShip]=useState(''),[paymentMode,setPaymentMode]=useState('debt'),[paid,setPaid]=useState('0'),[due,setDue]=useState(''),[note,setNote]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[confirmClose,setConfirmClose]=useState(false),[search,setSearch]=useState(''),[showCustomers,setShowCustomers]=useState(false),[statusTarget,setStatusTarget]=useState<Entry|null>(null),[reason,setReason]=useState('');
 const [inlineDrafts,setInlineDrafts]=useState<Record<string,Draft>>({});

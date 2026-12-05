@@ -27,7 +27,7 @@ const fmt=(n:number)=>n.toLocaleString('th-TH',{maximumFractionDigits:2});
 export default function Page(){
  const [expenseBusy,setExpenseBusy]=useState(false);
  const [cancelled,setCancelled]=useState<Entry[]>([]);
- const [saleEntryOpen,setSaleEntryOpen]=useState(false),[selectedSaleDate,setSelectedSaleDate]=useState(()=>navDay&&navDay!==today()?navDay:'');
+ const [saleEntryOpen,setSaleEntryOpen]=useState(false),[selectedSaleDate,setSelectedSaleDate]=useState('')   /* เปิดหน้าแล้วดูทั้งเดือนเสมอ (เดือนยังตามหน้าอื่น) */;
  const [saleEdit,setSaleEdit]=useState<Entry|null>(null);
  const [business,setBusiness]=useState<Business>(initialBusiness),[businessBusy,setBusinessBusy]=useState(false);
  const [tab,setTab]=useState('sale'),[visited,setVisited]=useState<string[]>(['sale']);
