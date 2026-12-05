@@ -658,3 +658,5 @@ header{padding-top:8px;padding-bottom:8px}
 /* 5 ธ.ค. 69: ปุ่ม ± สลับเครื่องหมายช่องที่กรอกล่าสุด (iPhone ไม่มีปุ่มลบ) */
 .mx-pm{min-width:2.4em;min-height:2.2em;padding:0 .5em;border:1px solid #c9c2d8;border-radius:8px;background:#fff;font:inherit;font-weight:700;line-height:1;cursor:pointer;flex:none}
 .mx-pm:disabled{opacity:.4}
+/* 5 ธ.ค. 69: ข้อความบันทึกไม่ผ่านของแถวกรอก ติดขอบซ้ายของจอ (ตารางเลื่อนขวาแล้วข้อความเคยหลุดออกนอกจอ เห็นแต่กล่องว่าง) */
+.sale-workspace .sales-matrix>table>tbody>.mx-draft-err .save-failure{position:sticky;left:6px;display:inline-block;max-width:min(92vw,42em);margin:4px 0}

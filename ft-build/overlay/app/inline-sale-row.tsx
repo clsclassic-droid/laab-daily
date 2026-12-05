@@ -11,7 +11,7 @@ const label=(p:string)=>productName(p,business),unit=(p:string)=>productUnit(p,b
  const f=draft.fields;
  /* autoSave: ช่องจ่ายเท่ายอดขายเอง (จนกว่าจะแก้ช่องจ่ายเอง) · บันทึกเมื่อออกจากแถว */
  const [paidTouched,setPaidTouched]=useState(false);
- const change=(key:string,value:string)=>{if(key==='paid')setPaidTouched(true);const next=updateDraft(draft,key,value,business);if(autoSave&&!paidTouched&&key!=='paid')next.fields={...next.fields,paid:next.fields.total};onChange(next);};
+ const change=(key:string,value:string)=>{if(key==='paid')setPaidTouched(true);const next=updateDraft(draft,key,value,business);if(autoSave&&!paidTouched&&key!=='paid')next.fields={...next.fields,paid:Number(next.fields.total||0)<0?'0':next.fields.total};/* 5 ธ.ค. 69: ยอดขายติดลบ (ของคืน) ไม่เติมช่องจ่าย — ฐานข้อมูลไม่รับจ่ายติดลบ */onChange(next);};
  const ready=!!f.customer.trim()&&products.some(p=>{const n=Number(f['q:'+p]||0);return Number.isFinite(n)&&n!==0;});
  const rowRef=useRef<HTMLTableRowElement|null>(null),subRef=useRef<HTMLTableRowElement|null>(null);const inside=(el:Element|null)=>!!el&&(!!rowRef.current?.contains(el)||!!subRef.current?.contains(el));const latest=useRef({ready,onSave,saving,disabled,saveError});latest.current={ready,onSave,saving,disabled,saveError};
  const lastTried=useRef('');
