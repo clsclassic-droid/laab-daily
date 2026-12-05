@@ -622,3 +622,20 @@ header{padding-top:8px;padding-bottom:8px}
 
 /* มือถือ: ตัดจำนวนรายการในแถบวันที่ของตารางขาย (24 พ.ย.) */
 @media(max-width:560px){.sale-workspace .sales-matrix .day-count{display:none}}
+
+/* แถวกรอกแบบตาราง (?auto=1, 5 ธ.ค. 69) — ช่องตรงคอลัมน์ ขนาดตามตาราง */
+.sale-workspace .sales-matrix>table>tbody>.mx-draft>td{background:#fffdf3!important;padding:1px 2px!important;overflow:visible;white-space:nowrap!important;vertical-align:middle;border-top:2px solid #6b7a89}
+.sale-workspace .sales-matrix>table>tbody>.mx-draft>td.mx-cust{position:sticky;left:0;z-index:3;background:#fffdf3!important}
+.sale-workspace .sales-matrix .mx-draft .inline-customer-picker{width:100%;max-width:100%;flex:none}
+.sale-workspace .sales-matrix .mx-draft .inline-customer-input input{height:auto!important;min-height:0!important;padding:2px 4px!important;font-size:inherit!important}
+.sale-workspace .sales-matrix .mx-draft .mx-in{width:100%;box-sizing:border-box;font-size:inherit!important;min-height:0!important;height:auto!important;padding:2px 4px!important;text-align:right;border:1px solid #b9c4cf;border-radius:4px;background:#fff;font-variant-numeric:tabular-nums}
+.sale-workspace .sales-matrix .mx-draft .mx-money{text-align:right;font-variant-numeric:tabular-nums}
+.sale-workspace .sales-matrix>table>tbody>.mx-draft-sub>td{background:#fffdf3!important;padding:2px 6px 4px!important;white-space:normal!important;text-align:left;font-size:max(calc(12px * min(1,var(--mz,1) / .5)),calc(13px * var(--mz,1)))!important;border-bottom:2px solid #6b7a89}
+.sale-workspace .sales-matrix .mx-sub{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;position:sticky;left:4px;max-width:calc(var(--matrix-entry-width,calc(100vw - 80px)))}
+.sale-workspace .sales-matrix .mx-sub select,.sale-workspace .sales-matrix .mx-sub input{font-size:inherit!important;min-height:0!important;height:auto!important;padding:2px 4px!important;border:1px solid #b9c4cf;border-radius:4px;background:#fff}
+.sale-workspace .sales-matrix .mx-sub label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.sale-workspace .sales-matrix .mx-sub label input{width:6em}
+.sale-workspace .sales-matrix .mx-sub .mx-note input{width:12em}
+.sale-workspace .sales-matrix .mx-sub button{display:inline-flex;align-items:center;gap:4px;font-size:inherit;min-height:0;padding:2px 8px;border-radius:4px;background:transparent;border:0;color:#58697a}
+.sale-workspace .sales-matrix .mx-sub .mx-status{color:#2f6b3f}
+.sale-workspace .sales-matrix .mx-sub .mx-status.err{color:#b3261e;font-weight:600}

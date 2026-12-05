@@ -6,22 +6,39 @@ import {useEffect,useRef,useState} from 'react';
 import CustomerCombobox from './customer-combobox';
 import {draftRecord,updateDraft,type Draft,type Entry} from '@/lib/record-draft';
 import {basePrices,customerPrices,freeCustomer,type Business} from '@/lib/business';
-export default function InlineSaleRow({colSpan=5,products=Object.keys(basePrices),visibleProducts=products,draft,business,names,disabled,saving,saveError,autoSave=false,onSave,onChange,onRemove}:{autoSave?:boolean;colSpan?:number;products?:string[];visibleProducts?:string[];draft:Draft;business:Business;names:string[];disabled:boolean;saving:boolean;saveError?:string;onSave:()=>void;onChange:(draft:Draft)=>void;onRemove:()=>void}){
+export default function InlineSaleRow({colSpan=5,products=Object.keys(basePrices),visibleProducts=products,draft,business,names,disabled,saving,saveError,autoSave=false,matrixProducts,onSave,onChange,onRemove}:{autoSave?:boolean;matrixProducts?:string[];colSpan?:number;products?:string[];visibleProducts?:string[];draft:Draft;business:Business;names:string[];disabled:boolean;saving:boolean;saveError?:string;onSave:()=>void;onChange:(draft:Draft)=>void;onRemove:()=>void}){
 const label=(p:string)=>productName(p,business),unit=(p:string)=>productUnit(p,business);
  const f=draft.fields;
  /* autoSave: ช่องจ่ายเท่ายอดขายเอง (จนกว่าจะแก้ช่องจ่ายเอง) · บันทึกเมื่อออกจากแถว */
  const [paidTouched,setPaidTouched]=useState(false);
  const change=(key:string,value:string)=>{if(key==='paid')setPaidTouched(true);const next=updateDraft(draft,key,value,business);if(autoSave&&!paidTouched&&key!=='paid')next.fields={...next.fields,paid:next.fields.total};onChange(next);};
  const ready=!!f.customer.trim()&&products.some(p=>{const n=Number(f['q:'+p]||0);return Number.isFinite(n)&&n!==0;});
- const rowRef=useRef<HTMLTableRowElement|null>(null);const latest=useRef({ready,onSave,saving,disabled,saveError});latest.current={ready,onSave,saving,disabled,saveError};
+ const rowRef=useRef<HTMLTableRowElement|null>(null),subRef=useRef<HTMLTableRowElement|null>(null);const inside=(el:Element|null)=>!!el&&(!!rowRef.current?.contains(el)||!!subRef.current?.contains(el));const latest=useRef({ready,onSave,saving,disabled,saveError});latest.current={ready,onSave,saving,disabled,saveError};
  const lastTried=useRef('');
- useEffect(()=>{if(!autoSave)return;const row=rowRef.current;if(!row)return;let timer:any;
-  const out=()=>{clearTimeout(timer);timer=setTimeout(()=>{const l=latest.current;if(row.contains(document.activeElement))return;if(!l.ready||l.saving||l.disabled)return;const key=JSON.stringify(draft.fields);if(l.saveError&&lastTried.current===key)return;lastTried.current=key;l.onSave();},350);};
-  row.addEventListener('focusout',out);return()=>{row.removeEventListener('focusout',out);clearTimeout(timer);};},[autoSave,draft.fields]);
+ useEffect(()=>{if(!autoSave)return;const rows=[rowRef.current,subRef.current].filter(Boolean) as HTMLElement[];if(!rows.length)return;let timer:any;
+  const out=()=>{clearTimeout(timer);timer=setTimeout(()=>{const l=latest.current;if(inside(document.activeElement))return;if(!l.ready||l.saving||l.disabled)return;const key=JSON.stringify(draft.fields);if(l.saveError&&lastTried.current===key)return;lastTried.current=key;l.onSave();},350);};
+  rows.forEach(r=>r.addEventListener('focusout',out));return()=>{rows.forEach(r=>r.removeEventListener('focusout',out));clearTimeout(timer);};},[autoSave,draft.fields,!!matrixProducts]);
  const locked=disabled||saving;const rates={...customerPrices(f.date,f.priceGroup,business,f.customer),...(draft.record.unitPrices||{})};const free=freeCustomer(f.customer,business);
  const rowProducts=Array.from(new Set([...visibleProducts,...products.filter(p=>Number(f['q:'+p]||0)!==0)]));
  function setRate(product:string,value:string){const nextRates={...rates};if(value==='')delete nextRates[product];else nextRates[product]=Number(value);const total=Math.round((Object.entries(nextRates).reduce((sum,[p,price])=>sum+Number(f['q:'+p]||0)*price,0)+Number(f.ship||0)+Number(draft.record.otherAmount||0))*100)/100;onChange({...draft,record:{...draft.record,unitPrices:nextRates},fields:{...f,total:String(total)}});}
  const amount=(value:string)=>Number(value||0).toLocaleString('th-TH',{maximumFractionDigits:2});
+ /* 5 ธ.ค. 69: แถวกรอกเป็นแถวหนึ่งของตาราง ช่องตรงคอลัมน์สินค้า (โหมด autoSave + ตาราง) */
+ if(autoSave&&matrixProducts){const std=customerPrices(f.date,f.priceGroup,business,f.customer);const missing=free?[]:products.filter(p=>Number(f['q:'+p]||0)!==0&&!Number.isFinite(std[p]));const paidN=Number(f.paid||0),totalN=Number(f.total||0);
+  const status=saving?'กำลังบันทึก…':saveError?'บันทึกไม่ผ่าน — แก้แล้วแตะออกนอกแถว':ready?'บันทึกเองเมื่อออกจากแถว':'เลือกลูกค้า + กรอกจำนวน';
+  return <><tr ref={rowRef} className="inline-sale-draft mx-draft" id={'draft-'+draft.record.id}>
+   <td className="mx-cust"><CustomerCombobox value={f.customer} names={names} disabled={locked} onChange={name=>change('customer',name)}/></td>
+   {matrixProducts.map(p=><td key={p} className="matrix-quantity product-shade" style={productColorStyle(p)}><input className="mx-in" aria-label={'จำนวน '+label(p)} type="number" step="any" inputMode="decimal" placeholder="" value={f['q:'+p]||''} disabled={locked} onChange={e=>change('q:'+p,e.target.value)}/></td>)}
+   <td data-label="ยอดขาย" className="mx-money">{amount(f.total)}</td>
+   <td data-label="จ่าย"><input className="mx-in" aria-label="จ่ายแถวใหม่" type="number" step="0.01" inputMode="decimal" placeholder="0" value={f.paid==='0'?'':f.paid} disabled={locked} onChange={e=>change('paid',e.target.value)}/></td>
+   <td data-label="ค้าง" className="mx-money">{amount(String(Math.round((totalN-paidN)*100)/100))}</td>
+  </tr><tr ref={subRef} className="inline-sale-draft mx-draft-sub"><td colSpan={colSpan}><div className="mx-sub">
+   <select aria-label="ราคาที่ใช้แถวใหม่" value={f.priceGroup} disabled={locked} onChange={e=>change('priceGroup',e.target.value)}><option value="retail">ปลีก</option><option value="wholesale">ส่ง</option></select>
+   {missing.map(p=><label key={p} className="mx-price">ราคา {label(p)} ×<input aria-label={'ราคาต่อหน่วย '+p} type="number" inputMode="decimal" min="0" step="any" placeholder="ราคา" value={rates[p]??''} disabled={locked} onChange={e=>setRate(p,e.target.value)}/></label>)}
+   <label>ค่าส่ง<input aria-label="ค่าส่งแถวใหม่" type="number" step="0.01" min="0" inputMode="decimal" placeholder="0" value={f.ship==='0'?'':f.ship||''} disabled={locked||free} onChange={e=>change('ship',e.target.value)}/></label>
+   <label className="mx-note">หมายเหตุ<input aria-label="หมายเหตุแถวใหม่" value={f.note} disabled={locked} onChange={e=>change('note',e.target.value)}/></label>
+   <button type="button" className={'mx-status'+(saveError?' err':'')} disabled={locked} onClick={onSave}><Save size={14}/>{status}</button>
+   <button type="button" className="mx-remove" disabled={locked} onClick={onRemove}><X size={14}/>เอาแถวออก</button>
+  </div>{saveError&&<p className="save-failure" role="alert">{saveError}</p>}</td></tr></>;}
  return <tr ref={rowRef} className="inline-sale-draft" id={'draft-'+draft.record.id}><td colSpan={colSpan}><div className="inline-sale-content">
   <div className="inline-customer-controls">
     <CustomerCombobox value={f.customer} names={names} disabled={locked} onChange={name=>change('customer',name)}/>
