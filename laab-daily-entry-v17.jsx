@@ -673,6 +673,9 @@ async function reopenMonthlyExpensesDB(period) {
   if (error) throw error;
 }
 
+/* 6 ธ.ค. 2569: บัญชี 4990 = VAT ขายที่ตั้งสิ้นเดือน (ใบ VA จากคลังกลาง) — ยอดขายในหน้านี้ยังเป็นยอดรวม VAT เหมือนเดิม */
+const isVatAdj = (code) => typeof code === "string" && code.startsWith("4990");
+
 /* ── สรุปรายเดือน — ดึงสดจาก journal_lines ตาม cost_group ของบัญชี (ไม่ต้องกรอกซ้ำที่ไหน) ── */
 async function fetchMonthlySummary(period) {
   const start = period + "-01";
@@ -689,6 +692,7 @@ async function fetchMonthlySummary(period) {
     const acc = r.accounts;
     if (!acc) return;
     if (acc.account_type === "revenue") {
+      if (isVatAdj(r.account_code)) return; // 6 ธ.ค. 2569: ใบ VA (VAT ขายหักรายได้) — หน้านี้คิด VAT แยกเอง ไม่หักซ้ำ
       revenue += A(r.credit) - A(r.debit);
     } else if (acc.account_type === "expense") {
       if (r.account_code === "7010") return; // ภาษีเงินได้นิติบุคคล — แยกหักตอนคำนวณกำไรสุทธิ ไม่รวมในค่าใช้จ่ายดำเนินงาน
@@ -818,7 +822,7 @@ async function fetchVatSummary(period, vatVendorSet) {
   const end = monthEnd(period);
   const [journalRes, salesRes, purchRes, mexpRes, whVatRes] = await Promise.all([
     supabase.from("journal_lines")
-      .select("debit,credit,accounts(account_type),journal_entries!inner(entry_date,entity)")
+      .select("debit,credit,account_code,accounts(account_type),journal_entries!inner(entry_date,entity)")
       .eq("journal_entries.entity", ENTITY)
       .gte("journal_entries.entry_date", start)
       .lte("journal_entries.entry_date", end),
@@ -837,7 +841,7 @@ async function fetchVatSummary(period, vatVendorSet) {
   // เป็นตัวหลัก เพราะเดือนที่นำเข้าข้อมูลเก่าจาก Excel จะไม่มีแถวในตาราง daily_sales เลย ทำให้ VAT ขายออกมาเป็น 0 ผิดพลาด
   const revenue = (journalRes.data || []).reduce((s, r) => {
     const acc = r.accounts;
-    if (!acc || acc.account_type !== "revenue") return s;
+    if (!acc || acc.account_type !== "revenue" || isVatAdj(r.account_code)) return s;
     return s + A(r.credit) - A(r.debit);
   }, 0);
   const dailySalesTotal = (salesRes.data || []).reduce((s, r) => s + A(r.amount), 0);

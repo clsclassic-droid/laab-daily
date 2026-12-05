@@ -1848,7 +1848,7 @@ function FixedTab({ date, setMsg }) {
     <span className="qa">{isSubOpen ? "▾" : "▸"}</span>{label}</button>;
   const canCopy = true;
 
-  return (
+  return (<>
     <div className="card fx">
       <div className="bar"><h2 style={{ margin: 0 }}>คชจ.คงที่ เดือน {period}</h2>
         <span className="muted small" style={{ marginLeft: "auto" }}>รวมร้าน <b>{fmt(shopTotal, 2)}</b> · บ้าน <b>{fmt(colTotal(HOME), 2)}</b> บาท</span></div>
@@ -1892,6 +1892,80 @@ function FixedTab({ date, setMsg }) {
             ใช้ยอดเดือนก่อน ({FIXED_COLS.find(([c]) => c === ent)[1]})</button>
         </>
       )}
+    </div>
+    <VatCard period={period} date={date} setMsg={setMsg} />
+  </>);
+}
+
+/* ── จ่าย VAT (ภ.พ.30) — 6 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" (sql/23_vat.sql) ──
+   ร้านลาบ/ก๋วยเตี๋ยว/FT: เปิดกล่องนี้ = ตั้ง VAT ขายสิ้นเดือนใหม่ (ใบ VA ยอดขาย×7/107, ตั้งแต่ ธ.ค. 69) · ซัน/เกด แยก VAT ตอนปิดยอดอยู่แล้ว
+   ต้องจ่าย = ภาษีขาย − ภาษีซื้อ สะสม ณ สิ้นเดือน (หลังหักเดือนที่จ่ายแล้ว) · จ่ายไม่ตรง → ส่วนต่างลง 6380 ปรับปรุง VAT */
+const VATPAY_ENTS = [["NS", "ก๋วยเตี๋ยว", true], ["LS", "ร้านลาบ", true], ["FT", "โรงลูกชิ้น", false], ["GBS", "ซัน", false], ["GBK", "เกด", false]];
+function VatCard({ period, date, setMsg }) {
+  const [rows, setRows] = useState(null), [err, setErr] = useState(""), [pay, setPay] = useState(null), [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    setErr("");
+    try { const { data, error } = await supabase.rpc("wh_vat_status", { p_period: period }); if (error) throw error; setRows(data || []); }
+    catch (e) { setErr(errText(e)); }
+  }, [period]);
+  useEffect(() => { setRows(null); setPay(null); load(); }, [load]);
+  const by = Object.fromEntries((rows || []).map((r) => [r.entity, r]));
+  const due = (r) => r2(Math.max(0, A(r.out_bal) - A(r.in_bal)));
+  const carry = (r) => r2(Math.max(0, A(r.in_bal) - A(r.out_bal)));
+  const save = async () => {
+    if (!(A(pay.amt) >= 0) || pay.amt === "") return setErr("ใส่ยอดที่จ่าย (จ่าย 0 ได้)");
+    setBusy(true); setErr("");
+    try {
+      chk(await supabase.rpc("wh_vat_pay", { p_ent: pay.e, p_period: period, p_date: pay.date, p_amount: A(pay.amt), p_method: pay.method, p_note: pay.note }));
+      setPay(null); setMsg("บันทึกจ่าย VAT และลงบัญชีแล้ว"); await load();
+    } catch (e) { setErr(errText(e)); }
+    setBusy(false);
+  };
+  const del = async (r, name) => {
+    if (!window.confirm(`ลบการจ่าย VAT ${name} เดือน ${period} ? (ใบบัญชีจ่าย VAT จะถูกลบ)`)) return;
+    setBusy(true); setErr("");
+    try { chk(await supabase.rpc("wh_vat_unpay", { p_id: r.pay_id })); setMsg("ลบแล้ว"); await load(); }
+    catch (e) { setErr(errText(e)); }
+    setBusy(false);
+  };
+  return (
+    <div className="card">
+      <h2>VAT (ภ.พ.30) เดือน {period}</h2>
+      {err && <p className="red">{err}</p>}
+      {!rows ? <p className="muted">กำลังคำนวณ…</p> : (
+        <div className="scroll"><table className="grid">
+          <thead><tr><th>ร้าน</th><th>VAT ขาย<div className="small muted">เดือนนี้</div></th><th>VAT ซื้อ<div className="small muted">เดือนนี้</div></th>
+            <th>ต้องจ่าย<div className="small muted">สะสม</div></th><th>จ่ายแล้ว</th><th></th></tr></thead>
+          <tbody>{VATPAY_ENTS.map(([e, name, reg]) => {
+            const r = by[e]; if (!r) return null;
+            const open = pay && pay.e === e;
+            return (
+              <React.Fragment key={e}>
+                <tr><td>{name}{!reg && <div className="small muted">ยังไม่จด VAT · กันเงินไว้</div>}</td>
+                  <td className="r">{fmt(r.out_month, 2)}</td><td className="r">{fmt(r.in_month, 2)}</td>
+                  <td className={"r b" + (due(r) > 0 && r.paid == null ? " red" : "")}>{fmt(due(r), 2)}
+                    {carry(r) > 0 && <div className="small muted">เครดิตยกไป {fmt(carry(r), 2)}</div>}</td>
+                  <td className="r">{r.paid != null ? <>{fmt(r.paid, 2)}<div className="small muted">{dm(r.pay_date)}{r.payment_method === "transfer" ? " · โอน" : " · สด"}</div></> : "—"}</td>
+                  <td className="nw">{r.later_paid ? <span className="small muted">จ่ายเดือนหลังแล้ว</span> : <>
+                    <button className="link" disabled={busy} onClick={() => { setErr(""); setPay(open ? null : { e, amt: String(r.paid != null ? A(r.paid) : due(r)), date: r.pay_date || date, method: r.payment_method || "transfer", note: r.note || "" }); }}>{r.paid != null ? "แก้" : "จ่าย"}</button>
+                    {r.paid != null && <button className="link red" disabled={busy} onClick={() => del(r, name)}>ลบ</button>}</>}</td></tr>
+                {open && <tr><td colSpan={6} style={{ background: "var(--warn)" }}>
+                  <div className="row">
+                    <label>วันที่จ่าย<input type="date" value={pay.date} onChange={(ev) => setPay({ ...pay, date: ev.target.value })} /></label>
+                    <label>จ่ายจริง (บาท)<Num value={pay.amt} onChange={(v) => setPay({ ...pay, amt: v })} w="7em" /></label>
+                    <label>จ่ายจาก<select value={pay.method} onChange={(ev) => setPay({ ...pay, method: ev.target.value })}>
+                      <option value="transfer">เงินโอน (บัญชีร้าน)</option><option value="cash">เงินสด (ลิ้นชักร้าน)</option></select></label>
+                    <label style={{ flex: "1 1 120px" }}>หมายเหตุ<input value={pay.note} onChange={(ev) => setPay({ ...pay, note: ev.target.value })} style={{ width: "100%" }} /></label>
+                  </div>
+                  {A(pay.amt) !== due(r) && pay.amt !== "" && <p className="small muted">ต่างจากที่ระบบคิด {fmt(r2(A(pay.amt) - due(r)), 2)} บาท → ลงบัญชี "ปรับปรุง VAT" ของร้านนี้ (เช่น ค่าปรับ/เงินเพิ่ม หรือ VAT ซื้อที่ระบบไม่มี)</p>}
+                  <div className="row"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกจ่าย VAT"}</button>
+                    <button className="ghost" onClick={() => setPay(null)}>ยกเลิก</button></div>
+                </td></tr>}
+              </React.Fragment>);
+          })}</tbody>
+        </table></div>)}
+      <p className="small muted">VAT ขาย = ยอดขายรวม VAT × 7/107 (ตั้งให้อัตโนมัติทุกครั้งที่เปิดกล่องนี้ ตั้งแต่ ธ.ค. 69) · VAT ซื้อ = จากใบกำกับที่จดในหน้าซื้อของ ·
+        ร้านลาบยังไม่ได้แยก VAT ซื้อ (รวมอยู่ในต้นทุน) ยอดที่ยื่นจริงจะน้อยกว่า ส่วนต่างลง "ปรับปรุง VAT" ให้เอง · ร้านที่ยังไม่จด: ยอดสะสมไว้ ใช้คุยกับนักบัญชี</p>
     </div>
   );
 }
