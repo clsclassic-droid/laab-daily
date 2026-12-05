@@ -1138,6 +1138,11 @@ function StockTab({ data, reload, setMsg }) {
   // แถวที่กำลังแก้ แต่ของหมดแล้ว (ไม่อยู่ในรายการ) → แสดงไว้บนสุด
   const editOnly = op?.editId && !rows.some(({ it }) => it.id === op.id) ? data.itemById[op.id] : null;
 
+  /* 5 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 14:07: แตะชื่อแล้วแสดง "ซื้อล่าสุด วันที่ · จำนวน" (การซื้อครั้งล่าสุดครั้งเดียว จาก inv_last_prices) */
+  const TH_M = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+  const lastBuy = (it) => { const x = data.lastBy[it.id]; if (!x || !x.purchase_date) return null;
+    const [y, m, d] = x.purchase_date.split("-");
+    return <span className="small muted" style={{ marginLeft: 10 }}>ซื้อล่าสุด {+d} {TH_M[+m - 1]} {+y + 543} · {fmt(x.qty)} {it.unit}</span>; };
   const renderRow = (it, s) => {
     const on = op && op.id === it.id, cost = on && A(op.qty) > 0 && s ? r2(A(op.qty) * A(s.avg_cost)) : null;
     const isWaste = on && op.to === "waste";
@@ -1145,6 +1150,7 @@ function StockTab({ data, reload, setMsg }) {
       <div key={it.id} className={"qi st" + (on ? " on" : "")}>
         <div className="qn" role="button" aria-expanded={!!on} onClick={() => openRow(it)}>
           <b>{it.name}</b>{it.tier === 2 && <span className="tag">นับสิ้นเดือน</span>}
+          {on && lastBuy(it)}
           <span className="qmore">{on ? "▴" : "⋯"}</span></div>
         <div className="sq"><b className={A(s?.qty) < 0 ? "red" : ""}>{s ? fmt(s.qty) : "0"}</b> <span className="qu">{it.unit}</span>
           {s && A(s.value) ? <small className="muted"> · {fmt(s.value, 0)} บ.</small> : null}</div>
