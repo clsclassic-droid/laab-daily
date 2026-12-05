@@ -1138,11 +1138,12 @@ function StockTab({ data, reload, setMsg }) {
   // แถวที่กำลังแก้ แต่ของหมดแล้ว (ไม่อยู่ในรายการ) → แสดงไว้บนสุด
   const editOnly = op?.editId && !rows.some(({ it }) => it.id === op.id) ? data.itemById[op.id] : null;
 
-  /* 5 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 14:07: แตะชื่อแล้วแสดง "ซื้อล่าสุด วันที่ · จำนวน" (การซื้อครั้งล่าสุดครั้งเดียว จาก inv_last_prices) */
+  /* 5 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 14:07: แตะชื่อแล้วแสดง "ซื้อล่าสุด วันที่ · จำนวน" (การซื้อครั้งล่าสุดครั้งเดียว จาก inv_last_prices)
+     15:08: ต่อท้ายหน่วยซื้อ "(1 ลัง = 12 ถุง)" ถ้าตั้ง buy_unit + pack_qty ไว้ */
   const TH_M = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
   const lastBuy = (it) => { const x = data.lastBy[it.id]; if (!x || !x.purchase_date) return null;
     const [y, m, d] = x.purchase_date.split("-");
-    return <span className="small muted" style={{ marginLeft: 10 }}>ซื้อล่าสุด {+d} {TH_M[+m - 1]} {+y + 543} · {fmt(x.qty)} {it.unit}</span>; };
+    return <span className="small muted" style={{ marginLeft: 10 }}>ซื้อล่าสุด {+d} {TH_M[+m - 1]} {+y + 543} · {fmt(x.qty)} {it.unit}{it.buy_unit && A(it.pack_qty) > 1 ? ` (1 ${it.buy_unit} = ${fmt(it.pack_qty)} ${it.unit})` : ""}</span>; };
   const renderRow = (it, s) => {
     const on = op && op.id === it.id, cost = on && A(op.qty) > 0 && s ? r2(A(op.qty) * A(s.avg_cost)) : null;
     const isWaste = on && op.to === "waste";
