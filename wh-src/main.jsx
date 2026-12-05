@@ -1650,12 +1650,15 @@ function ItemsTab({ data, reload, setMsg }) {
    30 พ.ย. (บอสหนึ่ง เลือกแบบ ข "แก้เลย"): บันทึกแล้วลงสมุดบัญชีทันที (RPC wh_post_monthly → ใบ ME-YYMM วันสิ้นเดือน ใบเดียวต่อร้าน
    เหมือนปุ่ม "ปิดยอด" หน้าร้าน) · เพิ่ม ค่าโฆษณา (6340) · ค่า Subscribe (6350 = ผลรวมรายการย่อย fixed_subs) · คอลัมน์ "บ้าน"
    (home_fixed + Subscribe บ้าน — ไม่ลงบัญชีกิจการไหน) · เดือนที่หน้าร้านปิดยอดแล้ว (is_closed) แก้ไม่ได้ที่นี่ */
-const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่า POS"], ["6320", "ค่าเน็ต/โทรศัพท์"], ["6340", "ค่าโฆษณา"], ["6350", "ค่า Subscribe"]];
+const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่า POS"], ["6320", "ค่าเน็ต/โทรศัพท์"], ["6340", "ค่าโฆษณา"], ["6350", "ค่า Subscribe"], ["6360", "ค่าทำบัญชี"], ["6370", "ภาษีสรรพสามิต"], ["7010", "ภาษีบุคคลธรรมดา"]];
 const SUB_BASE = "6350";
 const FIXED_ENTS = [["LS", "ร้านลาบ"], ["NS", "ก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
 const HOME = "HOME";
 const FIXED_COLS = [...FIXED_ENTS, [HOME, "บ้าน"]];
-const HOME_KIND = { 6110: "rent", 6120: "elec", 6130: "water", 6320: "net" };
+const HOME_KIND = { 6110: "rent", 6120: "elec", 6130: "water", 6320: "net", 6360: "acct", 7010: "pit" };
+// 6 ธ.ค. 2569: ไม่ได้จ่ายทุกเดือน — ไม่บังคับ ✓ และไม่เติมจาก "ใช้ยอดเดือนก่อน" (ภาษีสรรพสามิต/บุคคลธรรมดา)
+const FIXED_OPTIONAL = new Set([SUB_BASE, "6340", "6360", "6370", "7010"]);
+const NO_COPY = new Set(["6370", "7010", "pit"]);
 const prevPeriod = (p) => { const [y, m] = p.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 
 function FixedTab({ date, setMsg }) {
@@ -1750,11 +1753,11 @@ function FixedTab({ date, setMsg }) {
     let n = 0; const touched = new Set();
     for (const p of d.prev) {
       if (onlyCol && p.entity !== onlyCol) continue;
-      if (!(A(p.amount) > 0) || !d.has.has(p.account_code) || p.account_code.startsWith(SUB_BASE) || d.rowMap[`${p.entity}|${p.account_code}`]) continue;
+      if (!(A(p.amount) > 0) || !d.has.has(p.account_code) || p.account_code.startsWith(SUB_BASE) || NO_COPY.has(p.account_code.slice(0, 4)) || d.rowMap[`${p.entity}|${p.account_code}`]) continue;
       if (await writeMonthly(p.entity, p.account_code, { amount: A(p.amount), payment_method: p.payment_method })) { n++; touched.add(p.entity); }
     }
     if (!onlyCol || onlyCol === HOME) for (const [kind, p] of Object.entries(d.homePrev)) {
-      if (!(A(p.amount) > 0) || d.home[kind]) continue;
+      if (!(A(p.amount) > 0) || d.home[kind] || NO_COPY.has(kind)) continue;
       chk(await supabase.from("home_fixed").insert({ period, kind, amount: A(p.amount), payment_method: p.payment_method, updated_at: now() })); n++;
     }
     const fill = {};
@@ -1778,7 +1781,7 @@ function FixedTab({ date, setMsg }) {
   const avail = (c, b) => (c === HOME ? !!HOME_KIND[b] || b === SUB_BASE : d.has.has(codeOf(c, b)));
   const amountOf = (c, b) => (c === HOME ? (b === SUB_BASE ? subSum(HOME) : A(d.home[HOME_KIND[b]]?.amount)) : A(d.rowMap[`${c}|${codeOf(c, b)}`]?.amount));
   const colTotal = (c) => r2(FIXED_BASE.reduce((s, [b]) => s + (avail(c, b) ? amountOf(c, b) : 0), 0));
-  const colDone = (c) => FIXED_BASE.every(([b]) => !avail(c, b) || b === SUB_BASE || b === "6340" || amountOf(c, b) > 0);
+  const colDone = (c) => FIXED_BASE.every(([b]) => !avail(c, b) || FIXED_OPTIONAL.has(b) || amountOf(c, b) > 0);
   const shopTotal = r2(FIXED_ENTS.reduce((s, [e]) => s + colTotal(e), 0));
   const subOwners = [...FIXED_ENTS.filter(([e]) => d.has.has(codeOf(e, SUB_BASE))), [HOME, "บ้าน"]];
 
@@ -1898,7 +1901,7 @@ function FixedTab({ date, setMsg }) {
    2) ซื้อให้บ้านโดยตรง (inv_purchases for_loc = home) · 3) คชจ.คงที่บ้าน (home_fixed + Subscribe บ้าน)
    ไม่ลงบัญชีกิจการไหน · ลิงก์แท็บ = wh/?view=home */
 const IS_HOME = initialParam("view", ["home"], "") === "home";
-const HOME_KIND_NAME = { rent: "ค่าเช่า", elec: "ค่าไฟ", water: "ค่าน้ำ", net: "ค่าเน็ต/โทรศัพท์" };
+const HOME_KIND_NAME = { rent: "ค่าเช่า", elec: "ค่าไฟ", water: "ค่าน้ำ", net: "ค่าเน็ต/โทรศัพท์", acct: "ค่าทำบัญชี", pit: "ภาษีบุคคลธรรมดา" };
 
 function HomePage({ date }) {
   const period = date.slice(0, 7);
