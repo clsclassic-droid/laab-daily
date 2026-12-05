@@ -534,7 +534,7 @@ function SellTab({ day, ent, reload, setMsg }) {
           <tbody>{sell.rows.map((r) => (
             <tr key={r.s.id} className={r.s.is_active ? "" : "muted"}><td className="nw">{r.it.name}<span className="muted small"> {r.it.unit}</span>{r.s.price == null && <div className="red small">กรุณาตั้งราคาขายสินค้านี้ที่ร้าน{SHOPS[ent].name}ด้วย (แท็บ "สินค้า")</div>}</td>
               <td className="r">{r.open ? fmt(r.open) : ""}</td><td className="r">{r.inn ? fmt(r.inn) : ""}</td><td className="r">{r.out ? fmt(r.out) : ""}</td>
-              <td className="r">{closed ? fmt(r.left) : <Num value={r.leftStr} ph="0" w="5em" onChange={(v) => setLeft({ ...left, [r.s.item_id]: v })} />}</td>
+              <td className="r cnt">{closed ? fmt(r.left) : <Num value={r.leftStr} ph="0" w="5em" onChange={(v) => setLeft({ ...left, [r.s.item_id]: v })} />}</td>
               {!closed && <td>{r.left > 0 && <select className="dest" value={dest[r.s.item_id] || ""} onChange={(e) => setDest({ ...dest, [r.s.item_id]: e.target.value })}>
                 {DEST.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>}</td>}
               <td className={"r b " + (r.sold < 0 ? "red" : "")}>{fmt(r.sold)}</td><td className={"r " + (r.s.price == null ? "red" : "")}>{r.s.price == null ? "ยังไม่ตั้ง" : fmt(A(r.s.price))}</td><td className="r">{fmt(r.amount)}</td></tr>
