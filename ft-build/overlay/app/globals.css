@@ -639,7 +639,9 @@ header{padding-top:8px;padding-bottom:8px}
 .sale-workspace .sales-matrix .mx-sub select,.sale-workspace .sales-matrix .mx-sub input{font-size:inherit!important;min-height:0!important;height:auto!important;padding:2px 4px!important;border:1px solid #b9c4cf;border-radius:4px;background:#fff;box-sizing:border-box}
 .sale-workspace .sales-matrix .mx-sub select{width:auto;flex:0 0 auto}
 .sale-workspace .sales-matrix .mx-sub label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;min-width:0}
-.sale-workspace .sales-matrix .mx-sub .mx-ship{width:4.5em;min-width:0;text-align:right}
+.sale-workspace .sales-matrix .mx-draft-sub .mx-cust .mx-sub label{flex:1 1 0;min-width:0}
+.sale-workspace .sales-matrix .mx-sub .mx-ship{flex:1 1 auto;width:4.5em;min-width:3em;text-align:right}
+.sale-workspace .sales-matrix .mx-draft-sub td.mx-cust{overflow:visible}
 .sale-workspace .sales-matrix .mx-sub .mx-price input{width:5em}
 .sale-workspace .sales-matrix .mx-sub .mx-note{flex:0 1 auto;min-width:0}
 .sale-workspace .sales-matrix .mx-sub .mx-note input{flex:0 1 auto;width:15em;max-width:15em;min-width:6em}
