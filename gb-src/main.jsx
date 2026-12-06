@@ -236,8 +236,8 @@ function Login() {
   );
 }
 
-const Num = ({ value, onChange, ph, w }) => (
-  <input className="num" inputMode="decimal" placeholder={ph || ""} style={w ? { width: w } : null}
+const Num = ({ value, onChange, ph, w, onBlur }) => (
+  <input className="num" inputMode="decimal" placeholder={ph || ""} style={w ? { width: w } : null} onBlur={onBlur}
     value={value} onChange={(e) => onChange(e.target.value.replace(/[^0-9.\-]/g, ""))} />
 );
 
@@ -329,9 +329,9 @@ function MovesTab({ day, reload, setMsg }) {
   const [qty, setQty] = useState({}), [amt, setAmt] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
   const [editG, setEditG] = useState(null);   // แถวที่กำลังแก้ (4 ธ.ค. 2569) — บันทึก = ลงใหม่ก่อน แล้วลบของเดิม
   /* ล็อกเมื่อปิดยอดแล้ว (4 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): รายการที่แตะซัน/เกดที่ปิดยอดวันนี้แล้ว บันทึก/แก้/ลบไม่ได้
-     เพราะยอดขาย/เงินขาดเกินลงบัญชีไปแล้ว — ต้อง "เปิดแก้ไขวันนี้" ที่เมนูขายก่อน */
+     เพราะยอดขาย/เงินขาดเกินลงบัญชีไปแล้ว — ต้อง "ปลดล็อก" ที่เมนูขายก่อน */
   const closedLocs = (...locs) => Object.entries(SHOPS).filter(([e, sh]) => locs.includes(sh.loc) && day.cash.some((c) => c.entity === e && c.is_closed)).map(([, sh]) => sh.name);
-  const lockMsg = (names) => `${names.join(" และ ")}ปิดยอดวันนี้แล้ว — ไปที่เมนูขาย กด "เปิดแก้ไขวันนี้" ก่อน แล้วปิดยอดใหม่หลังแก้เสร็จ`;
+  const lockMsg = (names) => `${names.join(" และ ")}ปิดยอดวันนี้แล้ว — ไปที่เมนูขาย กด "ปลดล็อก" ก่อน แล้วปิดยอดใหม่หลังแก้เสร็จ`;
   const gLocked = (g) => closedLocs(g.m.from_loc, g.m.to_loc);
   const items = day.items.filter((i) => i.is_active && ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category));
   const isNew = from === "new";
@@ -524,7 +524,7 @@ function SellTab({ day, ent, reload, setMsg }) {
     setBusy(false);
   };
   const reopen = async () => {
-    if (!confirm("เปิดแก้ไขวันนี้? ใบบัญชีขาย/เงินขาดเกินของวันนี้จะถูกลบ จนกว่าจะกดปิดยอดอีกครั้ง")) return;
+    if (!confirm("ปลดล็อกวันนี้? ใบบัญชีขาย/เงินขาดเกินของวันนี้จะถูกลบ จนกว่าจะแตะช่อง \"เงินสดที่นับได้\" แล้วออกจากช่อง (ปิดยอดอีกครั้ง)")) return;
     try {
       chk(await supabase.from("cash_counts").update({ is_closed: false }).eq("entity", ent).eq("count_date", day.date));
       const fresh = await loadDay(day.date); await postDay(fresh, ent); await reload();
@@ -580,11 +580,11 @@ function SellTab({ day, ent, reload, setMsg }) {
           <tr><td>เงินทอนต้นวัน</td><td className="r">{closed ? fmt(A(open)) : <Num value={open} onChange={setOpen} ph="0" />}</td></tr>
           <tr><td>จ่ายจากลิ้นชัก (เมนูรายจ่าย{wg.drawer ? " + ค่าแรง " + fmt(wg.drawer) : ""}{whOut ? " + หน้าซื้อของ " + fmt(whOut) : ""})</td><td className="r">{drawerOut ? "−" + fmt(drawerOut) : "0"}</td></tr>
           <tr><td className="b">เงินสดที่ควรมี</td><td className="r b">{fmt(expected)}</td></tr>
-          <tr><td>เงินสดที่นับได้</td><td className="r">{closed ? fmt(A(counted)) : <Num value={counted} onChange={setCounted} />}</td></tr>
+          <tr><td>เงินสดที่นับได้</td><td className="r">{closed ? fmt(A(counted)) : <Num value={counted} onChange={setCounted} onBlur={() => { if (counted !== "" && !busy) close(); }} />}</td></tr>
           {variance != null && <tr><td>{variance < 0 ? "เงินขาด" : variance > 0 ? "เงินเกิน" : "ตรงพอดี"}</td><td className={"r b " + (variance < 0 ? "red" : "green")}>{fmt(variance)}</td></tr>}
         </tbody></table>
-        {closed ? <button className="ghost" onClick={reopen}>เปิดแก้ไขวันนี้</button>
-          : <button disabled={busy} onClick={close}>{busy ? "กำลังบันทึก…" : "ปิดยอดวันนี้"}</button>}
+        {closed ? <button className="ghost" onClick={reopen}>ปลดล็อก</button>
+          : <p className="muted small">{busy ? "กำลังปิดยอด…" : "กรอก \"เงินสดที่นับได้\" แล้วแตะที่อื่น = ปิดยอดและล็อกวันนี้ — นับของเหลือ/ย้ายของให้เสร็จก่อน"}</p>}
       </div>
     </>
   );
@@ -807,7 +807,7 @@ function SummaryTab({ day, ent, setMsg }) {
           <tr><td>VAT ในยอดขาย (×7/107)</td><td className="r">{fmt(r2(sell.total * 7 / 107), 2)}</td></tr>
           <tr><td>ไม้ปิ้งที่ขายได้</td><td className="r">{fmt(sell.rows.filter((r) => r.it.unit === "ไม้").reduce((t, r) => t + r.sold, 0))} ไม้</td></tr>
         </tbody></table>
-        <p className="muted small">ตัวเลขบัญชีของวันจะครบหลังกดปิดยอด · ต้นทุนลูกชิ้นปิ้งคิดตอนปิดยอด (ไม้ที่ขายได้ × ราคาต่อไม้ ค้างจ่ายโรงลูกชิ้น)</p>
+        <p className="muted small">ตัวเลขบัญชีของวันจะครบหลังปิดยอด (กรอกเงินสดที่นับได้) · ต้นทุนลูกชิ้นปิ้งคิดตอนปิดยอด (ไม้ที่ขายได้ × ราคาต่อไม้ ค้างจ่ายโรงลูกชิ้น)</p>
       </div>
       <div className="card">
         <h2>รายเดือน {ym}</h2>
