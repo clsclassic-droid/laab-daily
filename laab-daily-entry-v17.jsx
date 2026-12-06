@@ -183,7 +183,7 @@ const shiftMonth = (period, n) => {
 
 const TKEY = { qty: "tq", rate: "tr", amt: "ta" };
 const blankRow = (vendor) => ({ qty: "", rate: "", amt: "", tq: false, tr: false, ta: false, vendor, pay: "" });
-const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", closed: false });
+const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", closed: false, locked: false });
 
 /* หัวใจของ v15 — ระบบแก้ได้เฉพาะช่องที่ตัวเองเป็นเจ้าของ (เหมือนเดิม ไม่เปลี่ยน) */
 const recalc = (r) => {
@@ -245,7 +245,7 @@ async function fetchDay(date) {
       .select("item_id,qty,unit_price,amount,qty_manual,price_manual,amount_manual,vendor_name,payment_method_override")
       .eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").select("channel,amount").eq("entity", ENTITY).eq("sale_date", date),
-    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw")
+    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw")
       .eq("entity", ENTITY).eq("count_date", date).maybeSingle(),
   ]);
   if (pr.error) throw pr.error;
@@ -279,6 +279,7 @@ async function fetchDay(date) {
     thaiIn: cash && A(cash.thai_in) ? String(cash.thai_in) : "",
     bankWd: cash && A(cash.bank_withdraw) ? String(cash.bank_withdraw) : "",
     closed: !!(cash && cash.is_closed),
+    locked: !!(cash && cash.is_locked),   // 6 ธ.ค. 2569: ล็อกวัน (กรอกเงินนับจริงแล้ว)
   };
 }
 
@@ -2459,6 +2460,25 @@ function LaabEntryApp({ userEmail }) {
   const setRev = (fn) => setDayState((d) => ({ ...d, rev: typeof fn === "function" ? fn(d.rev) : fn }));
   const rev = day.rev;
   const setCashOpen = (v) => { setDayState((d) => ({ ...d, cashOpen: v })); track(saveCashDB(date, { opening_cash: has(v) ? A(v) : null })); };
+  /* ล็อกวัน (6 ธ.ค. 2569) — ล็อกเองเมื่อแก้ "นับเงินได้จริง" แล้วออกจากช่อง · ปลดล็อกถามยืนยันก่อน */
+  const countEditedRef = useRef(false), unlockedRef = useRef(null);   // unlockedRef = วันที่เพิ่งปลดล็อก → แตะช่องนับเงินแล้วออก = ล็อกกลับ
+  const [lockBusy, setLockBusy] = useState(false);
+  const lockDay = () => {
+    const d = date;
+    setDayState((x) => ({ ...x, locked: true }));
+    track(saveCashDB(d, { is_locked: true }));
+  };
+  const unlockDay = async () => {
+    if (!window.confirm(`ปลดล็อกวันที่ ${thDate(date)} ?\nแก้เสร็จแล้วกรอก/แตะช่อง "นับเงินได้จริง" อีกครั้ง ระบบจะล็อกให้เอง`)) return;
+    const d = date;
+    setLockBusy(true);
+    try {
+      await saveCashDB(d, { is_locked: false });
+      setDayState((x) => ({ ...x, locked: false }));
+      unlockedRef.current = d;
+    } catch (e) { setSaveError(String((e && e.message) || e)); }
+    finally { setLockBusy(false); }
+  };
   const setCashCount = (v) => { setDayState((d) => ({ ...d, cashCount: v })); track(saveCashDB(date, { counted_cash: has(v) ? A(v) : null })); };
   /* เอาเงินสดออกตอนปิดร้าน (เข้ากองกลาง / ฝากบัญชีร้าน) — บอสหนึ่งเลือก ก 13 พ.ย. 18:20 */
   const setCashOut = (v) => { setDayState((d) => ({ ...d, cashOut: v })); track(saveCashDB(date, { cash_out: has(v) ? A(v) : 0 })); };
@@ -2749,8 +2769,10 @@ function LaabEntryApp({ userEmail }) {
   const rowsDataRef = useRef(day.rows);
   useEffect(() => { rowsDataRef.current = day.rows; }, [day.rows]);
 
-  /* เลิกล็อกเช็คชื่อ/ค่าแรงหลังปิดยอด — ตอนนี้ลงบัญชีอัตโนมัติทุกครั้งที่แก้ (6 ธ.ค. 2569) */
-  const closed = false;
+  /* 6 ธ.ค. 2569 (บอสหนึ่ง "แก้เลย" 23:32): ล็อกวัน — กรอก "นับเงินได้จริง" แล้วออกจากช่อง = ล็อกเอง
+     ล็อกแล้ว: ช่องกรอกของวันนี้แก้ไม่ได้ (ยอดขาย ซื้อของ เช็คชื่อ/ค่าแรง เบิก เงินลิ้นชัก) · หน้าอื่นที่ลงบัญชีร้านนี้วันนี้
+     ฐานข้อมูลกันเอง (shop_lock_check) · ปลดล็อกที่แถบด้านบน · ลงบัญชีอัตโนมัติยังทำงานเหมือนเดิม */
+  const closed = !!day.locked;
 
   /* แถวที่ยังไม่ถูกแตะ = ราคาเติมจากครั้งก่อน (เหมือนเดิม แค่ prevOf มาจาก Supabase แทนการสแกนในเครื่อง) */
   const R = (id) => {
@@ -3284,6 +3306,8 @@ function LaabEntryApp({ userEmail }) {
   };
 
   const deleteDay = async (d) => {
+    { const lk = await supabase.from("cash_counts").select("is_locked").eq("entity", ENTITY).eq("count_date", d).maybeSingle();
+      if (lk.data && lk.data.is_locked) { window.alert(`วันที่ ${thDate(d)} ล็อกแล้ว — เปิดวันนั้นแล้วกด "ปลดล็อก" ก่อนลบ`); return; } }
     if (!window.confirm(`ลบข้อมูลวันที่ ${thDate(d)} ทั้งหมด? กดยืนยันแล้วจะมีปุ่ม "เลิกทำ" ให้กดคืนได้ในไม่กี่วินาทีถัดไป`)) return;
     try {
       const snapshot = await fetchDayRaw(d);
@@ -3413,7 +3437,7 @@ function LaabEntryApp({ userEmail }) {
     const waiting = A(r.qty) !== 0 && !has(r.amt);
     const conf = isConflict(r);
     const pk = payOf(r);
-    const ro = isWhOnlyCat(it.cat, date);
+    const ro = isWhOnlyCat(it.cat, date) || closed;
     return (
       <React.Fragment key={it.id}>
         <div ref={(el) => { rowRef.current[it.id] = el; }}
@@ -3695,6 +3719,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .alertbar.red{border:1px solid var(--margin);background:#FBEEEC;color:var(--margin)}
 .alertbar.amber{border:1px solid var(--wait);background:#FFF8EC;color:var(--wait)}
 .alertbar.info{border:1px solid var(--dr);background:#F4F9FC;color:var(--dr);font-weight:400}
+.alertbar.lockbar{border:1px solid var(--ink);background:#F2F2EE;color:var(--ink);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.alertbar.lockbar .tbtn{margin-left:auto}
+.lockfs{border:0;padding:0;margin:0;min-width:0}
+.lockfs:disabled input,.lockfs:disabled select{opacity:.6}
+.wrap .tbtn:disabled,.wrap .attdef button:disabled{opacity:.45;cursor:default}
 /* ── สรุปรายเดือน (แดชบอร์ด) ── */
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .kpi{border:1px solid var(--rule);border-radius:var(--r-card);padding:10px 12px;display:flex;flex-direction:column;gap:3px;background:var(--paper)}
@@ -4012,6 +4041,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
         </div>
       )}
 
+      {!dayLoading && closed && (
+        <div className="alertbar lockbar" style={{ marginBottom: 14 }}>
+          <span>🔒 วันที่ {thDate(date)} ล็อกแล้ว (นับลิ้นชักแล้ว) — แก้ไม่ได้ทั้งหน้านี้และหน้าอื่นที่ลงบัญชี{IS_NS ? "ร้านก๋วยเตี๋ยว" : "ร้านลาบ"}วันนี้</span>
+          <button className="tbtn" onClick={unlockDay} disabled={lockBusy}>{lockBusy ? "กำลังปลดล็อก…" : "ปลดล็อก"}</button>
+        </div>
+      )}
       {dayLoading ? (
         <div className="card"><p style={{ fontSize: 13, color: "var(--soft)", margin: 0 }}>กำลังโหลดข้อมูลวันที่ {thDate(date)}…</p></div>
       ) : (
@@ -4021,6 +4056,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
         <div>
           <div className="card">
             <p className="eyebrow"><span>รับเงินวันนี้</span></p>
+            <fieldset className="lockfs" disabled={closed}>
             <div className="revgrid">
               {[["cash", "เงินสด"], ["transfer", "เงินโอน"], ["grab", "เงินแกร๊ป"], ["thai", "ไทยช่วยไทย"]].map(([k, l]) => (
                 <div className="revcell" key={k}>
@@ -4042,6 +4078,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                 </div>
               ))}
             </div>
+            </fieldset>
             <div className="grand"><span>รวมรับ</span><span className="v">{money(totalIn)}</span></div>
           </div>
 
@@ -4064,8 +4101,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
             )}
 
             <div className="toolbar">
-              <button className="tbtn" onClick={resetRates}>คืนราคาครั้งก่อน</button>
-              <button className="tbtn ghost" onClick={clearQty}>ล้างจำนวน</button>
+              <button className="tbtn" onClick={resetRates} disabled={closed}>คืนราคาครั้งก่อน</button>
+              <button className="tbtn ghost" onClick={clearQty} disabled={closed}>ล้างจำนวน</button>
               <SearchBox inputClassName="search" placeholder="หาของ… พิมพ์ 2-3 ตัวอักษร"
                 value={q} onChange={setQ} style={{ flex: "1 1 150px" }} />
             </div>
@@ -4088,7 +4125,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                 <div className="boxhead"><b>{b.title}</b><em>{b.hint}</em></div>
                 {catsIn(b.key).map((c) => {
                   const cnt = catCount(c), whT = c === "wage" ? 0 : whCatTotal(c), tot = r2(catTotal(c) + whT);
-                  const lock = isWhOnlyCat(c, date);
+                  const lock = isWhOnlyCat(c, date) || closed;
                   return (
                     <div className="cgroup" key={c}>
                       <button className="chead" onClick={() => toggle(c)} aria-expanded={isOpen(c)}>
@@ -4124,8 +4161,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                                   onChange={(ev) => editAtt(e.id, ev.target.value)} />
                                 {on && (
                                   <span className="attdef" role="group" aria-label="จ่ายค่าแรง">
-                                    <button className={attDef[e.id] ? "" : "on"} onClick={() => setDeferred(e.id, false)}>จ่ายแล้ว</button>
-                                    <button className={attDef[e.id] ? "on" : ""} onClick={() => setDeferred(e.id, true)}>ฝากไว้</button>
+                                    <button className={attDef[e.id] ? "" : "on"} disabled={closed} onClick={() => setDeferred(e.id, false)}>จ่ายแล้ว</button>
+                                    <button className={attDef[e.id] ? "on" : ""} disabled={closed} onClick={() => setDeferred(e.id, true)}>ฝากไว้</button>
                                   </span>
                                 )}
                               </div>
@@ -4137,16 +4174,16 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                               {employees.filter((e) => A(wageOwed[e.id]) > 0.004).map((e) => (
                                 <div className="wowed-r" key={e.id}>
                                   <span>{e.name} <b>{money(A(wageOwed[e.id]))}</b></span>
-                                  <input className="attamt" inputMode="decimal"
+                                  <input className="attamt" inputMode="decimal" disabled={closed}
                                     value={payAmt[e.id] ?? dec(A(wageOwed[e.id]))}
                                     onChange={(ev) => setPayAmt((p) => ({ ...p, [e.id]: numStr(ev.target.value) }))} />
-                                  <button className="tbtn" onClick={() => payDeferred(e)}>จ่ายที่ฝาก</button>
+                                  <button className="tbtn" disabled={closed} onClick={() => payDeferred(e)}>จ่ายที่ฝาก</button>
                                 </div>
                               ))}
                               {wpayToday.map((w) => (
                                 <div className="wowed-r paid" key={w.id}>
                                   <span>จ่ายแล้ววันนี้ · {(empById[w.employee_id] || {}).name} <b>{money(A(w.amount))}</b></span>
-                                  <button className="tbtn ghost" onClick={() => delWagePay(w)}>ลบ</button>
+                                  <button className="tbtn ghost" disabled={closed} onClick={() => delWagePay(w)}>ลบ</button>
                                 </div>
                               ))}
                             </div>
@@ -4165,7 +4202,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                           {lock ? (
                             <>
                               <p className="enote" style={{ marginTop: 0 }}>
-                                ตั้งแต่ 1 ธ.ค. 2569 <b>ซื้อของกรอกที่หน้าคลังกลางที่เดียว</b> — หน้านี้ดูอย่างเดียว (ยอดจากคลังกลางขึ้นให้อัตโนมัติ)
+                                {isWhOnlyCat(c, date) ? <>ตั้งแต่ 1 ธ.ค. 2569 <b>ซื้อของกรอกที่หน้าคลังกลางที่เดียว</b> — หน้านี้ดูอย่างเดียว (ยอดจากคลังกลางขึ้นให้อัตโนมัติ)</>
+                                  : <>🔒 วันนี้ล็อกแล้ว — ดูอย่างเดียว</>}
                               </p>
                               {inCat(c).filter((it) => A(R(it.id).qty) !== 0 || A(R(it.id).amt) !== 0).map(renderRow)}
                             </>
@@ -4565,7 +4603,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
           )}
 
           <div className="card">
-            <p className="eyebrow"><span>ปิดร้าน — นับเงิน</span></p>
+            <p className="eyebrow"><span>ปิดร้าน — นับเงิน</span>{!closed && <span className="plain">กรอก "นับเงินได้จริง" แล้วระบบล็อกวันนี้ให้เอง</span>}</p>
+            <fieldset className="lockfs" disabled={closed}>
             <div className="cashgrid">
               <div className="revcell">
                 <label htmlFor="c-open">เงินสดยกมาต้นวัน{cashOpenAuto && <em style={{ fontStyle: "normal", color: "var(--ok)" }}> · ยกมาจาก {thDate(prevCash.when)}</em>}</label>
@@ -4580,8 +4619,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                 <input id="c-count" inputMode="decimal" placeholder="0"
                   value={focusKey === "c:count" ? cashCount : (cashCount === "" ? "" : dec(A(cashCount)))}
                   onFocus={() => setFocusKey("c:count")}
-                  onBlur={() => setFocusKey((x) => (x === "c:count" ? null : x))}
-                  onChange={(e) => { setCashCount(numStr(e.target.value)); dirty(); }} />
+                  onBlur={() => { setFocusKey((x) => (x === "c:count" ? null : x)); if (countEditedRef.current || unlockedRef.current === date) { countEditedRef.current = false; unlockedRef.current = null; if (has(cashCount)) lockDay(); } }}
+                  onChange={(e) => { countEditedRef.current = true; setCashCount(numStr(e.target.value)); dirty(); }} />
               </div>
               <div className="revcell">
                 <label htmlFor="c-out">เอาเงินสดออก</label>
@@ -4600,7 +4639,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                 </select>
               </div>
             </div>
+            </fieldset>
             <p className="eyebrow" style={{ marginTop: 14 }}><span>เงินเข้า-ออกธนาคาร</span></p>
+            <fieldset className="lockfs" disabled={closed}>
             <div className="cashgrid">
               <div className="revcell">
                 <label htmlFor="c-grabin">Grab โอนเข้าธนาคาร{grabDue !== null && <em style={{ fontStyle: "normal", color: "var(--soft)" }}> · ค้างรับ {money(grabDue)}</em>}</label>
@@ -4627,6 +4668,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                   onChange={(e) => { setBankWd(numStr(e.target.value)); dirty(); }} />
               </div>
             </div>
+            </fieldset>
             <div style={{ marginTop: 12 }}>
               <div className="cashline"><span>เงินสดยกมา</span><span className="v">{money(A(cashOpen))}</span></div>
               <div className="cashline"><span>+ ขายเงินสดวันนี้</span><span className="v">{money(A(rev.cash))}</span></div>
