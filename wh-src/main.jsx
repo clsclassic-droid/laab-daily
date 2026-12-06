@@ -13,9 +13,13 @@ import { supabase } from "../supabaseClient.js";
 // 30 พ.ย. 2569: "บ้าน" (home) = ปลายทางเบิก/ซื้อของใช้ที่บ้าน ไม่มีกิจการ → ไม่ลงบัญชีร้านไหน (ดูสรุปที่แท็บ "บ้าน")
 const LOCS = [["main", "คลังกลาง (ใช้ร่วม)"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ร้านก๋วยเตี๋ยว"], ["home", "บ้าน"]];
 const LOC_NAME = Object.fromEntries(LOCS.map(([k, v]) => [k, v.replace(" (ใช้ร่วม)", "")]));
+// 6 ธ.ค. 2569: หัวข้อที่ติ๊ก home_only (ค่าใช้จ่ายบ้าน) — คชจ.ของ = บ้าน เสมอ เลือกร้านไม่ได้ (ฐานข้อมูลบังคับซ้ำอีกชั้น)
+const homeOnlyCat = (data, cat) => { const c = (data.allCats || data.cats || []).find((x) => x.name === cat);
+  return !!(c && (data.groups || []).some((g) => g.id === c.group_id && g.home_only)); };
+const HOME_OPT = [["home", "บ้าน"]];
 const DRAW_TO = [...LOCS.filter(([k]) => k !== "main"), ["waste", "ของเสีย (ทิ้ง)"]];
-// 30 พ.ย. 2569: ใบกำกับภาษีในนามร้าน (vat_entity) — VAT ซื้อลงร้านนั้นทันที ของเข้าคลังทุนไม่รวม VAT (ร้านไม่มีบัญชี VAT = ร้านลาบ ไม่มีในตัวเลือก)
-const VAT_ENTS = [["", "ร้านที่ได้ของ (เดิม)"], ["NS", "ร้านก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
+// 30 พ.ย. 2569: ใบกำกับภาษีในนามร้าน (vat_entity) — VAT ซื้อลงร้านนั้นทันที ของเข้าคลังทุนไม่รวม VAT · 6 ธ.ค. 2569: ร้านลาบแยก VAT ซื้อแล้ว เลือกได้
+const VAT_ENTS = [["", "ร้านที่ได้ของ (เดิม)"], ["LS", "ร้านลาบ"], ["NS", "ร้านก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
 const VAT_ENT_NAME = Object.fromEntries(VAT_ENTS.filter(([k]) => k));
 const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"], ["waste", "เสีย"]];
 const ENTS = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["NS", "ร้านก๋วยเตี๋ยว"]];
@@ -316,7 +320,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
     const f = fac(it), lp = l ? A(l.unit_price) * f : 0;
     const off = qty > 0 && lp > 0 && price != null && Math.abs(price - lp) / lp > 0.1;
     const pend = qty > 0 && price == null;
-    const defLoc = it.def_for_loc || "main", defPaid = it.def_paid_from || "pool";
+    const ho = homeOnlyCat(data, it.category);
+    const defLoc = ho ? "home" : it.def_for_loc || "main", defPaid = it.def_paid_from || "pool";
     const chg = (a, b) => (!editing && a !== b ? " chg" : "");
     const defVend = it.def_vendor_name || "";
     const changed = !editing && (v.loc !== defLoc || v.paid !== defPaid || !!v.inv !== !!it.def_tax_invoice || (v.vendor || "").trim() !== defVend);   // วันนี้ต่างจากค่าปกติ → จุดเหลือง
@@ -350,8 +355,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
               onBlur={(e) => { const x = e.target.value.trim(); if (editing) { if (x !== defVend) saveDef(it, "def_vendor_name", x || null); setDraft((o) => { const n = { ...o }; delete n[it.id]; return n; }); }
                 else if (draft[it.id] && draft[it.id].vendor !== undefined) commit(it, { vendor: x }); }} /></span>
           <span className="qp"><span className="ql">คชจ.ของ</span>
-            <select className={"qs" + chg(v.loc, defLoc)} disabled={lock} value={editing ? defLoc : v.loc} onChange={(e) => onSel("loc", e.target.value)}>
-              {QLOC.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>
+            <select className={"qs" + chg(ho ? "home" : v.loc, defLoc)} disabled={lock || ho} value={editing || ho ? defLoc : v.loc} onChange={(e) => onSel("loc", e.target.value)}>
+              {(ho ? HOME_OPT : QLOC).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>
           <span className="qp"><span className="ql">ใช้เงิน</span>
             <select className={"qs" + chg(v.paid, defPaid)} disabled={lock} value={editing ? defPaid : v.paid} onChange={(e) => onSel("paid", e.target.value)}>
               {QPAY.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>{(editing ? defPaid : v.paid) !== IC && <span className="ql">จ่าย</span>}
@@ -503,6 +508,8 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
   const price = f.last === "price" ? A(f.price) : qty ? r2(A(f.total) / qty) : 0;
   const baseQty = n4(qty * fct), basePrice = f.last === "price" ? n4(A(f.price) / fct) : baseQty ? n4(A(f.total) / baseQty) : 0;
   const vat = f.inv ? r2(total * 7 / 107) : 0;
+  const hoF = homeOnlyCat(data, known ? known.category : f.cat);
+  useEffect(() => { if (hoF && f.forLoc !== "home") setF((x) => ({ ...x, forLoc: "home" })); }, [hoF, f.forLoc]);
   const forEnt = LOC_ENT[f.forLoc];
   const giverF = f.paidFrom === IC ? icGiver(f.forLoc, f.paidEnt) : null;   // เอาจากร้านอื่น: ร้านที่ให้ของ
 
@@ -632,7 +639,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
         </div>
         <div className="row">
           <label>สำหรับ
-            <select value={f.forLoc} onChange={(e) => set("forLoc", e.target.value)}>{LOCS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <select value={hoF ? "home" : f.forLoc} disabled={hoF} onChange={(e) => set("forLoc", e.target.value)}>{(hoF ? HOME_OPT : LOCS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>
           <label>จ่ายจาก
             <select value={f.paidFrom} disabled={!!bill} onChange={(e) => set("paidFrom", e.target.value)}>{PAID.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
@@ -871,8 +878,10 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
                     onChange={(e) => setL(i, { price: e.target.value.replace(/[^0-9.]/g, ""), last: "price" })} />=
                   <input className="qx qtot" inputMode="decimal" placeholder="รวม" value={l.last === "total" ? l.total : c.q && l.price !== "" ? String(c.total) : ""}
                     onChange={(e) => setL(i, { total: e.target.value.replace(/[^0-9.]/g, ""), last: "total" })} />
-                  {it && <select className="qs" aria-label="คชจ.ของ" value={l.loc || it.def_for_loc || "main"} onChange={(e) => setL(i, { loc: e.target.value })}>
-                    {QLOC.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
+                  {it && (homeOnlyCat(data, it.category)
+                    ? <select className="qs" aria-label="คชจ.ของ" value="home" disabled>{HOME_OPT.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+                    : <select className="qs" aria-label="คชจ.ของ" value={l.loc || it.def_for_loc || "main"} onChange={(e) => setL(i, { loc: e.target.value })}>
+                    {QLOC.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>)}
                   <button type="button" className="link red" aria-label="ลบแถว" onClick={() => setB((x) => ({ ...x, lines: x.lines.filter((_, j) => j !== i) }))}>✕</button>
                 </span>
                 {it && pkOf(it) && <div className="small muted">1 {it.buy_unit} = {fmt(it.pack_qty)} {it.unit}{data.lastBy[it.id] ? "" : " · ยังไม่มีราคาครั้งก่อน"}</div>}
@@ -883,7 +892,7 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
                     <div className="row">
                       <label>หมวด<select value={sp.cat} onChange={(e) => setL(i, { nw: { ...sp, cat: e.target.value } })}><option value="">— เลือก —</option>{data.cats.map((c) => <option key={c.name}>{c.name}</option>)}</select></label>
                       <label>หน่วย<input value={sp.unit} placeholder="ถุง" onChange={(e) => setL(i, { nw: { ...sp, unit: e.target.value } })} style={{ width: "5em" }} /></label>
-                      <label>คชจ.ของ<select value={sp.loc} onChange={(e) => setL(i, { nw: { ...sp, loc: e.target.value } })}>{QLOC.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+                      <label>คชจ.ของ<select value={homeOnlyCat(data, sp.cat) ? "home" : sp.loc} disabled={homeOnlyCat(data, sp.cat)} onChange={(e) => setL(i, { nw: { ...sp, loc: e.target.value } })}>{(homeOnlyCat(data, sp.cat) ? HOME_OPT : QLOC).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
                       <button type="button" onClick={() => createItem(i)}>สร้างสินค้า</button>
                     </div>
                   </div>; })()}
@@ -2041,7 +2050,7 @@ function VatCard({ period, date, setMsg }) {
           })}</tbody>
         </table></div>)}
       <p className="small muted">VAT ขาย = ยอดขายรวม VAT × 7/107 (ตั้งให้อัตโนมัติทุกครั้งที่เปิดกล่องนี้ ตั้งแต่ ธ.ค. 69) · VAT ซื้อ = จากใบกำกับที่จดในหน้าซื้อของ ·
-        ร้านลาบยังไม่ได้แยก VAT ซื้อ (รวมอยู่ในต้นทุน) ยอดที่ยื่นจริงจะน้อยกว่า ส่วนต่างลง "ปรับปรุง VAT" ให้เอง · ร้านที่ยังไม่จด: ยอดสะสมไว้ ใช้คุยกับนักบัญชี</p>
+        ถ้ายอดที่ยื่นจริงต่างจากระบบ (เช่น มี VAT ซื้อที่ไม่ได้กรอกในหน้าซื้อของ) ส่วนต่างลง "ปรับปรุง VAT" ให้เอง · ร้านที่ยังไม่จด: ยอดสะสมไว้ ใช้คุยกับนักบัญชี</p>
     </div>
   );
 }

@@ -865,7 +865,7 @@ async function fetchProfitHistory() {
   let cum = 0;
   return monthly.map((m, i) => {
     const vat = vats[i].netVat;
-    const profitAfterVat = r2(m.netProfitAfterTax - vat);
+    const profitAfterVat = r2(m.netProfitAfterTax - vats[i].profitVat);
     cum = r2(cum + profitAfterVat);
     return { period: m.period, revenue: m.revenue, expense: m.expense, vat, profitAfterVat, cum, runAvg: r2(cum / (i + 1)), partial: m.period === cur };
   });
@@ -884,7 +884,8 @@ async function fetchVatSummary(period, vatVendorSet) {
     supabase.from("daily_sales").select("amount").eq("entity", ENTITY).gte("sale_date", start).lte("sale_date", end),
     supabase.from("daily_purchases").select("amount,vendor_name").eq("entity", ENTITY).gte("purchase_date", start).lte("purchase_date", end),
     supabase.from("monthly_expenses").select("amount,has_tax_invoice").eq("entity", ENTITY).eq("period", period),
-    // VAT ซื้อจากหน้าซื้อของ/คลังกลาง (ซื้อให้ร้านลาบ + ส่วนแบ่งตามที่เบิก) — ใบบัญชีร้านลาบรวม VAT ในต้นทุนเหมือนรายการซื้อเดิม
+    // VAT ซื้อจากหน้าซื้อของ/คลังกลาง (ซื้อให้ร้านนี้ + ส่วนแบ่งตามที่เบิก + ใบกำกับในนามร้านนี้)
+    // 6 ธ.ค. 2569: ทั้งร้านลาบ/ก๋วยเตี๋ยวลงส่วนนี้แยกในบัญชี VAT ซื้อ (1150) แล้ว ต้นทุนไม่รวม VAT
     supabase.rpc("wh_vat_in", { p_ent: ENTITY, p_from: start, p_to: end }),
   ]);
   if (whVatRes.error) throw whVatRes.error;
@@ -905,9 +906,12 @@ async function fetchVatSummary(period, vatVendorSet) {
   const purchVatBase = (purchRes.data || []).reduce((s, r) => s + (r.vendor_name && vatVendorSet.has(r.vendor_name) ? A(r.amount) : 0), 0);
   const mexpVatBase = (mexpRes.data || []).reduce((s, r) => s + (r.has_tax_invoice ? A(r.amount) : 0), 0);
   const outputVat = r2(revenue * 7 / 107);
-  const inputVat = r2((purchVatBase + mexpVatBase) * 7 / 107 + A(whVatRes.data));
+  const whVat = A(whVatRes.data);
+  const inputVat = r2((purchVatBase + mexpVatBase) * 7 / 107 + whVat);
   const netVat = r2(outputVat - inputVat);
-  return { period, revenue: r2(revenue), dailySalesTotal: r2(dailySalesTotal), revenueMismatch, outputVat, inputVat, netVat };
+  // หักจากกำไร: VAT ซื้อจากคลังกลางไม่ได้อยู่ในต้นทุนแล้ว (แยกไปบัญชี VAT ซื้อ) จึงไม่คืนซ้ำ — คืนเฉพาะ VAT ที่ยังรวมอยู่ในต้นทุน
+  const profitVat = r2(netVat + whVat);
+  return { period, revenue: r2(revenue), dailySalesTotal: r2(dailySalesTotal), revenueMismatch, outputVat, inputVat, netVat, profitVat };
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -1513,7 +1517,7 @@ function MonthSummary() {
     const c = data.cur, p = data.prev;
     const cExp = totalExp(c), pExp = totalExp(p);
     const cVat = c.vat ? c.vat.netVat : 0, pVat = p.vat ? p.vat.netVat : 0;
-    const cProfit = r2(c.revenue - cExp - cVat), pProfit = r2(p.revenue - pExp - pVat);
+    const cProfit = r2(c.revenue - cExp - (c.vat ? c.vat.profitVat : 0)), pProfit = r2(p.revenue - pExp - (p.vat ? p.vat.profitVat : 0));
     const bars = [
       { key: "rev", label: "รายรับ (ยอดขาย)", cur: c.revenue, prev: p.revenue },
       ...COST_GROUP_ORDER.map((g) => ({ key: g, label: COST_GROUP_LABEL[g], cur: c.groups[g] || 0, prev: p.groups[g] || 0 })),
@@ -2188,7 +2192,7 @@ function Dashboard() {
             </div>
             {monthlyTrend.map((m) => {
               const v = vatByPeriod[m.period];
-              const profitAfterVat = v ? r2(m.netProfitAfterTax - v.netVat) : null;
+              const profitAfterVat = v ? r2(m.netProfitAfterTax - v.profitVat) : null;
               return (
                 <div className="trendrow" key={m.period}>
                   <span className="prname">{thMonth(m.period)}</span>
