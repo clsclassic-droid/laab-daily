@@ -352,6 +352,7 @@ async function deleteDayDB(date) {
     supabase.from("cash_counts").delete().eq("entity", ENTITY).eq("count_date", date),
     supabase.from("staff_attendance").delete().eq("entity", ENTITY).eq("work_date", date),
     supabase.from("staff_advances").delete().eq("entity", ENTITY).eq("advance_date", date),
+    supabase.from("staff_wage_payments").delete().eq("entity", ENTITY).eq("pay_date", date),
     /* ใบที่ไม่ใช่ข้อมูลของ "วัน" ไม่ลบไปพร้อมกัน — ค่าแรงรายเดือน (PR) / ค่าใช้จ่ายรายเดือน (ME) ที่ลงวันสิ้นเดือน
        จัดการที่หน้าปิดยอดของมันเอง · ใบจ่ายชำระเจ้าหนี้ (PV) จัดการที่หน้าเจ้าหนี้ */
     supabase.from("journal_entries").delete().eq("entity", ENTITY).eq("entry_date", date).not("source_type", "in", NON_DAY_SOURCES).not("voucher_no", "like", MANUAL_VOUCHER),
@@ -360,14 +361,16 @@ async function deleteDayDB(date) {
 
 /* ── เผื่อกดลบผิด: ก่อนลบจริงให้ดึงข้อมูลทั้งวันมาเก็บไว้ก่อน แล้วค่อยลบ ── */
 async function fetchDayRaw(date) {
-  const [pr, sr, cr, jer, ar, adv] = await Promise.all([
+  const [pr, sr, cr, jer, ar, adv, wp] = await Promise.all([
     supabase.from("daily_purchases").select("*").eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").select("*").eq("entity", ENTITY).eq("sale_date", date),
     supabase.from("cash_counts").select("*").eq("entity", ENTITY).eq("count_date", date),
     supabase.from("journal_entries").select("*, journal_lines(*)").eq("entity", ENTITY).eq("entry_date", date).not("source_type", "in", NON_DAY_SOURCES).not("voucher_no", "like", MANUAL_VOUCHER),
     supabase.from("staff_attendance").select("*").eq("entity", ENTITY).eq("work_date", date),
     supabase.from("staff_advances").select("*").eq("entity", ENTITY).eq("advance_date", date),
+    supabase.from("staff_wage_payments").select("*").eq("entity", ENTITY).eq("pay_date", date),
   ]);
+  if (wp.error) throw wp.error;
   if (pr.error) throw pr.error;
   if (sr.error) throw sr.error;
   if (cr.error) throw cr.error;
@@ -376,14 +379,14 @@ async function fetchDayRaw(date) {
   if (adv.error) throw adv.error;
   return {
     purchases: pr.data || [], sales: sr.data || [], cash: cr.data || [], journals: jer.data || [],
-    attendance: ar.data || [], advances: adv.data || [],
+    attendance: ar.data || [], advances: adv.data || [], wagePays: wp.data || [],
   };
 }
 
 /* กู้คืนข้อมูลที่เพิ่งลบไป (เลิกทำ) — เขียนแถวเดิมกลับเข้าไปด้วย id เดิม
    ใส่ journal_entries/journal_lines ก่อน กันกรณีตารางอื่นอ้างอิง journal_entry_id อยู่ */
 async function restoreDayDB(snapshot) {
-  const { purchases, sales, cash, journals, attendance = [], advances = [] } = snapshot;
+  const { purchases, sales, cash, journals, attendance = [], advances = [], wagePays = [] } = snapshot;
   for (const je of journals) {
     const { journal_lines, ...entry } = je;
     const { error: e1 } = await supabase.from("journal_entries").insert(entry);
@@ -398,6 +401,7 @@ async function restoreDayDB(snapshot) {
   if (cash.length) { const { error } = await supabase.from("cash_counts").insert(cash); if (error) throw error; }
   if (attendance.length) { const { error } = await supabase.from("staff_attendance").insert(attendance); if (error) throw error; }
   if (advances.length) { const { error } = await supabase.from("staff_advances").insert(advances); if (error) throw error; }
+  if (wagePays.length) { const { error } = await supabase.from("staff_wage_payments").insert(wagePays); if (error) throw error; }
 }
 
 async function saveRowDB(date, itemId, r) {
@@ -530,6 +534,56 @@ async function saveAttendanceDB(date, employeeId, amount) {
   const { error } = await supabase.from("staff_attendance").upsert(
     { entity: ENTITY, work_date: date, employee_id: employeeId, amount: A(amount), updated_at: new Date().toISOString() },
     { onConflict: "entity,work_date,employee_id" });
+  if (error) throw error;
+}
+
+/* ค่าแรงฝากไว้ (6 ธ.ค. 2569 บอสหนึ่ง "ตกลง"): บางวันจ่าย บางวันฝากไว้แล้วมารับวันหลัง
+   ฝากไว้ = ค่าแรงยังเป็นรายจ่ายวันนั้น แต่ไม่ออกจากลิ้นชัก → ค้างจ่าย 2020 · มารับ (staff_wage_payments) = Dr 2020 / Cr 1010 */
+async function fetchAttDeferred(date) {
+  const { data, error } = await supabase.from("staff_attendance")
+    .select("employee_id,deferred").eq("entity", ENTITY).eq("work_date", date);
+  if (error) throw error;
+  const m = {};
+  (data || []).forEach((r) => { if (r.deferred) m[r.employee_id] = true; });
+  return m;
+}
+/* ใช้ upsert (ใส่ยอดด้วย) ไม่ใช่ update — กันกรณีกดฝากไว้เร็วกว่าแถวเช็คชื่อจะบันทึกเสร็จ */
+async function setAttDeferredDB(date, employeeId, amount, deferred) {
+  const { error } = await supabase.from("staff_attendance").upsert(
+    { entity: ENTITY, work_date: date, employee_id: employeeId, amount: A(amount), deferred, updated_at: new Date().toISOString() },
+    { onConflict: "entity,work_date,employee_id" });
+  if (error) throw error;
+}
+async function fetchWagePayOnDate(date) {
+  const { data, error } = await supabase.from("staff_wage_payments")
+    .select("id,employee_id,amount").eq("entity", ENTITY).eq("pay_date", date).order("created_at");
+  if (error) throw error;
+  return data || [];
+}
+/* ยอดฝากค้างของแต่ละคน ถึงวันที่เลือก (ฝากทั้งหมด − มารับแล้ว) · ดึงทีละ 1,000 แถว + นับเทียบ */
+async function fetchWageOwed(date) {
+  const cnt = async (t, f) => { const { count, error } = await f(supabase.from(t).select("id", { count: "exact", head: true })); if (error) throw error; return count || 0; };
+  const fa = (q) => q.eq("entity", ENTITY).eq("deferred", true).lte("work_date", date);
+  const fp = (q) => q.eq("entity", ENTITY).lte("pay_date", date);
+  const [a, p, na, np] = await Promise.all([
+    fetchAllRows(() => fa(supabase.from("staff_attendance").select("id,employee_id,amount")).order("id")),
+    fetchAllRows(() => fp(supabase.from("staff_wage_payments").select("id,employee_id,amount")).order("id")),
+    cnt("staff_attendance", fa), cnt("staff_wage_payments", fp),
+  ]);
+  if (a.length !== na || p.length !== np) throw new Error(`ดึงยอดค่าแรงฝากไม่ครบ (${a.length}/${na}, ${p.length}/${np}) ลองโหลดใหม่`);
+  const m = {};
+  a.forEach((r) => { m[r.employee_id] = r2((m[r.employee_id] || 0) + A(r.amount)); });
+  p.forEach((r) => { m[r.employee_id] = r2((m[r.employee_id] || 0) - A(r.amount)); });
+  return m;
+}
+async function addWagePayDB(date, employeeId, amount) {
+  const { data, error } = await supabase.from("staff_wage_payments")
+    .insert({ entity: ENTITY, pay_date: date, employee_id: employeeId, amount: A(amount) }).select("id,employee_id,amount").single();
+  if (error) throw error;
+  return data;
+}
+async function removeWagePayDB(id) {
+  const { error } = await supabase.from("staff_wage_payments").delete().eq("id", id);
   if (error) throw error;
 }
 
@@ -1077,6 +1131,8 @@ async function saveJournalsDB(date, journals) {
       : j.no.endsWith("-F") ? "staff_advance"
       : j.no.endsWith("-G") ? "cash_out"
       : /-[HIJ]$/.test(j.no) ? "cash_adjustment"
+      : j.no.endsWith("-K") ? "wage_deferred"
+      : j.no.endsWith("-L") ? "wage_payout"
       : /ค้างจ่ายร้านก๋วยเตี๋ยว|ก๋วยเตี๋ยว/.test(j.title) ? "received_from_ns"
       : /ซื้อเชื่อ/.test(j.title) ? "purchase_credit"
       : /จ่ายโอน/.test(j.title) ? "purchase_transfer"
@@ -2297,6 +2353,10 @@ function LaabEntryApp({ userEmail }) {
   const [employees, setEmployeesState] = useState([]);
   const [att, setAttState] = useState({});        // employee_id → ยอดค่าแรงวันนี้ (string)
   const [advToday, setAdvToday] = useState([]);   // เงินเบิกที่เบิกในวันที่เลือก
+  const [attDef, setAttDef] = useState({});        // employee_id → true = ค่าแรงวันนี้ฝากไว้ (ยังไม่จ่าย)
+  const [wpayToday, setWpayToday] = useState([]);  // มารับค่าแรงที่ฝากไว้ วันที่เลือก
+  const [wageOwed, setWageOwed] = useState({});    // ยอดฝากค้างถึงวันที่เลือก
+  const [payAmt, setPayAmt] = useState({});
   const [openAdv, setOpenAdv] = useState([]);     // เงินเบิกที่ยังไม่ได้หักคืน (ทุกวัน)
   const [apToday, setApToday] = useState([]);     // จ่ายชำระเจ้าหนี้ในวันที่เลือก (บันทึกจากหน้าเจ้าหนี้)
   const [whToday, setWhToday] = useState([]);     // รายการจากหน้าซื้อของ/คลังกลาง (ดูอย่างเดียว)
@@ -2352,10 +2412,11 @@ function LaabEntryApp({ userEmail }) {
   const loadDay = useCallback(async (d, cat) => {
     setDayLoading(true);
     try {
-      const [dd, po, pc, at, ad, ap, wh, posted] = await Promise.all([
+      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo] = await Promise.all([
         fetchDay(d), fetchPrevOf(d, cat), fetchPrevCash(d), fetchAttendance(d), fetchAdvancesOnDate(d),
-        fetchApPaymentsOnDate(d), fetchWhOnDate(d), fetchDayPosted(d),
+        fetchApPaymentsOnDate(d), fetchWhOnDate(d), fetchDayPosted(d), fetchAttDeferred(d), fetchWagePayOnDate(d), fetchWageOwed(d),
       ]);
+      setAttDef(adf); setWpayToday(wpt); setWageOwed(wo); setPayAmt({});
       /* ลงบัญชีอัตโนมัติ: เริ่มนับใหม่ทุกครั้งที่โหลดวัน — ยังไม่แตะ = ไม่เขียนทับใบเดิม (กันวันข้อมูลนำเข้าเก่าโดนเขียนทับ) */
       touchedRef.current = false; baseSigRef.current = null; needPostRef.current = !posted;
       setLoadedDate(d); setPostState({ st: posted ? "ok" : "idle", at: null, err: "" });
@@ -2380,6 +2441,7 @@ function LaabEntryApp({ userEmail }) {
       .on("postgres_changes", { event: "*", schema: "public", table: "cash_counts", filter: `entity=eq.${ENTITY}` }, () => setRemoteChanged(true))
       .on("postgres_changes", { event: "*", schema: "public", table: "staff_attendance", filter: `entity=eq.${ENTITY}` }, () => setRemoteChanged(true))
       .on("postgres_changes", { event: "*", schema: "public", table: "staff_advances", filter: `entity=eq.${ENTITY}` }, () => setRemoteChanged(true))
+      .on("postgres_changes", { event: "*", schema: "public", table: "staff_wage_payments", filter: `entity=eq.${ENTITY}` }, () => setRemoteChanged(true))
       .on("postgres_changes", { event: "*", schema: "public", table: "vendor_payments", filter: `entity=eq.${ENTITY}` }, () => setRemoteChanged(true))
       .subscribe();
     return () => { supabase.removeChannel(ch); };
@@ -2412,6 +2474,7 @@ function LaabEntryApp({ userEmail }) {
     const on = att[e.id] !== undefined;
     if (on) {
       setAttState((p) => { const n = { ...p }; delete n[e.id]; return n; });
+      if (attDef[e.id]) { setAttDef((p) => { const n = { ...p }; delete n[e.id]; return n; }); setWageOwed((p) => ({ ...p, [e.id]: r2(A(p[e.id]) - A(att[e.id])) })); }
       track(removeAttendanceDB(date, e.id));
     } else {
       const v = s2(A(e.rate));
@@ -2422,9 +2485,39 @@ function LaabEntryApp({ userEmail }) {
   };
   const editAtt = (id, raw) => {
     const v = numStr(raw);
+    if (attDef[id]) setWageOwed((p) => ({ ...p, [id]: r2(A(p[id]) - A(att[id]) + A(v)) }));
     setAttState((p) => ({ ...p, [id]: v }));
     dirty();
     track(saveAttendanceDB(date, id, v));
+  };
+
+  /* ── ค่าแรงฝากไว้ / มารับที่ฝาก ── */
+  const setDeferred = (id, v) => {
+    if (!!attDef[id] === v) return;
+    setAttDef((p) => { const n = { ...p }; if (v) n[id] = true; else delete n[id]; return n; });
+    setWageOwed((p) => ({ ...p, [id]: r2(A(p[id]) + (v ? 1 : -1) * A(att[id])) }));
+    dirty();
+    track(setAttDeferredDB(date, id, att[id], v));
+  };
+  const payDeferred = (e) => {
+    const owe = A(wageOwed[e.id]), v = A(payAmt[e.id] ?? owe);
+    if (!(v > 0)) return;
+    if (v > owe + 0.004) { setSaveError(`${e.name} ค้างค่าแรงที่ฝากไว้แค่ ${money(owe)} บาท`); return; }
+    if (!window.confirm(`จ่ายค่าแรงที่ฝากไว้ให้ ${e.name} ${money(v)} บาท จากลิ้นชักวันนี้?`)) return;
+    setPayAmt((p) => { const n = { ...p }; delete n[e.id]; return n; });
+    dirty();
+    track((async () => {
+      const row = await addWagePayDB(date, e.id, v);
+      setWpayToday((p) => [...p, row]);
+      setWageOwed((p) => ({ ...p, [e.id]: r2(A(p[e.id]) - v) }));
+    })());
+  };
+  const delWagePay = (w) => {
+    if (!window.confirm("ลบรายการจ่ายค่าแรงที่ฝากนี้?")) return;
+    setWpayToday((p) => p.filter((x) => x.id !== w.id));
+    setWageOwed((p) => ({ ...p, [w.employee_id]: r2(A(p[w.employee_id]) + A(w.amount)) }));
+    dirty();
+    track(removeWagePayDB(w.id));
   };
 
   /* ── เงินเบิกล่วงหน้า ── */
@@ -2956,6 +3049,10 @@ function LaabEntryApp({ userEmail }) {
 
   /* ค่าแรงรายวันจากการเช็คชื่อ — เป็นค่าใช้จ่ายและจ่ายสดวันนั้นเลย */
   const wageToday = r2(employees.reduce((s, e) => s + A(att[e.id]), 0));
+  /* ฝากไว้ = รายจ่ายวันนี้ แต่ไม่ออกลิ้นชัก (ค้างจ่าย 2020) · จ่ายที่ฝาก = ออกลิ้นชักวันนี้ ไม่ใช่รายจ่ายซ้ำ */
+  const wageDef = r2(employees.reduce((s, e) => s + (attDef[e.id] && att[e.id] !== undefined ? A(att[e.id]) : 0), 0));
+  const wagePaidNow = r2(wageToday - wageDef);
+  const wagePayout = r2(wpayToday.reduce((s, w) => s + A(w.amount), 0));
   /* เงินเบิกล่วงหน้า — เงินออกจากลิ้นชักจริง แต่ยังไม่ใช่ค่าใช้จ่าย (เป็นลูกหนี้ 1032) */
   const advCash = r2(advToday.filter((a) => a.payment_method === "cash").reduce((s, a) => s + A(a.amount), 0));
   const advBank = r2(advToday.filter((a) => a.payment_method !== "cash").reduce((s, a) => s + A(a.amount), 0));
@@ -2972,7 +3069,7 @@ function LaabEntryApp({ userEmail }) {
   const nsTotal = r2(active.filter((l) => payOf(l) === "ns").reduce((s, l) => s + A(l.amt), 0));
   /* จ่ายเจ้าหนี้ด้วยเงินสดวันนี้ (บันทึกที่หน้าเจ้าหนี้) — เงินออกจากลิ้นชักจริง แต่ไม่ใช่ค่าใช้จ่ายใหม่ */
   const apCash = r2(apToday.filter((p) => p.payment_method === "cash").reduce((s, p) => s + A(p.amount), 0));
-  const cashPaid = r2(active.filter((l) => PAY[payOf(l)].out).reduce((s, l) => s + A(l.amt), 0) + wageToday + advCash + apCash + whCash);
+  const cashPaid = r2(active.filter((l) => PAY[payOf(l)].out).reduce((s, l) => s + A(l.amt), 0) + wagePaidNow + wagePayout + advCash + apCash + whCash);
   const profit = r2(totalIn - totalOut - grabComm);
   const cashShould = r2(A(cashOpen) + A(rev.cash) + bankWd - cashPaid - cashOut);
   const cashDiff = has(cashCount) ? r2(A(cashCount) - cashShould) : null;
@@ -3003,7 +3100,7 @@ function LaabEntryApp({ userEmail }) {
       const agg = {};
       sub.forEach((l) => { agg[CATS[l.cat].code] = r2((agg[CATS[l.cat].code] || 0) + A(l.amt)); });
       /* ค่าแรงรายวันจากการเช็คชื่อ — รวมเข้าใบจ่ายเงินสด */
-      if (k === "cash" && wageToday) agg[`6010${SFX}`] = r2((agg[`6010${SFX}`] || 0) + wageToday);
+      if (k === "cash" && wagePaidNow) agg[`6010${SFX}`] = r2((agg[`6010${SFX}`] || 0) + wagePaidNow);
       const drLines = Object.entries(agg).sort((a, b) => a[0].localeCompare(b[0]))
         .map(([code, dr]) => ({ code, dr, cr: 0 }));
       if (!drLines.length) return;
@@ -3013,6 +3110,12 @@ function LaabEntryApp({ userEmail }) {
         lines: [...drLines, { code: PAY[k].code, dr: 0, cr: total }],
       });
     });
+
+    /* ค่าแรงฝากไว้ — รายจ่ายวันนี้ ค้างจ่ายพนักงาน (2020) · มารับที่ฝาก — ล้างค้างจ่าย เงินออกลิ้นชัก */
+    if (wageDef) out.push({ no: no + "-K", title: "ค่าแรงที่ฝากไว้ (ค้างจ่าย)",
+      lines: [{ code: `6010${SFX}`, dr: wageDef, cr: 0 }, { code: `2020${SFX}`, dr: 0, cr: wageDef }] });
+    if (wagePayout) out.push({ no: no + "-L", title: "จ่ายค่าแรงที่ฝากไว้",
+      lines: [{ code: `2020${SFX}`, dr: wagePayout, cr: 0 }, { code: `1010${SFX}`, dr: 0, cr: wagePayout }] });
 
     /* เงินเบิกล่วงหน้า — ลงเป็นลูกหนี้พนักงาน ไม่ใช่ค่าใช้จ่าย */
     if (advTotal) {
@@ -3042,7 +3145,7 @@ function LaabEntryApp({ userEmail }) {
         lines: [{ code: `1010${SFX}`, dr: bankWd, cr: 0 }, { code: `1020${SFX}`, dr: 0, cr: bankWd }] });
     }
     return out;
-  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd]);
+  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, wageDef, wagePaidNow, wagePayout, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd]);
 
   const sumDr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.dr, 0), 0));
   const sumCr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.cr, 0), 0));
@@ -3069,8 +3172,12 @@ function LaabEntryApp({ userEmail }) {
     });
     employees.forEach((e) => {
       if (att[e.id] === undefined) return;
-      L.push(T([d, "ค่าแรง", "ค่าแรงคนงาน", e.name, "", "จ่ายสด", "1", "วัน",
+      L.push(T([d, "ค่าแรง", "ค่าแรงคนงาน", e.name, "", attDef[e.id] ? "ฝากไว้ (ค้างจ่าย)" : "จ่ายสด", "1", "วัน",
                 String(r2(A(att[e.id]))), String(r2(A(att[e.id]))), `6010${SFX}`]));
+    });
+    wpayToday.forEach((w) => {
+      const e = empById[w.employee_id];
+      L.push(T([d, "จ่ายค่าแรงที่ฝาก", "ค่าแรงค้างจ่าย", (e && e.name) || "", "", "จ่ายสด", "", "", "", String(r2(A(w.amount))), `2020${SFX}`]));
     });
     advToday.forEach((a) => {
       const e = empById[a.employee_id];
@@ -3113,7 +3220,7 @@ function LaabEntryApp({ userEmail }) {
     });
     L.push(T(["", "", "รวมทั้งสิ้น", String(sumDr), String(sumCr)]));
     return L.join("\n");
-  }, [date, rev, grabPct, active, day.rows, journals, cashOpen, cashCount, cashOut, cashOutTo, grabIn, thaiIn, bankWd, vendors, att, employees, advToday, empById, apToday, whToday]);
+  }, [date, rev, grabPct, active, day.rows, journals, cashOpen, cashCount, cashOut, cashOutTo, grabIn, thaiIn, bankWd, vendors, att, attDef, wpayToday, employees, advToday, empById, apToday, whToday]);
 
   const doCopy = async () => {
     try {
@@ -3725,6 +3832,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
  border:1px solid var(--rule);border-radius:var(--r-input);background:var(--field);width:100%;box-sizing:border-box}
 .attamt:disabled{background:transparent;border-color:transparent;color:var(--soft)}
 .attrow.on .attamt{background:#fff;color:var(--ink)}
+.attrow.on{grid-template-columns:minmax(0,1fr) 92px 96px auto}
+.attdef{display:inline-flex;border:1px solid var(--ink);border-radius:var(--r-input);overflow:hidden}
+.attdef button{font-family:var(--font);font-size:13.5px;padding:6px 10px;min-height:40px;border:0;background:#fff;color:var(--ink);cursor:pointer}
+.attdef button.on{background:var(--ink);color:#fff;font-weight:600}
+@media(max-width:560px){.attrow.on{grid-template-columns:minmax(0,1fr) 80px 90px}.attrow.on .attdef{grid-column:1/-1;justify-self:end}}
+.wowed{margin-top:12px;border:1px solid var(--rule);border-radius:var(--r-card);padding:9px 11px;background:var(--field)}
+.wowed-h{font-size:14px;font-weight:700;margin-bottom:4px}
+.wowed-r{display:grid;grid-template-columns:minmax(0,1fr) 96px auto;gap:8px;align-items:center;padding:5px 0;font-size:14.5px}
+.wowed-r.paid{grid-template-columns:minmax(0,1fr) auto;color:var(--soft)}
 
 .staffbox{border:1px solid var(--rule);border-radius:var(--r-card);padding:11px;margin-bottom:13px;background:var(--field)}
 .emprow{display:grid;grid-template-columns:minmax(0,1fr) 92px 78px 46px auto;gap:7px;align-items:center;
@@ -4002,9 +4118,38 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                                   value={focusKey === "att:" + e.id ? (att[e.id] || "") : (on ? dec(A(att[e.id])) : "")}
                                   onFocus={() => setFocusKey("att:" + e.id)} onBlur={() => setFocusKey(null)}
                                   onChange={(ev) => editAtt(e.id, ev.target.value)} />
+                                {on && (
+                                  <span className="attdef" role="group" aria-label="จ่ายค่าแรง">
+                                    <button className={attDef[e.id] ? "" : "on"} onClick={() => setDeferred(e.id, false)}>จ่ายแล้ว</button>
+                                    <button className={attDef[e.id] ? "on" : ""} onClick={() => setDeferred(e.id, true)}>ฝากไว้</button>
+                                  </span>
+                                )}
                               </div>
                             );
                           })}
+                          {(employees.some((e) => A(wageOwed[e.id]) > 0.004) || wpayToday.length > 0) && (
+                            <div className="wowed">
+                              <div className="wowed-h">ค่าแรงที่ฝากไว้ (ค้างจ่าย ถึงวันนี้)</div>
+                              {employees.filter((e) => A(wageOwed[e.id]) > 0.004).map((e) => (
+                                <div className="wowed-r" key={e.id}>
+                                  <span>{e.name} <b>{money(A(wageOwed[e.id]))}</b></span>
+                                  <input className="attamt" inputMode="decimal"
+                                    value={payAmt[e.id] ?? dec(A(wageOwed[e.id]))}
+                                    onChange={(ev) => setPayAmt((p) => ({ ...p, [e.id]: numStr(ev.target.value) }))} />
+                                  <button className="tbtn" onClick={() => payDeferred(e)}>จ่ายที่ฝาก</button>
+                                </div>
+                              ))}
+                              {wpayToday.map((w) => (
+                                <div className="wowed-r paid" key={w.id}>
+                                  <span>จ่ายแล้ววันนี้ · {(empById[w.employee_id] || {}).name} <b>{money(A(w.amount))}</b></span>
+                                  <button className="tbtn ghost" onClick={() => delWagePay(w)}>ลบ</button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {dailyEmps.length > 0 && (
+                            <p className="enote">"ฝากไว้" = ค่าแรงลงเป็นรายจ่ายวันนี้ แต่ไม่หักลิ้นชัก (ค้างจ่าย) · วันที่มารับ กด "จ่ายที่ฝาก" = หักลิ้นชักวันนั้น ไม่นับเป็นรายจ่ายซ้ำ</p>
+                          )}
                           {monthlyEmps.length > 0 && (
                             <p className="enote">
                               คนรายเดือน {monthlyEmps.length} คน ไม่ต้องเช็คชื่อ — ค่าแรงลงตอน <b>ปิดยอดค่าแรงเดือนนี้</b>
@@ -4483,6 +4628,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               <div className="cashline"><span>+ ขายเงินสดวันนี้</span><span className="v">{money(A(rev.cash))}</span></div>
               {bankWd !== 0 && <div className="cashline"><span>+ ถอนจากธนาคาร</span><span className="v">{money(bankWd)}</span></div>}
               <div className="cashline"><span>− จ่ายเงินสดวันนี้</span><span className="v">{money(cashPaid)}</span></div>
+              {(wageDef > 0 || wagePayout > 0) && (
+                <div className="cashline" style={{ fontSize: 13.5, color: "var(--soft)" }}>
+                  <span>&nbsp;&nbsp;(ค่าแรงจ่ายสด {money(wagePaidNow)}{wagePayout > 0 ? ` + จ่ายที่ฝาก ${money(wagePayout)}` : ""}{wageDef > 0 ? ` · ฝากไว้ ${money(wageDef)} ไม่หักลิ้นชัก` : ""})</span>
+                  <span className="v">{money(r2(wagePaidNow + wagePayout))}</span>
+                </div>
+              )}
               {apCash > 0 && (
                 <div className="cashline" style={{ fontSize: 13.5, color: "var(--soft)" }}>
                   <span>&nbsp;&nbsp;(รวมจ่ายเจ้าหนี้เงินสด {apToday.filter((p) => p.payment_method === "cash").map((p) => p.vendor_name).join(", ")})</span>

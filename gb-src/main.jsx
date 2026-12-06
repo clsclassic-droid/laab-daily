@@ -65,6 +65,18 @@ async function loadDay(date) {
     // ใบซื้อคลังกลางที่ตั้ง "คชจ.ของ" เป็นซัน/เกด = ของเข้าสต๊อกร้านนั้นเลย (อ่านอย่างเดียว ไม่สร้างรายการย้าย ไม่นับต้นทุนซ้ำ)
     supabase.from("inv_purchases").select("item_id,qty,for_loc").eq("purchase_date", date).in("for_loc", ["gbs", "gbk"]).then(chk),
   ]);
+  // ค่าแรง (6 ธ.ค. 2569): เช็คชื่อวันนี้ · จ่ายที่ฝากวันนี้ · ยอดฝากสะสมถึงวันนี้ (ดึงทีละ 1,000 แถว + นับเทียบ)
+  const GB = ["GBS", "GBK"];
+  const [employees, att, wpay, defAll, payAll] = await Promise.all([
+    supabase.from("employees").select("id,entity,name,rate,is_active").in("entity", GB).order("name").then(chk),
+    supabase.from("staff_attendance").select("id,entity,employee_id,amount,deferred").in("entity", GB).eq("work_date", date).then(chk),
+    supabase.from("staff_wage_payments").select("id,entity,employee_id,amount,created_at").in("entity", GB).eq("pay_date", date).order("created_at").then(chk),
+    fetchAll("staff_attendance", "id,employee_id,amount", (q) => q.in("entity", GB).eq("deferred", true).lte("work_date", date)),
+    fetchAll("staff_wage_payments", "id,employee_id,amount", (q) => q.in("entity", GB).lte("pay_date", date)),
+  ]);
+  const owed = {};
+  for (const a of defAll) owed[a.employee_id] = r2((owed[a.employee_id] || 0) + A(a.amount));
+  for (const p of payAll) owed[p.employee_id] = r2((owed[p.employee_id] || 0) - A(p.amount));
   // การย้ายที่ผูกกับบิลโรงลูกชิ้นที่ถูกยกเลิก (เช่น ยอดไม้จากบิลเสียบที่ยกเลิก) ไม่นับ
   const moves = rawMoves.filter((m) => !m.ft_sales?.is_voided);
   const ftUnmapped = [];
@@ -98,7 +110,7 @@ async function loadDay(date) {
   const prev = {};
   for (const c of prevCounts) { const k = c.location + "|" + c.item_id; if (!(k in prev)) prev[k] = A(c.qty); }
   const who = Object.fromEntries(profiles.map((p) => [p.id, p.display_name]));
-  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })) };
+  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })), employees, att, wpay, owed };
 }
 
 /* ── รายการคลังกลางของร้านหนึ่ง: ต้นทุน (บัญชี 5/6) · VAT ซื้อ (1150) · เงินสดที่ออกจากลิ้นชัก (1010) · โอน (1020)
@@ -114,6 +126,15 @@ function whRows(day, ent) {
   });
 }
 const whCash = (day, ent) => r2(whRows(day, ent).reduce((t, w) => t + w.cash, 0));
+
+/* ── ค่าแรงของวัน: paid = จ่ายสดจากลิ้นชัก · deferred = ฝากไว้ (ค้างจ่าย 2020) · payout = มารับเงินที่ฝากวันนี้ (ออกจากลิ้นชัก ไม่ใช่รายจ่ายซ้ำ) */
+function wageDay(day, ent) {
+  const att = (day.att || []).filter((a) => a.entity === ent);
+  const paid = r2(att.filter((a) => !a.deferred).reduce((t, a) => t + A(a.amount), 0));
+  const deferred = r2(att.filter((a) => a.deferred).reduce((t, a) => t + A(a.amount), 0));
+  const payout = r2((day.wpay || []).filter((p) => p.entity === ent).reduce((t, p) => t + A(p.amount), 0));
+  return { paid, deferred, payout, total: r2(paid + deferred), drawer: r2(paid + payout) };
+}
 
 /* ── คำนวณหน้าขายของร้านหนึ่ง (ใช้ทั้งหน้าจอและตอนลงบัญชี) ── */
 function computeSell(day, ent, leftDraft) {
@@ -170,6 +191,12 @@ async function postDay(day, ent) {
   if (cr.cash) exL.push({ code: "1010" + sfx, dr: 0, cr: r2(cr.cash) });
   if (cr.ic) exL.push({ code: "3010" + sfx, dr: 0, cr: r2(cr.ic) });
   if (exL.length) J.push({ no: no("B"), title: `รายจ่าย ${SHOPS[ent].name}`, type: "gb_expense", lines: exL });
+  // ค่าแรงเช็คชื่อ (6 ธ.ค. 2569): รายจ่ายวันนั้นเสมอ · จ่ายสด Cr 1010 · ฝากไว้ Cr 2020 ค้างจ่าย · มารับที่ฝาก Dr 2020 / Cr 1010
+  const w = wageDay(day, ent);
+  if (w.total) J.push({ no: no("W"), title: `ค่าแรง ${SHOPS[ent].name} (เช็คชื่อ)`, type: "gb_wage",
+    lines: [{ code: "6010" + sfx, dr: w.total, cr: 0 }, ...(w.paid ? [{ code: "1010" + sfx, dr: 0, cr: w.paid }] : []), ...(w.deferred ? [{ code: "2020" + sfx, dr: 0, cr: w.deferred, memo: "ฝากไว้" }] : [])] });
+  if (w.payout) J.push({ no: no("X"), title: `จ่ายค่าแรงที่ฝากไว้ ${SHOPS[ent].name}`, type: "gb_wage_pay",
+    lines: [{ code: "2020" + sfx, dr: w.payout, cr: 0 }, { code: "1010" + sfx, dr: 0, cr: w.payout }] });
   // ซื้อของขายอื่น (ร้านก๋วยเตี๋ยว/กองกลางจ่าย) → ต้นทุนของขายอื่น
   const goods = r2(day.moves.filter((m) => m.kind === "purchase" && m.to_loc === loc && A(m.amount)).reduce((t, m) => t + A(m.amount), 0));
   if (goods) J.push({ no: no("C"), title: "ซื้อของขายอื่น (ร้านก๋วยเตี๋ยว/กองกลางจ่าย)", type: "gb_goods",
@@ -471,7 +498,8 @@ function SellTab({ day, ent, reload, setMsg }) {
   const trAmt = SHOPS[ent].bank ? A(tr) : 0;
   const cashSales = r2(sell.total - trAmt);
   const whOut = whCash(day, ent); // จ่ายจากลิ้นชักที่หน้าซื้อของ
-  const drawerOut = r2(day.purchases.filter((p) => p.entity === ent && p.payment_method_override === "cash").reduce((t, p) => t + A(p.amount), 0) + whOut);
+  const wg = wageDay(day, ent); // ค่าแรงจ่ายสด + จ่ายที่ฝาก ออกจากลิ้นชัก
+  const drawerOut = r2(day.purchases.filter((p) => p.entity === ent && p.payment_method_override === "cash").reduce((t, p) => t + A(p.amount), 0) + whOut + wg.drawer);
   const expected = r2(A(open) + cashSales - drawerOut);
   const variance = counted === "" ? null : r2(A(counted) - expected);
   const neg = sell.rows.some((r) => r.sold < 0);
@@ -550,7 +578,7 @@ function SellTab({ day, ent, reload, setMsg }) {
           {SHOPS[ent].bank && <tr><td>เงินโอน (เข้าบัญชีเกด)</td><td className="r">{closed ? fmt(trAmt) : <Num value={tr} onChange={setTr} ph="0" />}</td></tr>}
           <tr><td>ขายเงินสด</td><td className="r">{fmt(cashSales)}</td></tr>
           <tr><td>เงินทอนต้นวัน</td><td className="r">{closed ? fmt(A(open)) : <Num value={open} onChange={setOpen} ph="0" />}</td></tr>
-          <tr><td>จ่ายจากลิ้นชัก (เมนูรายจ่าย{whOut ? " + หน้าซื้อของ " + fmt(whOut) : ""})</td><td className="r">{drawerOut ? "−" + fmt(drawerOut) : "0"}</td></tr>
+          <tr><td>จ่ายจากลิ้นชัก (เมนูรายจ่าย{wg.drawer ? " + ค่าแรง " + fmt(wg.drawer) : ""}{whOut ? " + หน้าซื้อของ " + fmt(whOut) : ""})</td><td className="r">{drawerOut ? "−" + fmt(drawerOut) : "0"}</td></tr>
           <tr><td className="b">เงินสดที่ควรมี</td><td className="r b">{fmt(expected)}</td></tr>
           <tr><td>เงินสดที่นับได้</td><td className="r">{closed ? fmt(A(counted)) : <Num value={counted} onChange={setCounted} />}</td></tr>
           {variance != null && <tr><td>{variance < 0 ? "เงินขาด" : variance > 0 ? "เงินเกิน" : "ตรงพอดี"}</td><td className={"r b " + (variance < 0 ? "red" : "green")}>{fmt(variance)}</td></tr>}
@@ -565,7 +593,7 @@ function SellTab({ day, ent, reload, setMsg }) {
 /* ── เมนูรายจ่าย ── */
 function ExpenseTab({ day, ent, reload, setMsg }) {
   const loc = SHOPS[ent].loc;
-  const items = day.expItems.filter((i) => i.entity === ent);
+  const items = day.expItems.filter((i) => i.entity === ent && !String(i.account_code).startsWith("6010")); // ค่าแรงลงที่การ์ดเช็คชื่อ
   const [draft, setDraft] = useState({}), [busy, setBusy] = useState(false);
   useEffect(() => {
     const d = {};
@@ -611,6 +639,7 @@ function ExpenseTab({ day, ent, reload, setMsg }) {
         <p className="muted small">ค่าเช่า (รวมน้ำไฟ) ให้ลงครั้งเดียวที่วันสิ้นเดือน · "จ่ายจากลิ้นชัก" จะหักจากเงินสดที่ควรมีในเมนูขาย</p>
         <button disabled={busy} onClick={save}>บันทึกรายจ่าย</button>
       </div>
+      <WageCard day={day} ent={ent} reload={reload} setMsg={setMsg} />
       <WhCard day={day} ent={ent} />
       <div className="card">
         <h2>ซื้อของขายอื่น (ร้านก๋วยเตี๋ยวจ่าย)</h2>
@@ -626,6 +655,100 @@ function ExpenseTab({ day, ent, reload, setMsg }) {
         <p className="muted small">จำนวนที่ซื้อจะขึ้นเป็น "รับเข้า" ในเมนูขายให้อัตโนมัติ</p>
       </div>
     </>
+  );
+}
+
+/* ── การ์ดค่าแรง (6 ธ.ค. 2569 บอสหนึ่ง "ตกลง"): ร้านกรอกเอง · ค่าแรงรายวัน · บางวันจ่าย บางวันฝากไว้แล้วมารับวันหลัง ── */
+function WageCard({ day, ent, reload, setMsg }) {
+  const emps = (day.employees || []).filter((e) => e.entity === ent);
+  const att = (day.att || []).filter((a) => a.entity === ent);
+  const pays = (day.wpay || []).filter((p) => p.entity === ent);
+  const [draft, setDraft] = useState({}), [busy, setBusy] = useState(false);
+  const [payAmt, setPayAmt] = useState({}), [mng, setMng] = useState(false), [nw, setNw] = useState({ name: "", rate: "" }), [rates, setRates] = useState({});
+  useEffect(() => {
+    const d = {};
+    for (const e of emps) { const a = att.find((x) => x.employee_id === e.id); d[e.id] = a ? { on: true, amt: String(A(a.amount)), def: !!a.deferred } : { on: false, amt: String(A(e.rate) || ""), def: false }; }
+    setDraft(d); setPayAmt({}); setRates(Object.fromEntries(emps.map((e) => [e.id, String(A(e.rate) || "")])));
+  }, [day, ent]);
+  const set = (id, k, v) => setDraft({ ...draft, [id]: { ...draft[id], [k]: v } });
+  const shown = emps.filter((e) => e.is_active || att.some((a) => a.employee_id === e.id));
+  const sumOn = r2(shown.reduce((t, e) => t + (draft[e.id]?.on ? A(draft[e.id].amt) : 0), 0));
+  const save = async () => {
+    const bad = shown.find((e) => draft[e.id]?.on && !(A(draft[e.id].amt) > 0));
+    if (bad) return setMsg(`ใส่ค่าแรงของ ${bad.name}`);
+    setBusy(true);
+    try {
+      chk(await supabase.from("staff_attendance").delete().eq("entity", ent).eq("work_date", day.date));
+      const rows = shown.filter((e) => draft[e.id]?.on).map((e) => ({ entity: ent, work_date: day.date, employee_id: e.id, amount: A(draft[e.id].amt), deferred: !!draft[e.id].def, updated_at: new Date().toISOString() }));
+      if (rows.length) chk(await supabase.from("staff_attendance").insert(rows));
+      await postDay(await loadDay(day.date), ent);
+      setMsg("บันทึกเช็คชื่อแล้ว"); await reload();
+    } catch (e) { setMsg("บันทึกไม่ได้: " + e.message); }
+    setBusy(false);
+  };
+  const owing = emps.filter((e) => A(day.owed?.[e.id]) > 0.004);
+  const payBack = async (e) => {
+    const v = A(payAmt[e.id] ?? day.owed[e.id]);
+    if (!(v > 0)) return setMsg("ใส่ยอดที่จ่าย");
+    if (v > A(day.owed[e.id]) + 0.004) return setMsg(`${e.name} ค้างอยู่แค่ ${fmt(day.owed[e.id], 2)} บาท`);
+    if (!confirm(`จ่ายค่าแรงที่ฝากไว้ให้ ${e.name} ${fmt(v, 2)} บาท จากลิ้นชัก${SHOPS[ent].name}วันนี้?`)) return;
+    setBusy(true);
+    try {
+      chk(await supabase.from("staff_wage_payments").insert({ entity: ent, pay_date: day.date, employee_id: e.id, amount: v }));
+      await postDay(await loadDay(day.date), ent); setMsg("บันทึกจ่ายที่ฝากแล้ว"); await reload();
+    } catch (er) { setMsg("บันทึกไม่ได้: " + er.message); }
+    setBusy(false);
+  };
+  const delPay = async (p) => {
+    if (!confirm("ลบรายการจ่ายที่ฝากนี้?")) return;
+    try { chk(await supabase.from("staff_wage_payments").delete().eq("id", p.id)); await postDay(await loadDay(day.date), ent); await reload(); } catch (er) { setMsg(er.message); }
+  };
+  const addEmp = async () => {
+    if (!nw.name.trim()) return setMsg("ใส่ชื่อพนักงาน");
+    try { chk(await supabase.from("employees").insert({ entity: ent, name: nw.name.trim(), pay_type: "daily", rate: A(nw.rate), is_active: true })); setNw({ name: "", rate: "" }); await reload(); } catch (er) { setMsg(er.message); }
+  };
+  const updEmp = async (e, patch) => { try { chk(await supabase.from("employees").update(patch).eq("id", e.id)); await reload(); } catch (er) { setMsg(er.message); } };
+  const empName = (id) => emps.find((e) => e.id === id)?.name || "?";
+  return (
+    <div className="card">
+      <h2>ค่าแรง (เช็คชื่อ) {SHOPS[ent].name}</h2>
+      {!shown.length ? <p className="muted small">ยังไม่มีรายชื่อพนักงาน กด "จัดการพนักงาน" ด้านล่างเพื่อเพิ่ม</p> : (
+        <div className="scroll"><table className="grid"><thead><tr><th>ชื่อ</th><th>มา</th><th>ค่าแรง</th><th>วันนี้</th></tr></thead><tbody>
+          {shown.map((e) => { const d = draft[e.id] || {}; return (
+            <tr key={e.id} className={d.on ? "" : "muted"}><td className="nw">{e.name}</td>
+              <td><input type="checkbox" className="chk" checked={!!d.on} onChange={(x) => set(e.id, "on", x.target.checked)} /></td>
+              <td className="r">{d.on ? <Num value={d.amt ?? ""} onChange={(v) => set(e.id, "amt", v)} w="5em" /> : ""}</td>
+              <td>{d.on && <div className="seg sm2"><button className={d.def ? "" : "on"} onClick={() => set(e.id, "def", false)}>จ่ายแล้ว</button><button className={d.def ? "on" : ""} onClick={() => set(e.id, "def", true)}>ฝากไว้</button></div>}</td></tr>); })}
+        </tbody><tfoot><tr><td colSpan={2}>รวมค่าแรงวันนี้</td><td className="r b">{fmt(sumOn)}</td><td></td></tr></tfoot></table></div>)}
+      {shown.length > 0 && <button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกเช็คชื่อ"}</button>}
+      {(owing.length > 0 || pays.length > 0) && <>
+        <h3 className="h3">ค่าแรงที่ฝากไว้ (ค้างจ่าย ถึงวันนี้)</h3>
+        <table className="grid"><tbody>
+          {owing.map((e) => (
+            <tr key={e.id}><td className="nw">{e.name}</td><td className="r b">{fmt(day.owed[e.id], 2)}</td>
+              <td className="r"><Num value={payAmt[e.id] ?? String(day.owed[e.id])} onChange={(v) => setPayAmt({ ...payAmt, [e.id]: v })} w="5em" /></td>
+              <td><button className="sm" disabled={busy} onClick={() => payBack(e)}>จ่ายที่ฝาก</button></td></tr>))}
+          {pays.map((p) => (
+            <tr key={p.id} className="muted"><td>จ่ายแล้ววันนี้ · {empName(p.employee_id)}</td><td className="r">{fmt(A(p.amount), 2)}</td><td></td><td><button className="link" onClick={() => delPay(p)}>ลบ</button></td></tr>))}
+        </tbody></table>
+      </>}
+      <p className="muted small">ติ๊ก "มา" แล้วกดบันทึก ค่าแรงเป็นรายจ่ายของวันนี้ทันที · "จ่ายแล้ว" = หักเงินลิ้นชักวันนี้ · "ฝากไว้" = ไม่หักลิ้นชัก ยอดไปค้างจ่าย · วันที่มารับ กด "จ่ายที่ฝาก" = หักลิ้นชักวันนั้น ไม่นับเป็นรายจ่ายซ้ำ</p>
+      <button className="link" onClick={() => setMng(!mng)}>{mng ? "ปิด" : "จัดการพนักงาน"}</button>
+      {mng && <>
+        <table className="grid"><thead><tr><th>ชื่อ</th><th>ค่าแรง/วัน</th><th></th></tr></thead><tbody>
+          {emps.map((e) => (
+            <tr key={e.id} className={e.is_active ? "" : "muted"}><td className="nw">{e.name}</td>
+              <td className="r"><Num value={rates[e.id] ?? ""} onChange={(v) => setRates({ ...rates, [e.id]: v })} w="5em" /></td>
+              <td className="nw">{A(rates[e.id]) !== A(e.rate) && <button className="sm" onClick={() => updEmp(e, { rate: A(rates[e.id]) })}>บันทึก</button>}
+                <button className="link" onClick={() => updEmp(e, { is_active: !e.is_active })}>{e.is_active ? "ซ่อน (ลาออก)" : "เอากลับมา"}</button></td></tr>))}
+        </tbody></table>
+        <div className="row">
+          <label>ชื่อพนักงานใหม่<input value={nw.name} onChange={(e) => setNw({ ...nw, name: e.target.value })} /></label>
+          <label>ค่าแรง/วัน<Num value={nw.rate} onChange={(v) => setNw({ ...nw, rate: v })} w="6em" /></label>
+          <button onClick={addEmp}>เพิ่ม</button>
+        </div>
+      </>}
+    </div>
   );
 }
 

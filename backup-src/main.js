@@ -8,7 +8,7 @@ const TABLES = [
   ["accounts", "code"], ["settings", "entity"], ["profiles", "id"], ["stores", "id"], ["items", "id"],
   ["employees", "id"], ["journal_entries", "id"], ["journal_lines", "id"],
   ["daily_sales", "id"], ["daily_purchases", "id"], ["cash_counts", "id"],
-  ["staff_attendance", "id"], ["staff_advances", "id"], ["payroll_months", "id"],
+  ["staff_attendance", "id"], ["staff_advances", "id"], ["staff_wage_payments", "id"], ["payroll_months", "id"],
   ["monthly_expenses", "id"], ["vendor_payments", "id"],
   ["ft_products", "id"], ["ft_prices", "id"], ["ft_customers", "id"],
   ["ft_sales", "id"], ["ft_sale_items", "id"], ["ft_receipts", "id"],
