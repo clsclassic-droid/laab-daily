@@ -972,6 +972,76 @@ function DebtCard({ data, reload, setMsg }) {
    ยอดหนี้ทุกคู่ ณ สิ้นวันที่เลือก (ฟังก์ชัน ic_balances: owed = เจ้าหนี้ในสมุดร้านที่ค้าง · mirror = ลูกหนี้ในสมุดร้านที่ให้ ควรเท่ากัน)
    จ่ายคืน = inv_ic_payments → ฐานข้อมูลลงใบ IP- (ร้านที่ค้าง) / IR- (ร้านที่ได้คืน) ให้เอง · จ่ายบางส่วนได้ · ลบได้ */
 const ENT_LOCS = Object.fromEntries(ENTS.map(([k]) => [k, Object.keys(LOC_ENT).filter((l) => LOC_ENT[l] === k)]));
+/* ── เมนู ค่าแรง (6 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 23:00): สรุปค่าแรงทุกร้าน ดูอย่างเดียว · กรอกที่หน้าร้านแต่ละร้าน
+   ร้านลาบ/ก๋วยเตี๋ยว/ซัน/เกด = staff_attendance (+ ฝากไว้ − staff_wage_payments) · โรงลูกชิ้น = ft_attendance.earned + ft_wage_adjustments
+   ค้างจ่ายโรงลูกชิ้น = ยอดยกมา + ค่าแรง + ปรับ − จ่ายแล้ว (ทั้งหมดถึงวันที่เลือก) · ดึงทีละ 1,000 แถว + นับเทียบ */
+function WageTab({ date, setMsg }) {
+  const from = monthStart(date), to = monthEnd(date), ym = date.slice(0, 7);
+  const [d, setD] = useState(null), [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true; setD(null); setErr("");
+    (async () => {
+      const [emps, att, defAll, payAll, fe, fAtt, fAttAll, fAdj, fAdjAll, fPayAll] = await Promise.all([
+        fetchAll("employees", "id,entity,name,is_active"),
+        fetchAll("staff_attendance", "id,entity,employee_id,amount", (q) => q.gte("work_date", from).lte("work_date", to)),
+        fetchAll("staff_attendance", "id,employee_id,amount", (q) => q.eq("deferred", true).lte("work_date", date)),
+        fetchAll("staff_wage_payments", "id,employee_id,amount", (q) => q.lte("pay_date", date)),
+        fetchAll("ft_employees", "id,name,opening_balance,is_active"),
+        fetchAll("ft_attendance", "id,employee_id,earned", (q) => q.gte("work_date", from).lte("work_date", to)),
+        fetchAll("ft_attendance", "id,employee_id,earned", (q) => q.lte("work_date", date)),
+        fetchAll("ft_wage_adjustments", "id,employee_id,amount", (q) => q.eq("is_voided", false).gte("adj_date", from).lte("adj_date", to)),
+        fetchAll("ft_wage_adjustments", "id,employee_id,amount", (q) => q.eq("is_voided", false).lte("adj_date", date)),
+        fetchAll("ft_labor_payments", "id,employee_id,amount", (q) => q.eq("is_voided", false).lte("pay_date", date)),
+      ]);
+      const P = {}; // คน: { name, ent, days, wage, owed }
+      const get = (id, name, ent) => P[id] || (P[id] = { id, name, ent, days: 0, wage: 0, owed: 0 });
+      const eById = Object.fromEntries(emps.map((e) => [e.id, e]));
+      for (const a of att) { const e = eById[a.employee_id]; if (!e) continue; const x = get(e.id, e.name, a.entity); x.days += 1; x.wage = r2(x.wage + A(a.amount)); }
+      for (const a of defAll) { const e = eById[a.employee_id]; if (e) { const x = get(e.id, e.name, e.entity); x.owed = r2(x.owed + A(a.amount)); } }
+      for (const p of payAll) { const e = eById[p.employee_id]; if (e) { const x = get(e.id, e.name, e.entity); x.owed = r2(x.owed - A(p.amount)); } }
+      const fById = Object.fromEntries(fe.map((e) => [e.id, e]));
+      const fx = (id) => { const e = fById[id]; return e ? get("ft:" + id, e.name, "FT") : null; };
+      for (const a of fAtt) { const x = fx(a.employee_id); if (x && A(a.earned) > 0) { x.days += 1; x.wage = r2(x.wage + A(a.earned)); } }
+      for (const a of fAdj) { const x = fx(a.employee_id); if (x) x.wage = r2(x.wage + A(a.amount)); }
+      for (const e of fe) { const t = r2(A(e.opening_balance) + fAttAll.filter((a) => a.employee_id === e.id).reduce((s, a) => s + A(a.earned), 0)
+          + fAdjAll.filter((a) => a.employee_id === e.id).reduce((s, a) => s + A(a.amount), 0) - fPayAll.filter((a) => a.employee_id === e.id).reduce((s, a) => s + A(a.amount), 0));
+        if (t || fAttAll.some((a) => a.employee_id === e.id)) { const x = fx(e.id); x.owed = t; } }
+      const people = Object.values(P).filter((x) => x.days || x.wage || Math.abs(x.owed) > 0.004);
+      if (live) setD(people);
+    })().catch((e) => { if (live) setErr(errText(e)); });
+    return () => { live = false; };
+  }, [date]);
+  if (err) return <p className="red pad">โหลดค่าแรงไม่ได้: {err}</p>;
+  if (!d) return <p className="muted pad">กำลังโหลด…</p>;
+  const order = ENTS.map(([k]) => k);
+  const shops = ENTS.map(([k, n]) => { const xs = d.filter((x) => x.ent === k);
+    return { k, n, people: xs.filter((x) => x.days).length, days: xs.reduce((s, x) => s + x.days, 0), wage: r2(xs.reduce((s, x) => s + x.wage, 0)), owed: r2(xs.reduce((s, x) => s + x.owed, 0)) }; });
+  const T = shops.reduce((t, x) => ({ days: t.days + x.days, wage: r2(t.wage + x.wage), owed: r2(t.owed + x.owed) }), { days: 0, wage: 0, owed: 0 });
+  const people = [...d].sort((a, b) => order.indexOf(a.ent) - order.indexOf(b.ent) || b.wage - a.wage || a.name.localeCompare(b.name, "th"));
+  return (
+    <>
+      <div className="card">
+        <h2>ค่าแรงเดือน {ym} <span className="tag">ดูอย่างเดียว</span></h2>
+        <div className="scroll"><table className="grid"><thead><tr><th>ร้าน</th><th>คน</th><th>วันคนทำงาน</th><th>ค่าแรงเดือนนี้</th><th>ฝากไว้ค้างจ่าย</th></tr></thead>
+          <tbody>{shops.map((x) => (
+            <tr key={x.k} className={x.days || x.owed ? "" : "muted"}><td className="nw">{x.n}</td><td className="r">{x.people || ""}</td><td className="r">{x.days || ""}</td>
+              <td className="r">{x.wage ? fmt(x.wage, 2) : "—"}</td><td className={"r " + (x.owed > 0.004 ? "red b" : "")}>{Math.abs(x.owed) > 0.004 ? fmt(x.owed, 2) : ""}</td></tr>))}</tbody>
+          <tfoot><tr><td>รวม</td><td></td><td className="r">{T.days || ""}</td><td className="r b">{fmt(T.wage, 2)}</td><td className={"r " + (T.owed > 0.004 ? "red b" : "")}>{Math.abs(T.owed) > 0.004 ? fmt(T.owed, 2) : ""}</td></tr></tfoot></table></div>
+        <p className="muted small">ค่าแรงเดือนนี้ = ทั้งเดือน {ym} · ฝากไว้ค้างจ่าย = ยอดค้างสะสมถึงวันที่ {date.slice(8)}/{date.slice(5, 7)} · โรงลูกชิ้นคิดจากระบบค่าแรงหน้า FT (ยอดยกมา + ค่าแรง + ปรับ − จ่ายแล้ว)</p>
+      </div>
+      <div className="card">
+        <h2>รายคน</h2>
+        {!people.length ? <p className="muted">เดือนนี้ยังไม่มีการเช็คชื่อ</p> : (
+          <div className="scroll"><table className="grid"><thead><tr><th>ชื่อ</th><th>ร้าน</th><th>มา (วัน)</th><th>ค่าแรง</th><th>ค้างจ่าย</th></tr></thead>
+            <tbody>{people.map((x) => (
+              <tr key={x.id}><td className="nw">{x.name}</td><td className="nw">{ENT_NAME[x.ent]}</td><td className="r">{x.days || ""}</td><td className="r">{x.wage ? fmt(x.wage, 2) : ""}</td>
+                <td className={"r " + (x.owed > 0.004 ? "red b" : "")}>{Math.abs(x.owed) > 0.004 ? fmt(x.owed, 2) : ""}</td></tr>))}</tbody></table></div>)}
+        <p className="muted small">เช็คชื่อ / ฝากไว้ / จ่ายที่ฝาก กรอกที่หน้าร้านแต่ละร้าน (ร้านลาบ ก๋วยเตี๋ยว: หมวดค่าแรงคนงาน · ซัน เกด: เมนูรายจ่าย · โรงลูกชิ้น: แท็บรายจ่ายหน้า FT)</p>
+      </div>
+    </>
+  );
+}
+
 function IcTab({ date, setMsg }) {
   const [d, setD] = useState(null), [err, setErr] = useState(""), [pay, setPay] = useState(null), [busy, setBusy] = useState(false);
   const [pair, setPair] = useState(null), [items, setItems] = useState(null);
@@ -2081,7 +2151,7 @@ function App() {
       <HomePage date={date} />
       <p className="muted small pad">ผู้ใช้: {session.user.email} · <button className="link" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
     </>);
-  const TABS = [["ov", "ภาพรวม"], ["buy", "ซื้อของ"], ["fixed", "คชจ.คงที่"], ["stock", "สต๊อก"], ["ic", "หนี้ระหว่างร้าน"], ["items", "สินค้า"]];
+  const TABS = [["ov", "ภาพรวม"], ["buy", "ซื้อของ"], ["fixed", "คชจ.คงที่"], ["wage", "ค่าแรง"], ["stock", "สต๊อก"], ["ic", "หนี้ระหว่างร้าน"], ["items", "สินค้า"]];
   const p = { data, reload, setMsg, setTab, billId, setBillId, setDate };
   return (
     <>
@@ -2099,7 +2169,7 @@ function App() {
       {msg && <div className="toast">{msg}</div>}
       {err && <p className="red pad">โหลดข้อมูลไม่ได้: {err} <button className="link" onClick={() => location.reload()}>รีเฟรช</button></p>}
       {!data ? (!err && <p className="muted pad">กำลังโหลด…</p>) : (
-        tab === "ov" ? <OverviewTab {...p} /> : tab === "buy" ? <BuyTab {...p} /> : tab === "fixed" ? <FixedTab date={date} setMsg={setMsg} /> : tab === "stock" ? <StockTab {...p} /> : tab === "ic" ? <IcTab date={date} setMsg={setMsg} /> : <ItemsTab {...p} />)}
+        tab === "ov" ? <OverviewTab {...p} /> : tab === "buy" ? <BuyTab {...p} /> : tab === "fixed" ? <FixedTab date={date} setMsg={setMsg} /> : tab === "wage" ? <WageTab date={date} setMsg={setMsg} /> : tab === "stock" ? <StockTab {...p} /> : tab === "ic" ? <IcTab date={date} setMsg={setMsg} /> : <ItemsTab {...p} />)}
       <p className="muted small pad">ผู้ใช้: {session.user.email} · <button className="link" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
     </>
   );
