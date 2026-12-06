@@ -490,11 +490,28 @@ function SellTab({ day, ent, reload, setMsg }) {
   const saleRow = (ch) => day.sales.find((s) => s.entity === ent && s.channel === ch);
   const cc = day.cash.find((c) => c.entity === ent);
   const [tr, setTr] = useState(""), [open, setOpen] = useState(""), [counted, setCounted] = useState(""), [busy, setBusy] = useState(false);
+  // 7 ธ.ค. 2569: ตัวเลขที่พิมพ์ค้าง (ยังไม่ปิดยอด) จำไว้ในเครื่องแยกตามร้าน+วัน — สลับเมนู/ร้าน/วัน/รีเฟรช ไม่หาย · ปิดยอดแล้ว = ใช้ค่าที่บันทึกจริงและล้างที่จำไว้
+  const dkey = `gb-sell-draft:${ent}:${day.date}`;
+  const [draftFor, setDraftFor] = useState(null); // ค่าในช่องตอนนี้เป็นของร้าน+วันไหน (กันเขียนค่าร้านเก่าทับร้านใหม่ตอนสลับ)
+  const closedNow = !!cc?.is_closed;
   useEffect(() => {
-    setTr(saleRow("transfer") ? String(A(saleRow("transfer").amount)) : "");
-    setOpen(cc ? String(A(cc.opening_cash)) : ""); setCounted(cc && cc.counted_cash != null ? String(A(cc.counted_cash)) : "");
+    let d = null;
+    try { if (closedNow) localStorage.removeItem(dkey); else d = JSON.parse(localStorage.getItem(dkey) || "null"); } catch { d = null; }
+    setTr(d && d.tr != null ? d.tr : saleRow("transfer") ? String(A(saleRow("transfer").amount)) : "");
+    setOpen(d && d.open != null ? d.open : cc ? String(A(cc.opening_cash)) : "");
+    setCounted(d && d.counted != null ? d.counted : cc && cc.counted_cash != null ? String(A(cc.counted_cash)) : "");
+    if (draftFor !== dkey) { setLeft((d && d.left) || {}); setDest((d && d.dest) || {}); setDraftFor(dkey); } // โหลดใหม่หลังย้ายของ ยอดเหลือที่พิมพ์ค้างไม่หาย
   }, [day, ent]);
-  useEffect(() => { setLeft({}); setDest({}); }, [day.date, ent]); // ยอดเหลือที่พิมพ์ค้างไว้ไม่หายตอนโหลดใหม่หลังย้ายของ
+  useEffect(() => {
+    if (draftFor !== dkey || closedNow) return;
+    try {
+      const empty = !Object.keys(left).length && !Object.keys(dest).length;
+      const savedTr = saleRow("transfer") ? String(A(saleRow("transfer").amount)) : "", savedOpen = cc ? String(A(cc.opening_cash)) : "",
+        savedCnt = cc && cc.counted_cash != null ? String(A(cc.counted_cash)) : "";
+      if (empty && tr === savedTr && open === savedOpen && counted === savedCnt) localStorage.removeItem(dkey);
+      else localStorage.setItem(dkey, JSON.stringify({ left, dest, tr, open, counted, at: Date.now() }));
+    } catch { /* เครื่องไม่ให้จำ ก็ทำงานต่อได้ */ }
+  }, [left, dest, tr, open, counted, draftFor, closedNow]);
   const sell = computeSell(day, ent, left);
   const trAmt = SHOPS[ent].bank ? A(tr) : 0;
   const cashSales = r2(sell.total - trAmt);
