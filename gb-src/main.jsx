@@ -324,8 +324,9 @@ function StickFlow({ day }) {
 }
 
 /* ── เมนูย้ายของ ── */
-function MovesTab({ day, reload, setMsg }) {
-  const [from, setFrom] = useState("factory"), [to, setTo] = useState("gbs");
+function MovesTab({ day, ent, reload, setMsg }) {
+  const [from, setFrom] = useState("factory"), [to, setTo] = useState(SHOPS[ent]?.loc || "gbs");
+  useEffect(() => { setTo(SHOPS[ent]?.loc || "gbs"); }, [ent]); // 7 ธ.ค. 2569: ช่อง "ไป" เริ่มที่ร้านที่เปิดอยู่
   const [qty, setQty] = useState({}), [amt, setAmt] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
   const [editG, setEditG] = useState(null);   // แถวที่กำลังแก้ (4 ธ.ค. 2569) — บันทึก = ลงใหม่ก่อน แล้วลบของเดิม
   /* ล็อกเมื่อปิดยอดแล้ว (4 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): รายการที่แตะซัน/เกดที่ปิดยอดวันนี้แล้ว บันทึก/แก้/ลบไม่ได้
