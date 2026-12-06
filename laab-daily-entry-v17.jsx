@@ -877,6 +877,30 @@ async function fetchAllRows(makeQuery) {
   return out;
 }
 
+/* วันที่มีข้อมูลรายวัน (ยอดขาย/ซื้อของ) แต่ยังไม่มีใบบัญชีรายวันเลย — ใช้เตือนด้านบน + ลงบัญชีให้อัตโนมัติเมื่อเปิดวันนั้น
+   ดูย้อนหลัง 120 วัน · ดึงทีละ 1,000 แถว (6 ธ.ค. 2569) */
+async function fetchUnpostedDays() {
+  const t = new Date(); t.setDate(t.getDate() - 120);
+  const from = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
+  const [sr, pr, jr] = await Promise.all([
+    fetchAllRows(() => supabase.from("daily_sales").select("sale_date,amount").eq("entity", ENTITY).gte("sale_date", from).order("sale_date").order("id")),
+    fetchAllRows(() => supabase.from("daily_purchases").select("purchase_date,amount").eq("entity", ENTITY).gte("purchase_date", from).order("purchase_date").order("id")),
+    fetchAllRows(() => supabase.from("journal_entries").select("entry_date").eq("entity", ENTITY).gte("entry_date", from)
+      .not("source_type", "in", NON_DAY_SOURCES).not("voucher_no", "like", MANUAL_VOUCHER).order("entry_date").order("id")),
+  ]);
+  const posted = new Set(jr.map((r) => r.entry_date));
+  const days = new Set();
+  sr.forEach((r) => { if (A(r.amount) !== 0) days.add(r.sale_date); });
+  pr.forEach((r) => { if (A(r.amount) !== 0) days.add(r.purchase_date); });
+  return [...days].filter((d) => !posted.has(d) && d <= todayISO()).sort();
+}
+async function fetchDayPosted(d) {
+  const { count, error } = await supabase.from("journal_entries").select("id", { count: "exact", head: true })
+    .eq("entity", ENTITY).eq("entry_date", d).not("source_type", "in", NON_DAY_SOURCES).not("voucher_no", "like", MANUAL_VOUCHER);
+  if (error) throw error;
+  return (count || 0) > 0;
+}
+
 async function fetchPayables() {
   const [storesRes, purchases, payments, ledger] = await Promise.all([
     supabase.from("stores").select("name,default_payment_method").eq("entity", ENTITY),
@@ -1425,7 +1449,7 @@ function MonthSummary() {
   else if (Math.abs(data.cur.revenue) < 0.005 && Object.values(data.cur.groups).every((v) => Math.abs(v) < 0.005)) {
     body = (
       <p style={{ fontSize: 13, color: "var(--soft)", padding: "8px 0" }}>
-        {thMonth(period)} ยังไม่มีข้อมูลที่ปิดยอดแล้ว — ตัวเลขจะขึ้นหลังกด "ปิดยอดวันนี้" ในหน้าบันทึกรายวัน
+        {thMonth(period)} ยังไม่มีข้อมูลที่ลงบัญชีแล้ว — ตัวเลขจะขึ้นเมื่อกรอกยอดในหน้าบันทึกรายวัน (ลงบัญชีให้อัตโนมัติ)
       </p>
     );
   }
@@ -1690,7 +1714,7 @@ function Payables() {
       {Math.abs(ledgerDiff) > 1 && (
         <div className="alertbar amber" style={{ marginTop: 14, fontWeight: 400 }}>
           ⚠ ยอดรวมรายร้าน ({money(total)}) ต่างจากยอดในสมุดบัญชี ({money(data.ledgerBalance)}) อยู่ {money(Math.abs(ledgerDiff))} บาท —
-          ส่วนใหญ่เกิดจากมีวันที่ซื้อเชื่อ/รับของจากร้านก๋วยเตี๋ยว แต่ยังไม่ได้กด "ปิดยอดวันนี้" (สมุดบัญชีจะนับเมื่อปิดยอดแล้วเท่านั้น)
+          ส่วนใหญ่เกิดจากมีวันที่ซื้อเชื่อ/รับของจากร้านก๋วยเตี๋ยว แต่ยังไม่ได้ลงบัญชี (เปิดวันนั้นในหน้าบันทึกรายวัน ระบบจะลงบัญชีให้เอง)
         </div>
       )}
       <p className="foot">
@@ -2295,6 +2319,16 @@ function LaabEntryApp({ userEmail }) {
   const [remoteChanged, setRemoteChanged] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [pendingSaves, setPendingSaves] = useState(0);
+  /* ลงบัญชีอัตโนมัติ แทนปุ่ม "ปิดยอดวันนี้" (บอสหนึ่ง 6 ธ.ค. 2569) */
+  const [loadedDate, setLoadedDate] = useState(null);
+  const [postState, setPostState] = useState({ st: "idle", at: null, err: "" }); // idle | wait | saving | ok | err
+  const [unposted, setUnposted] = useState([]);
+  const [showCopy, setShowCopy] = useState(false);
+  const [postNonce, setPostNonce] = useState(0);
+  const touchedRef = useRef(false);   // ผู้ใช้แตะหน้าวันนี้แล้ว (พิมพ์/กด) — ไม่แตะ ไม่ลงบัญชีทับ
+  const baseSigRef = useRef(null);    // หน้าตาใบบัญชีตอนโหลดเสร็จ / ตอนลงบัญชีล่าสุด
+  const needPostRef = useRef(false);  // วันนี้มีข้อมูลแต่ยังไม่มีใบบัญชีรายวันเลย
+  const refreshUnposted = useCallback(() => { fetchUnpostedDays().then(setUnposted).catch(() => {}); }, []);
   const [undoState, setUndoState] = useState(null); // { date, snapshot } — เผื่อกดลบผิดจากหน้า "วันที่บันทึกไว้"
   const undoTimerRef = useRef(null);
 
@@ -2318,10 +2352,13 @@ function LaabEntryApp({ userEmail }) {
   const loadDay = useCallback(async (d, cat) => {
     setDayLoading(true);
     try {
-      const [dd, po, pc, at, ad, ap, wh] = await Promise.all([
+      const [dd, po, pc, at, ad, ap, wh, posted] = await Promise.all([
         fetchDay(d), fetchPrevOf(d, cat), fetchPrevCash(d), fetchAttendance(d), fetchAdvancesOnDate(d),
-        fetchApPaymentsOnDate(d), fetchWhOnDate(d),
+        fetchApPaymentsOnDate(d), fetchWhOnDate(d), fetchDayPosted(d),
       ]);
+      /* ลงบัญชีอัตโนมัติ: เริ่มนับใหม่ทุกครั้งที่โหลดวัน — ยังไม่แตะ = ไม่เขียนทับใบเดิม (กันวันข้อมูลนำเข้าเก่าโดนเขียนทับ) */
+      touchedRef.current = false; baseSigRef.current = null; needPostRef.current = !posted;
+      setLoadedDate(d); setPostState({ st: posted ? "ok" : "idle", at: null, err: "" });
       setDayState(dd); setPrevOf(po); setPrevCash(pc); setAttState(at); setAdvToday(ad); setApToday(ap); setWhToday(whSplit(wh));
       setRemoteChanged(false);
     } catch (e) {
@@ -2332,6 +2369,7 @@ function LaabEntryApp({ userEmail }) {
   }, []);
 
   useEffect(() => { if (bootReady) loadDay(date, catalog); }, [bootReady, date]); // eslint-disable-line
+  useEffect(() => { if (bootReady) refreshUnposted(); }, [bootReady, refreshUnposted]);
 
   /* ── ฟังการเปลี่ยนแปลงจากเครื่องอื่นแบบเรียลไทม์ — ไม่เขียนทับของที่กำลังพิมพ์อยู่ แค่ขึ้นแจ้งให้กดโหลดใหม่ ── */
   useEffect(() => {
@@ -2362,7 +2400,6 @@ function LaabEntryApp({ userEmail }) {
   const setGrabIn = (v) => { setDayState((d) => ({ ...d, grabIn: v })); track(saveCashDB(date, { grab_in: has(v) ? A(v) : 0 })); };
   const setThaiIn = (v) => { setDayState((d) => ({ ...d, thaiIn: v })); track(saveCashDB(date, { thai_in: has(v) ? A(v) : 0 })); };
   const setBankWd = (v) => { setDayState((d) => ({ ...d, bankWd: v })); track(saveCashDB(date, { bank_withdraw: has(v) ? A(v) : 0 })); };
-  const setClosed = (v) => { setDayState((d) => ({ ...d, closed: v })); track(saveCashDB(date, { is_closed: v })); };
 
   const setGrabPct = (v) => { setGrabPctState(v); track(setGrabPctDB(v)); };
 
@@ -2554,10 +2591,6 @@ function LaabEntryApp({ userEmail }) {
       setMonthlyData((d) => d && ({ rows: Object.fromEntries(Object.entries(d.rows).map(([k, v]) => [k, { ...v, closed: false }])) }));
     })());
   };
-  const reopenDay = () => {
-    if (!window.confirm(`เปิดแก้ไขค่าแรงคนงานของวันที่ ${thDate(date)} อีกครั้ง? (ต้องกด "ปิดยอดวันนี้" ใหม่หลังแก้ไขเสร็จ)`)) return;
-    setClosed(false);
-  };
 
   /* ── สรุปรายเดือน (หน้าจอ) ── */
   const openSummary = async (period) => {
@@ -2619,7 +2652,8 @@ function LaabEntryApp({ userEmail }) {
   const rowsDataRef = useRef(day.rows);
   useEffect(() => { rowsDataRef.current = day.rows; }, [day.rows]);
 
-  const closed = !!day.closed;
+  /* เลิกล็อกเช็คชื่อ/ค่าแรงหลังปิดยอด — ตอนนี้ลงบัญชีอัตโนมัติทุกครั้งที่แก้ (6 ธ.ค. 2569) */
+  const closed = false;
 
   /* แถวที่ยังไม่ถูกแตะ = ราคาเติมจากครั้งก่อน (เหมือนเดิม แค่ prevOf มาจาก Supabase แทนการสแกนในเครื่อง) */
   const R = (id) => {
@@ -3092,10 +3126,34 @@ function LaabEntryApp({ userEmail }) {
     setTimeout(() => setCopied(false), 2500);
   };
 
-  const closeDay = async () => {
-    setClosed(true);
-    track(saveJournalsDB(date, journals));
-  };
+  /* ── ลงบัญชีอัตโนมัติ: แก้ข้อมูลแล้วรอ 2 วินาที ลบใบรายวันเดิมของวันนั้นแล้วเขียนใหม่ตามหน้าจอ
+     ลงเมื่อ (ก) ผู้ใช้แก้จนใบบัญชีเปลี่ยน หรือ (ข) วันนี้มีข้อมูลแต่ยังไม่เคยลงบัญชีเลย ── */
+  const jsig = useMemo(() => JSON.stringify(journals.map((j) => [j.no, j.title, j.lines.map((l) => [l.code, l.dr, l.cr])])), [journals]);
+  useEffect(() => {
+    if (!bootReady || dayLoading || loadedDate !== date) return;
+    if (baseSigRef.current === null) baseSigRef.current = jsig;
+    const want = (needPostRef.current && journals.length > 0) || (touchedRef.current && jsig !== baseSigRef.current);
+    if (!want) return;
+    const d = date, js = journals, sig = jsig;
+    setPostState((s) => ({ ...s, st: "wait" }));
+    const t = setTimeout(async () => {
+      setPostState((s) => ({ ...s, st: "saving" }));
+      setPendingSaves((n) => n + 1);
+      try {
+        await saveJournalsDB(d, js);
+        await saveCashDB(d, { is_closed: js.length > 0 });
+        baseSigRef.current = sig; needPostRef.current = false;
+        setPostState({ st: "ok", at: new Date(), err: "" });
+        refreshUnposted();
+      } catch (e) {
+        setPostState({ st: "err", at: null, err: String((e && e.message) || e) });
+      } finally {
+        setPendingSaves((n) => Math.max(0, n - 1));
+      }
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [jsig, dayLoading, bootReady, loadedDate, date, postNonce]); // eslint-disable-line
+  const retryPost = () => { touchedRef.current = true; baseSigRef.current = "__retry__"; setPostNonce((n) => n + 1); };
 
   const shiftDay = (n) => {
     const t = new Date(date + "T00:00:00");
@@ -3613,6 +3671,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
  font-family:var(--font);font-size:14.5px;font-weight:600;cursor:pointer}
 .btn:hover{opacity:.88}
 
+.poststat{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;padding:10px 12px;border:1px solid var(--line, #D9DDD6);border-radius:var(--r-btn);font-size:14px;color:var(--soft);background:#fff}
+.poststat.ok{color:var(--ok);border-color:var(--ok);background:#F4FAF6}
+.poststat.err{color:#A23B2A;border-color:#A23B2A;background:#FBF1EE}
+.poststat .tbtn{min-height:40px}
 .savebox{margin-top:12px;border:2px solid var(--ok);border-radius:var(--r-card);padding:12px;background:#F4FAF6}
 .savebox h4{margin:0 0 4px;font-size:14px;font-weight:700;color:var(--ok)}
 .savebox .warn2{font-size:13px;color:var(--margin);margin:0 0 8px;font-weight:600}
@@ -3785,6 +3847,14 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
       {pendingSaves > 0 && (
         <div className="alertbar info" style={{ marginBottom: 14 }}>กำลังบันทึกขึ้นฐานข้อมูล…</div>
       )}
+      {unposted.filter((d) => d !== date).length > 0 && (
+        <div className="alertbar amber" style={{ marginBottom: 14, fontWeight: 400 }}>
+          ⚠ มีวันที่กรอกข้อมูลแล้วแต่ยังไม่ลงบัญชี — กดวันที่เพื่อเปิด ระบบจะลงบัญชีให้เอง:{" "}
+          {unposted.filter((d) => d !== date).map((d) => (
+            <button key={d} className="tbtn ghost" style={{ margin: "2px 4px" }} onClick={() => setDate(d)}>{thDate(d)}</button>
+          ))}
+        </div>
+      )}
       {undoState && (
         <div className="alertbar info" style={{ marginBottom: 14, cursor: "pointer" }} onClick={undoDelete}>
           🗑 ลบข้อมูลวันที่ {thDate(undoState.date)} แล้ว — กดข้อความนี้เพื่อเลิกทำ (ใช้ได้ไม่กี่วินาที)
@@ -3825,7 +3895,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
       {dayLoading ? (
         <div className="card"><p style={{ fontSize: 13, color: "var(--soft)", margin: 0 }}>กำลังโหลดข้อมูลวันที่ {thDate(date)}…</p></div>
       ) : (
-      <div className="cols">
+      <div className="cols" onInputCapture={() => { touchedRef.current = true; }} onChangeCapture={() => { touchedRef.current = true; }}
+        onClickCapture={() => { touchedRef.current = true; }}>
         {/* ══ ซ้าย ══ */}
         <div>
           <div className="card">
@@ -3912,12 +3983,6 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                       </button>
                       {isOpen(c) && c === "wage" ? (
                         <div className="cbody">
-                          {closed && (
-                            <p className="enote" style={{ marginTop: 0 }}>
-                              วันนี้ปิดยอดแล้ว — แก้ไขเช็คชื่อ/ยอดค่าแรงไม่ได้{" "}
-                              <button className="tbtn ghost" onClick={reopenDay}>เปิดแก้ไข</button>
-                            </p>
-                          )}
                           {dailyEmps.length === 0 ? (
                             <p className="enote" style={{ marginTop: 0 }}>
                               ยังไม่มีพนักงานรายวันในทะเบียน — กด <b>ทะเบียนพนักงาน</b> ในการ์ด "พนักงาน" ด้านล่างเพื่อเพิ่มชื่อ
@@ -4464,16 +4529,30 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               <span className="n">{cashShould < 0 ? "−" : ""}{money(Math.abs(cashShould))}</span></div>
           </div>
 
-          <button className="btn" onClick={closeDay}>ปิดยอดวันนี้</button>
+          <div className={`poststat ${postState.st}`}>
+            {postState.st === "err" ? (
+              <>⚠ ลงบัญชีไม่สำเร็จ: {postState.err} <button className="tbtn ghost" onClick={retryPost}>ลองอีกครั้ง</button></>
+            ) : postState.st === "wait" || postState.st === "saving" ? (
+              <>กำลังลงบัญชี…</>
+            ) : postState.st === "ok" ? (
+              <>✓ ลงบัญชีแล้ว{postState.at ? ` ${String(postState.at.getHours()).padStart(2, "0")}:${String(postState.at.getMinutes()).padStart(2, "0")}` : ""} · {journals.length} ใบสำคัญ</>
+            ) : journals.length === 0 ? (
+              <>ยังไม่มีรายการ — ใส่ยอดแล้วระบบลงบัญชีให้เอง</>
+            ) : (
+              <>ระบบลงบัญชีให้อัตโนมัติเมื่อแก้ข้อมูล</>
+            )}
+            <button className="tbtn ghost" style={{ marginLeft: "auto" }} onClick={() => setShowCopy((v) => !v)}>
+              {showCopy ? "ซ่อนสรุป" : "สรุปส่งนักบัญชี"}</button>
+          </div>
 
-          {closed && (
+          {showCopy && (
             <div className="savebox">
-              <h4>✓ ปิดยอด {thDate(date)} แล้ว — {active.length} รายการ · {journals.length} ใบสำคัญ</h4>
-              <p className="ok2">✓ บันทึกขึ้นฐานข้อมูลกลางแล้ว — คัดลอกด้านล่างไว้ส่งนักบัญชี หรือเก็บใน Excel ก็ได้</p>
+              <h4>สรุป {thDate(date)} — {active.length} รายการ · {journals.length} ใบสำคัญ</h4>
+              <p className="ok2">คัดลอกด้านล่างไว้ส่งนักบัญชี หรือเก็บใน Excel ก็ได้</p>
               <textarea ref={taRef} readOnly value={summary} onFocus={(e) => e.target.select()} />
               <div className="row2">
                 <button onClick={doCopy}>{copied ? "✓ คัดลอกแล้ว" : "คัดลอกข้อมูล"}</button>
-                <button className="ghost" onClick={() => setClosed(false)}>ปิด</button>
+                <button className="ghost" onClick={() => setShowCopy(false)}>ปิด</button>
               </div>
             </div>
           )}
