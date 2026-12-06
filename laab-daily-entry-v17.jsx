@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { supabase, ENTITY } from "./supabaseClient.js";
 import SiteNav, { initialDate } from "./shared/site-nav.jsx";
+import SearchBox from "./shared/search-box.jsx";
 import { FONT } from "./shared/tokens.js";   // ชุดสีกลาง (บอสหนึ่งเลือก 1ก 13 พ.ย. 16:59)
 
 /* หน้านี้ใช้ได้ 2 ร้าน (13 พ.ย. 2569 บอสหนึ่งเลือก ก): ร้านลาบ LS (หน้าแรก) · ร้านก๋วยเตี๋ยว NS (ns/) — ENTITY มาจาก window.LAAB_ENTITY
@@ -3874,8 +3875,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
             <div className="toolbar">
               <button className="tbtn" onClick={resetRates}>คืนราคาครั้งก่อน</button>
               <button className="tbtn ghost" onClick={clearQty}>ล้างจำนวน</button>
-              <input className="search" placeholder="หาของ… พิมพ์ 2-3 ตัวอักษร"
-                value={q} onChange={(e) => setQ(e.target.value)} />
+              <SearchBox inputClassName="search" placeholder="หาของ… พิมพ์ 2-3 ตัวอักษร"
+                value={q} onChange={setQ} style={{ flex: "1 1 150px" }} />
             </div>
 
             {resetNote && <div className="alertbar info">{resetNote}</div>}

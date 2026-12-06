@@ -5,6 +5,7 @@ import "../shared/tokens.js";
 // ลงบัญชีอัตโนมัติที่ฐานข้อมูล (trigger wh_after_change → ใบบัญชี wh_purchase / wh_pay / wh_draw ผูก source_id)
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
 import SiteNav, { initialDate, initialParam } from "../shared/site-nav.jsx";
+import SearchBox from "../shared/search-box.jsx";
 import React, { useEffect, useMemo, useState, useCallback, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
@@ -394,7 +395,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
       <div className="qtools">
         <button className="ghost sm" onClick={restore}>คืนราคาครั้งก่อน</button>
         <button className="ghost sm lt" onClick={clearAll}>ล้างจำนวน</button>
-        <input placeholder="หาของ... พิมพ์ 2-3 ตัวอักษร" value={q} onChange={(e) => setQ(e.target.value)} />
+        <SearchBox placeholder="หาของ... พิมพ์ 2-3 ตัวอักษร" value={q} onChange={setQ} style={{ flex: "1 1 180px" }} />
         <button className="sm" onClick={newBill} style={{ whiteSpace: "nowrap" }}>+ ลงบิล</button>
       </div>
       <div className="qmode" role="group" aria-label="การจัดเรียง">
@@ -1603,7 +1604,7 @@ function ItemsTab({ data, reload, setMsg }) {
       <CatManager data={data} reload={reload} setMsg={setMsg} />
       <div className="card">
         <div className="bar"><h2 style={{ margin: 0 }}>สินค้า ({data.items.length})</h2>
-          <input placeholder="ค้นหา" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginLeft: "auto", width: "10em" }} /></div>
+          <SearchBox placeholder="ค้นหา" value={q} onChange={setQ} style={{ marginLeft: "auto", width: "12em" }} /></div>
         <div className="scroll"><table className="grid">
           <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>นับสิ้นเดือน</th><th>ใช้อยู่</th><th></th></tr></thead>
           <tbody>{list.map((it) => (
