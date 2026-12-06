@@ -45,7 +45,7 @@ const chk = ({ data, error }) => { if (error) throw error; return data; };
 async function loadDay(date) {
   const [items, saleItems, rawMoves, counts, prevCounts, sales, cash, expItems, purchases, profiles, ftBills, ftProducts, whEntries, directBuys] = await Promise.all([
     supabase.from("inv_items").select("*").order("sort_order").then(chk),
-    supabase.from("inv_sale_items").select("*").in("entity", ["GBS", "GBK"]).order("sort_order").then(chk),
+    supabase.from("inv_sale_items").select("*").in("entity", ["GBS", "GBK"]).order("sort_order").order("id").then(chk),
     supabase.from("inv_moves").select("*, ft_sales(is_voided)").eq("move_date", date).order("created_at").then(chk),
     supabase.from("inv_counts").select("*").eq("count_date", date).eq("kind", "close").then(chk),
     supabase.from("inv_counts").select("*").lt("count_date", date).eq("kind", "close").in("location", ["gbs", "gbk"])
@@ -727,6 +727,19 @@ function ProductsTab({ day, ent, reload, setMsg }) {
     const e = edit[s.id]; if (!e) return;
     try { chk(await supabase.from("inv_sale_items").update({ price: e.price === undefined ? s.price : A(e.price), var_cost: e.vc === undefined ? s.var_cost : A(e.vc) }).eq("id", s.id)); setMsg("บันทึกราคาแล้ว"); await reload(); } catch (x) { setMsg(x.message); }
   };
+  /* จัดลำดับ ▲▼ แยกซัน/เกด (บอสหนึ่ง "แก้เลย" 6 ธ.ค. 2569 22:08) — สลับแล้วให้เลขใหม่ทั้งร้าน 10, 20, 30… บันทึกทันที */
+  const [moving, setMoving] = useState(false);
+  const move = async (i, dir) => {
+    const j = i + dir; if (moving || j < 0 || j >= list.length) return;
+    const arr = list.map((x) => x.s); [arr[i], arr[j]] = [arr[j], arr[i]];
+    setMoving(true);
+    try {
+      const ups = arr.map((x, k) => [x, (k + 1) * 10]).filter(([x, n]) => A(x.sort_order) !== n);
+      await Promise.all(ups.map(([x, n]) => supabase.from("inv_sale_items").update({ sort_order: n }).eq("id", x.id).then(chk)));
+      await reload();
+    } catch (x) { setMsg(x.message); }
+    setMoving(false);
+  };
   const toggle = async (s) => { try { chk(await supabase.from("inv_sale_items").update({ is_active: !s.is_active }).eq("id", s.id)); await reload(); } catch (x) { setMsg(x.message); } };
   const remove = async (s, it) => {
     const { count: c1 } = await supabase.from("inv_moves").select("id", { count: "exact", head: true }).eq("item_id", s.item_id);
@@ -741,7 +754,8 @@ function ProductsTab({ day, ent, reload, setMsg }) {
       let it = day.items.find((i) => i.name === name);
       if (!it) it = chk(await supabase.from("inv_items").insert({ name, unit: nw.unit || "ชิ้น", tier: 1, category: "ของขายอื่น", is_produced: false, carries_over: nw.carry, sort_order: 100 }).select().single());
       const ents = nw.both ? ["GBS", "GBK"] : [ent];
-      chk(await supabase.from("inv_sale_items").upsert(ents.map((e) => ({ entity: e, item_id: it.id, price: A(nw.price), is_active: true, sort_order: 100 })), { onConflict: "entity,item_id" }));
+      const last = (e) => Math.max(100, ...day.saleItems.filter((x) => x.entity === e).map((x) => A(x.sort_order))) + 10;   // ต่อท้ายสุด
+      chk(await supabase.from("inv_sale_items").upsert(ents.map((e) => ({ entity: e, item_id: it.id, price: A(nw.price), is_active: true, sort_order: last(e) })), { onConflict: "entity,item_id" }));
       setNw({ name: "", unit: "ชิ้น", price: "", carry: true, both: true }); setMsg("เพิ่มสินค้าแล้ว"); await reload();
     } catch (x) { setMsg(x.message); }
   };
@@ -749,16 +763,19 @@ function ProductsTab({ day, ent, reload, setMsg }) {
     <>
       <div className="card">
         <h2>สินค้าและราคา {SHOPS[ent].name}</h2>
-        <div className="scroll"><table className="grid"><thead><tr><th>สินค้า</th><th>ราคา</th><th>ค่าผันแปร/หน่วย</th><th></th></tr></thead><tbody>
-          {list.map(({ s, it }) => (
-            <tr key={s.id} className={s.is_active ? "" : "muted"}><td className="nw">{it.name} <span className="small muted">/{it.unit}</span>{!s.is_active && <span className="tag">เลิกขาย</span>}</td>
+        <div className="scroll"><table className="grid"><thead><tr><th>ลำดับ</th><th>สินค้า</th><th>ราคา</th><th>ค่าผันแปร/หน่วย</th><th></th></tr></thead><tbody>
+          {list.map(({ s, it }, i) => (
+            <tr key={s.id} className={s.is_active ? "" : "muted"}>
+              <td className="nw"><button className="ord" aria-label="เลื่อนขึ้น" disabled={moving || i === 0} onClick={() => move(i, -1)}>▲</button>
+                <button className="ord" aria-label="เลื่อนลง" disabled={moving || i === list.length - 1} onClick={() => move(i, 1)}>▼</button></td>
+              <td className="nw">{it.name} <span className="small muted">/{it.unit}</span>{!s.is_active && <span className="tag">เลิกขาย</span>}</td>
               <td className="r"><Num value={edit[s.id]?.price ?? String(A(s.price))} onChange={(v) => setEdit({ ...edit, [s.id]: { ...edit[s.id], price: v } })} w="5em" /></td>
               <td className="r"><Num value={edit[s.id]?.vc ?? String(A(s.var_cost))} onChange={(v) => setEdit({ ...edit, [s.id]: { ...edit[s.id], vc: v } })} w="5em" /></td>
               <td className="nw">{edit[s.id] && <button className="link" onClick={() => saveRow(s)}>บันทึก</button>}
                 <button className="link" onClick={() => toggle(s)}>{s.is_active ? "เลิกขาย" : "ขายต่อ"}</button>
                 <button className="link red" onClick={() => remove(s, it)}>ลบ</button></td></tr>
           ))}</tbody></table></div>
-        <p className="muted small">ค่าผันแปร = น้ำจิ้ม + ไม้เสียบ + ถุงใส่ของ ต่อหน่วยที่ขาย (ไม้ปิ้งตั้งไว้ 1.02 = 0.89 + 0.08 + 0.05)</p>
+        <p className="muted small">กด ▲ ▼ เพื่อจัดลำดับสินค้าของร้าน{SHOPS[ent].name} (ใช้กับทุกแท็บ บันทึกทันที) · ค่าผันแปร = น้ำจิ้ม + ไม้เสียบ + ถุงใส่ของ ต่อหน่วยที่ขาย (ไม้ปิ้งตั้งไว้ 1.02 = 0.89 + 0.08 + 0.05)</p>
       </div>
       <div className="card">
         <h2>เพิ่มสินค้าซื้อมาขายต่อ</h2>
