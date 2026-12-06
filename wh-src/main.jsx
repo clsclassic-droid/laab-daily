@@ -836,7 +836,8 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
       <td className="nw">{left > 0.004 && <button className="link" onClick={() => startBill(x)}>ใส่สินค้า</button>}
         <button className="link" onClick={() => edit(x)}>แก้</button><button className="link red" onClick={() => del(x)}>ลบ</button></td>
     </tr>);
-  if (!b && !open.length && !doneToday.length) return null;   // ไม่มีบิล = ไม่ต้องมีกล่อง
+  // 6 ธ.ค. 2569 บอสหนึ่ง: บิลที่ใส่ของครบแล้วไม่ต้องแสดง (ของอยู่ในรายการซื้อของข้างล่างแล้ว · บิลเป็นแค่ตัวช่วยจำ ไม่ลงบัญชี)
+  if (!b && !open.length) return null;   // ไม่มีบิลค้าง = ไม่ต้องมีกล่อง
   return (
     <div className="card" ref={boxRef}>
       <div className="bar" style={{ margin: 0, flexWrap: "nowrap" }}><span>บิลรอใส่รายละเอียด {open.length ? <span className="tag">{open.length} บิล</span> : null}</span></div>
@@ -891,10 +892,10 @@ function BillCard({ data, reload, setMsg, startBill, activeId, newReq }) {
         {err && <p className="red">{err}</p>}
         <div className="row"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : b.id ? "บันทึกที่แก้" : "บันทึกบิล"}</button><button className="ghost" onClick={() => setB(null)}>ยกเลิก</button></div>
       </div>}
-      {!open.length && !doneToday.length ? null : (
+      {!open.length ? null : (
         <div className="scroll"><table className="grid">
           <thead><tr><th>วันที่</th><th>ร้านที่ซื้อ</th><th>ยอดบิล</th><th>ยังขาด</th><th></th></tr></thead>
-          <tbody>{open.map((r) => <Row key={r.x.id} {...r} />)}{doneToday.map((r) => <Row key={r.x.id} {...r} />)}</tbody>
+          <tbody>{open.map((r) => <Row key={r.x.id} {...r} />)}</tbody>
         </table></div>)}
     </div>
   );
