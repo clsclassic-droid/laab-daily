@@ -522,7 +522,11 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
       let itemId = known?.id;
       if (!itemId) {
         itemId = chk(await supabase.from("inv_items").insert({ name, unit: packOK ? inner : f.unit.trim(), category: f.cat, tier: f.tier2 ? 2 : 1,
-          buy_unit: packOK ? pkUnit : null, pack_qty: packOK ? pkQty : null })
+          buy_unit: packOK ? pkUnit : null, pack_qty: packOK ? pkQty : null,
+          /* 6 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": จำค่าที่เลือกตอนซื้อครั้งแรกเป็นค่าปกติของสินค้า (คชจ.ของ / จ่ายจาก / ร้านที่ซื้อ)
+             เดิมไม่ใส่ → def_for_loc = main ของไปอยู่กลุ่ม "ใช้หลายร้าน" */
+          def_for_loc: f.forLoc || "main",
+          ...(f.paidFrom && f.paidFrom !== IC ? { def_paid_from: f.paidFrom, def_paid_entity: noEnt(f.paidFrom) ? null : (f.paidEnt || null), def_vendor_name: f.vendor.trim() || null } : {}) })
           .select("id").single()).id;
       }
       const moveTo = f.id && !f.billId && f.date && /^\d{4}-\d{2}-\d{2}$/.test(f.date) ? f.date : null;   // แก้วันที่ซื้อ (เฉพาะรายการเดี่ยวที่ไม่อยู่ในบิล)
