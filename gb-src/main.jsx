@@ -510,8 +510,14 @@ function SellTab({ day, ent, reload, setMsg }) {
     if (neg && !confirm("มีสินค้าที่ขายได้ติดลบ (ของเหลือมากกว่าที่รับมา) ยังจะปิดยอดไหม?")) return;
     setBusy(true);
     try {
+      // 7 ธ.ค. 2569: แถวที่เลือก "ส่งไป" ค้างไว้แต่ยังไม่ได้กดปุ่มย้าย → ย้ายให้ก่อนปิดยอด (ไม่งั้นของเหลือยกไปเป็นต้นงวดพรุ่งนี้)
+      const moved = new Set();
+      if (toMove.length) {
+        try { (await doMoveLeft()).forEach((id) => moved.add(String(id))); }
+        catch (e) { setMsg("ย้ายของที่เหลือไม่ได้ ยังไม่ปิดยอด: " + e.message); setBusy(false); return; }
+      }
       chk(await supabase.from("inv_counts").delete().eq("count_date", day.date).eq("location", loc).eq("kind", "close"));
-      const counts = sell.rows.filter((r) => r.leftStr !== "").map((r) => ({ count_date: day.date, location: loc, item_id: r.s.item_id, qty: r.left, kind: "close" }));
+      const counts = sell.rows.filter((r) => r.leftStr !== "" || moved.has(String(r.s.item_id))).map((r) => ({ count_date: day.date, location: loc, item_id: r.s.item_id, qty: moved.has(String(r.s.item_id)) ? 0 : r.left, kind: "close" }));
       if (counts.length) chk(await supabase.from("inv_counts").insert(counts));
       chk(await supabase.from("daily_sales").delete().eq("entity", ent).eq("sale_date", day.date));
       const sales = [{ entity: ent, sale_date: day.date, channel: "cash", amount: cashSales }];
@@ -534,24 +540,30 @@ function SellTab({ day, ent, reload, setMsg }) {
   // ปุ่ม "ย้ายของที่เหลือ": ของที่เหลือแต่ละแถวส่งไปตามที่เลือก แล้วช่องเหลือกลับเป็น 0
   const DEST = [["", "เก็บไว้ที่ร้าน"], [ent === "GBS" ? "gbk" : "gbs", ent === "GBS" ? "เกด" : "ซัน"], ["factory", "โรงงาน"], ["ns", "ร้านก๋วยเตี๋ยว"]];
   const toMove = sell.rows.filter((r) => r.left > 0 && dest[r.s.item_id]);
-  const moveLeft = async () => {
-    if (!toMove.length) return setMsg("ยังไม่ได้เลือกว่าของที่เหลือจะส่งไปไหน");
+  // ย้ายของตามช่อง "ส่งไป" · คืนรายการ item_id ที่ย้ายสำเร็จ (ย้ายได้บางส่วนแล้วพลาด → throw พร้อมแก้ช่องเหลือแถวที่ย้ายแล้ว)
+  const doMoveLeft = async () => {
     const byTo = {};
     for (const r of toMove) (byTo[dest[r.s.item_id]] ||= {})[r.s.item_id] = r.left;
-    const txt = Object.entries(byTo).map(([t, q]) => `→ ${LOC_NAME[t]}: ` + toMove.filter((r) => q[r.s.item_id]).map((r) => `${r.it.name} ${fmt(r.left)}`).join(", ")).join("\n");
-    if (!confirm(`ย้ายของที่เหลือของ${SHOPS[ent].name}\n${txt}`)) return;
-    setBusy(true);
     const done = [];
-    try {
-      for (const [t, q] of Object.entries(byTo)) { await recordMoves(day, day.items, loc, t, q, "ของเหลือตอนปิดร้าน"); done.push(...Object.keys(q)); }
-      setMsg("ย้ายของที่เหลือแล้ว");
-    } catch (e) { setMsg((done.length ? "ย้ายได้บางส่วน · " : "") + "ย้ายไม่ได้: " + e.message); }
-    // แถวที่ย้ายสำเร็จ → ช่องเหลือเป็น 0 (ไม่ให้หักซ้ำ)
+    let err = null;
+    try { for (const [t, q] of Object.entries(byTo)) { await recordMoves(day, day.items, loc, t, q, "ของเหลือตอนปิดร้าน"); done.push(...Object.keys(q)); } }
+    catch (e) { err = new Error((done.length ? "ย้ายได้บางส่วน · " : "") + e.message); }
+    // แถวที่ย้ายสำเร็จ → ช่องเหลือเป็น 0 (ไม่ให้หักซ้ำ · บันทึกนับเป็น 0 ต้นงวดพรุ่งนี้จะได้เป็น 0)
     if (done.length) {
       const l = { ...left }, d = { ...dest };
-      for (const id of done) { l[id] = ""; delete d[id]; }
-      await reload(); setLeft(l); setDest(d);
+      for (const id of done) { l[id] = "0"; delete d[id]; }
+      setLeft(l); setDest(d);
     }
+    if (err) throw err;
+    return done;
+  };
+  const moveLeft = async () => {
+    if (!toMove.length) return setMsg("ยังไม่ได้เลือกว่าของที่เหลือจะส่งไปไหน");
+    const txt = [...new Set(toMove.map((r) => dest[r.s.item_id]))].map((t) => `→ ${LOC_NAME[t]}: ` + toMove.filter((r) => dest[r.s.item_id] === t).map((r) => `${r.it.name} ${fmt(r.left)}`).join(", ")).join("\n");
+    if (!confirm(`ย้ายของที่เหลือของ${SHOPS[ent].name}\n${txt}`)) return;
+    setBusy(true);
+    try { await doMoveLeft(); setMsg("ย้ายของที่เหลือแล้ว"); } catch (e) { setMsg("ย้ายไม่ได้: " + e.message); }
+    await reload();
     setBusy(false);
   };
   const closed = cc?.is_closed;
@@ -585,7 +597,7 @@ function SellTab({ day, ent, reload, setMsg }) {
           {variance != null && <tr><td>{variance < 0 ? "เงินขาด" : variance > 0 ? "เงินเกิน" : "ตรงพอดี"}</td><td className={"r b " + (variance < 0 ? "red" : "green")}>{fmt(variance)}</td></tr>}
         </tbody></table>
         {closed ? <button className="ghost" onClick={reopen}>ปลดล็อก</button>
-          : <p className="muted small">{busy ? "กำลังปิดยอด…" : "กรอก \"เงินสดที่นับได้\" แล้วแตะที่อื่น = ปิดยอดและล็อกวันนี้ — นับของเหลือ/ย้ายของให้เสร็จก่อน"}</p>}
+          : <p className="muted small">{busy ? "กำลังปิดยอด…" : "กรอก \"เงินสดที่นับได้\" แล้วแตะที่อื่น = ปิดยอดและล็อกวันนี้ — นับของเหลือให้เสร็จก่อน · แถวที่เลือก \"ส่งไป\" ไว้ ระบบย้ายให้ตอนปิดยอด"}</p>}
       </div>
     </>
   );
