@@ -696,3 +696,21 @@ header{padding-top:8px;padding-bottom:8px}
 .sbox>input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;display:none}
 .sbox>.sbox-x{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:38px;height:38px;min-height:0;padding:0;margin:0;border:0;border-radius:50%;background:transparent;color:#64748b;font-size:18px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center}
 .sbox>.sbox-x:active{background:#e2e8f0}
+
+/* 6 ธ.ค. 69 (17:07): ช่อง ค่าส่ง/จ่าย/หมายเหตุ ในแถบข้างบน ไม่มีกรอบ เส้นประใต้ช่อง (แบบช่องจำนวนในตาราง) · ✕ อยู่บรรทัดเดียวกัน ชิดขวา 44px
+   มือถือ (≤700px): หมายเหตุลงบรรทัดสอง เต็มความกว้าง ✕ อยู่ท้ายบรรทัดแรก */
+.sale-workspace .mx-sub-out{flex-wrap:nowrap;gap:6px 10px}
+.sale-workspace .mx-sub-out input:not([type=checkbox]){border:0;border-bottom:1.5px dashed #b9a98f;border-radius:0;background:transparent;box-shadow:none;height:40px;min-height:40px;padding:2px 4px}
+.sale-workspace .mx-sub-out input:focus{outline:none;border-bottom:2px solid #9f2d2d;background:#fff}
+.sale-workspace .mx-sub-out input:disabled{border-bottom-color:#e5dccd;color:#94a3b8}
+.sale-workspace .mx-sub-out input:disabled::placeholder{color:#b8b0a3}
+.sale-workspace .mx-sub-out .mx-note{flex:1 1 6em;min-width:5em;order:10}
+.sale-workspace .mx-sub-out .mx-remove{order:11;flex:0 0 44px;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;margin-left:auto}
+.sale-workspace .mx-sub-out .mx-status{order:12}
+.sale-workspace .mx-sub-out .mx-sub-tag{max-width:10em}
+@media (max-width:700px){
+ .sale-workspace .mx-sub-out{flex-wrap:wrap}
+ .sale-workspace .mx-sub-out .mx-remove{order:5;margin-left:auto}
+ .sale-workspace .mx-sub-out .mx-note{order:10;flex:1 1 100%}
+ .sale-workspace .mx-sub-out .mx-sub-tag{max-width:7em}
+}
