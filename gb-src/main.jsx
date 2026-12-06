@@ -143,7 +143,7 @@ function computeSell(day, ent, leftDraft) {
   const usedIds = new Set([...day.moves.filter((m) => m.from_loc === loc || m.to_loc === loc), ...(day.directIn || []).filter((m) => m.to_loc === loc)].map((m) => m.item_id));
   const rows = day.saleItems.filter((s) => s.entity === ent && (s.is_active || usedIds.has(s.item_id))).map((s) => {
     const it = itemById[s.item_id] || {};
-    const open = it.carries_over ? (day.prev[loc + "|" + s.item_id] || 0) : 0;
+    const open = day.prev[loc + "|" + s.item_id] || 0; // ยกยอดทุกสินค้า: ของที่กดย้ายแล้วช่องเหลือเป็น 0 · เหลือค้าง = เก็บไว้ที่ร้าน
     const inn = [...day.moves, ...(day.directIn || [])].filter((m) => m.item_id === s.item_id && m.to_loc === loc).reduce((t, m) => t + A(m.qty), 0);
     const out = day.moves.filter((m) => m.item_id === s.item_id && m.from_loc === loc).reduce((t, m) => t + A(m.qty), 0);
     const saved = day.counts.find((c) => c.location === loc && c.item_id === s.item_id);
@@ -569,7 +569,7 @@ function SellTab({ day, ent, reload, setMsg }) {
           ))}</tbody>
           <tfoot><tr><td colSpan={closed ? 7 : 8}>รวมยอดขาย</td><td className="r b">{fmt(sell.total)}</td></tr></tfoot></table></div>
         {!closed && toMove.length > 0 && <button disabled={busy} onClick={moveLeft}>ย้ายของที่เหลือ ({toMove.length} รายการ)</button>}
-        <p className="muted small">ขายได้ = ต้นงวด + รับเข้า − ส่งออก − เหลือ · ใส่ "เหลือ" แล้วเลือก "ส่งไป" ต่อท้ายแถว → กดปุ่มย้ายของที่เหลือ ระบบลงเมนูย้ายของให้และเปลี่ยนช่องเหลือเป็น 0 เอง · "เก็บไว้ที่ร้าน" = ไม่ย้าย (น้ำจิ้มที่เหลือยกไปเป็นต้นงวดพรุ่งนี้) · ของอย่างเดียวกันแบ่งไปสองที่ ให้ลงที่เมนูย้ายของ</p>
+        <p className="muted small">ขายได้ = ต้นงวด + รับเข้า − ส่งออก − เหลือ · ใส่ "เหลือ" แล้วเลือก "ส่งไป" ต่อท้ายแถว → กดปุ่มย้ายของที่เหลือ ระบบลงเมนูย้ายของให้และเปลี่ยนช่องเหลือเป็น 0 เอง · "เก็บไว้ที่ร้าน" = ไม่ย้าย ของที่เหลือยกไปเป็นต้นงวดพรุ่งนี้ · ของอย่างเดียวกันแบ่งไปสองที่ ให้ลงที่เมนูย้ายของ</p>
       </div>
       <div className="card">
         <h2>รับเงิน และปิดลิ้นชัก</h2>
@@ -845,7 +845,7 @@ function ProductsTab({ day, ent, reload, setMsg }) {
   const list = day.saleItems.filter((s) => s.entity === ent).map((s) => ({ s, it: day.items.find((i) => i.id === s.item_id) || {} }));
   const [edit, setEdit] = useState({});
   useEffect(() => setEdit({}), [day, ent]);
-  const [nw, setNw] = useState({ name: "", unit: "ชิ้น", price: "", carry: true, both: true });
+  const [nw, setNw] = useState({ name: "", unit: "ชิ้น", price: "", both: true });
   const saveRow = async (s) => {
     const e = edit[s.id]; if (!e) return;
     try { chk(await supabase.from("inv_sale_items").update({ price: e.price === undefined ? s.price : A(e.price), var_cost: e.vc === undefined ? s.var_cost : A(e.vc) }).eq("id", s.id)); setMsg("บันทึกราคาแล้ว"); await reload(); } catch (x) { setMsg(x.message); }
@@ -875,11 +875,11 @@ function ProductsTab({ day, ent, reload, setMsg }) {
     const name = nw.name.trim(); if (!name) return setMsg("ใส่ชื่อสินค้า");
     try {
       let it = day.items.find((i) => i.name === name);
-      if (!it) it = chk(await supabase.from("inv_items").insert({ name, unit: nw.unit || "ชิ้น", tier: 1, category: "ของขายอื่น", is_produced: false, carries_over: nw.carry, sort_order: 100 }).select().single());
+      if (!it) it = chk(await supabase.from("inv_items").insert({ name, unit: nw.unit || "ชิ้น", tier: 1, category: "ของขายอื่น", is_produced: false, carries_over: true, sort_order: 100 }).select().single());
       const ents = nw.both ? ["GBS", "GBK"] : [ent];
       const last = (e) => Math.max(100, ...day.saleItems.filter((x) => x.entity === e).map((x) => A(x.sort_order))) + 10;   // ต่อท้ายสุด
       chk(await supabase.from("inv_sale_items").upsert(ents.map((e) => ({ entity: e, item_id: it.id, price: A(nw.price), is_active: true, sort_order: last(e) })), { onConflict: "entity,item_id" }));
-      setNw({ name: "", unit: "ชิ้น", price: "", carry: true, both: true }); setMsg("เพิ่มสินค้าแล้ว"); await reload();
+      setNw({ name: "", unit: "ชิ้น", price: "", both: true }); setMsg("เพิ่มสินค้าแล้ว"); await reload();
     } catch (x) { setMsg(x.message); }
   };
   return (
@@ -907,7 +907,6 @@ function ProductsTab({ day, ent, reload, setMsg }) {
           <label>หน่วย<input value={nw.unit} onChange={(e) => setNw({ ...nw, unit: e.target.value })} style={{ width: "5em" }} /></label>
           <label>ราคาขาย<Num value={nw.price} onChange={(v) => setNw({ ...nw, price: v })} w="6em" /></label>
         </div>
-        <label className="chk"><input type="checkbox" checked={nw.carry} onChange={(e) => setNw({ ...nw, carry: e.target.checked })} /> ของเหลือเก็บไว้ขายวันถัดไป</label>
         <label className="chk"><input type="checkbox" checked={nw.both} onChange={(e) => setNw({ ...nw, both: e.target.checked })} /> ขายทั้งซันและเกด</label>
         <button onClick={add}>เพิ่มสินค้า</button>
       </div>
