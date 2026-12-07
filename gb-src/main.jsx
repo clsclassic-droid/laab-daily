@@ -10,10 +10,13 @@ import { supabase } from "../supabaseClient.js";
 const SHOPS = { GBS: { name: "ซัน", loc: "gbs", bank: false }, GBK: { name: "เกด", loc: "gbk", bank: true } };
 const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay"];
 const WH_LINK = "../wh/"; // หน้าซื้อของ/คลังกลาง
-const LOC_NAME = { factory: "โรงงาน", gbs: "ซัน", gbk: "เกด", main: "คลังหลัก", ns: "ร้านก๋วยเตี๋ยว", ls: "ร้านลาบ" };
-const MOVE_LOCS = ["factory", "gbs", "gbk", "ns"]; // ร้านก๋วยเตี๋ยว = ย้ายไปเก็บไว้เฉยๆ ไม่มีเงิน
+const LOC_NAME = { factory: "โรงงาน", gbs: "ซัน", gbk: "เกด", main: "คลังหลัก", ns: "ร้านก๋วยเตี๋ยว", ls: "ร้านลาบ", s1: "ส.1" };
+const MOVE_LOCS = ["factory", "gbs", "gbk", "ns", "s1"]; // ร้านก๋วยเตี๋ยว = ย้ายไปเก็บไว้เฉยๆ · ส.1 (7 ธ.ค. 2569) = บูธร้านก๋วยเตี๋ยว ขาย/ใช้จริง ของเหลือคืนโรงงานทุกวัน
+// ส.1 กับร้านก๋วยเตี๋ยวเป็นร้านเดียวกัน → ย้ายระหว่างกันไม่ต้องบันทึก · ส.1 ย้ายได้แค่ของที่มีบิลโรงลูกชิ้น (ลูกชิ้นแพ็ค/น้ำจิ้ม)
+const sameShop = (a, b) => (a === "ns" && b === "s1") || (a === "s1" && b === "ns");
 // ชื่อลูกค้าที่หน้าโรงลูกชิ้น ↔ ที่ตั้ง (ร้านก๋วยเตี๋ยว = ลูกค้า "ร้านก๋วยเตี๋ยวดาวเทียม")
-const LOC_CUST = { gbs: "ซัน", gbk: "เกด", ns: "ร้านก๋วยเตี๋ยวดาวเทียม" };
+const LOC_CUST = { gbs: "ซัน", gbk: "เกด", ns: "ร้านก๋วยเตี๋ยวดาวเทียม", s1: "ส.1" };
+const BILL_SFX = { ns: "n", s1: "1" }; // ท้ายรหัสบิลคู่ gbx-<รหัส>-<ท้าย> ของแต่ละฝั่ง (ซัน/เกด = s)
 const CUST_LOC = Object.fromEntries(Object.entries(LOC_CUST).map(([l, c]) => [c, l]));
 const A = (v) => { const n = parseFloat(String(v ?? "").replace(/,/g, "")); return isFinite(n) ? n : 0; };
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -80,17 +83,17 @@ async function loadDay(date) {
   // การย้ายที่ผูกกับบิลโรงลูกชิ้นที่ถูกยกเลิก (เช่น ยอดไม้จากบิลเสียบที่ยกเลิก) ไม่นับ
   const moves = rawMoves.filter((m) => !m.ft_sales?.is_voided);
   const ftUnmapped = [];
-  // บิลคู่ gbx-<รหัส>-s/-n = ซัน/เกด ↔ ร้านก๋วยเตี๋ยว (ฝั่งติดลบ = ต้นทาง ฝั่งบวก = ปลายทาง) รวมเป็นการย้ายเดียว
+  // บิลคู่ gbx-<รหัส>-s/-n/-1 = ซัน/เกด ↔ ร้านก๋วยเตี๋ยว/ส.1 (ฝั่งติดลบ = ต้นทาง ฝั่งบวก = ปลายทาง) รวมเป็นการย้ายเดียว
   const single = [], pairs = {};
   for (const b of ftBills) {
     const loc = CUST_LOC[b.ft_customers.name], lid = String(b.legacy_id || "");
     if (loc === "ns" && !lid.startsWith("gb")) continue; // บิลร้านก๋วยเตี๋ยวที่ลงจากหน้าโรงลูกชิ้น = ร้านใช้จริง ไม่นับที่นี่
     const when = new Date(Number(b.created_order) || Date.parse(b.created_at)).toISOString();
-    const px = lid.match(/^gbx-(.+)-[sn]$/);
+    const px = lid.match(/^gbx-(.+)-[sn1]$/);
     b.ft_sale_items.forEach((li, n) => {
       const q = A(li.qty); if (!q) return;
       const it = items.find((i) => i.ft_product_id === li.product_id);
-      if (!it) { if (loc !== "ns") ftUnmapped.push(b); return; }
+      if (!it) { if (loc !== "ns" && loc !== "s1") ftUnmapped.push(b); return; }
       const x = { b, n, loc, q, it, when, lid };
       if (px) (pairs[px[1] + "|" + it.id] ||= []).push(x); else single.push(x);
     });
@@ -249,6 +252,11 @@ async function recordMoves(day, items, from, to, qty, note = "", amt = "") {
   const use = to === "use"; // ร้านก๋วยเตี๋ยวใช้เอง
   const kind = isNew ? "new" : use ? "use" : to === "factory" ? "return" : from === "factory" ? "draw" : "transfer";
   if (use && from !== "ns") throw new Error("\"ใช้เอง\" ใช้ได้กับร้านก๋วยเตี๋ยวเท่านั้น");
+  if (sameShop(from, to)) throw new Error("ส.1 กับร้านก๋วยเตี๋ยวเป็นร้านเดียวกัน ย้ายกันไม่ต้องบันทึก");
+  if (from === "s1" || to === "s1") {
+    const bad = items.filter((i) => A(qty[i.id]) > 0 && !i.ft_product_id);
+    if (bad.length) throw new Error("ส.1 ย้ายได้แค่ลูกชิ้นแพ็คกับน้ำจิ้ม (" + bad.map((i) => i.name).join(", ") + ")");
+  }
   const rows = items.filter((i) => A(qty[i.id]) > 0).map((i) => ({
     move_date: day.date, item_id: i.id, qty: A(qty[i.id]),
     kind: isNew ? (i.is_produced ? "produce" : "purchase") : kind,
@@ -259,7 +267,7 @@ async function recordMoves(day, items, from, to, qty, note = "", amt = "") {
   if (!isNew && from === to) throw new Error("ต้นทางกับปลายทางต้องไม่ใช่ที่เดียวกัน");
   const itemById = Object.fromEntries(items.map((i) => [i.id, i]));
   // ลูกชิ้นแพ็ค/น้ำจิ้ม: เบิก/คืนโรงงาน และ ซัน/เกด ↔ ร้านก๋วยเตี๋ยว = บิลโรงลูกชิ้น (ข้อมูลจริงที่เดียว)
-  const viaFt = kind === "draw" || kind === "return" || (kind === "transfer" && (from === "ns" || to === "ns"));
+  const viaFt = kind === "draw" || kind === "return" || (kind === "transfer" && ["ns", "s1"].some((l) => from === l || to === l));
   const ftRows = viaFt ? rows.filter((r) => itemById[r.item_id].ft_product_id) : [];
   const invRows = rows.filter((r) => !ftRows.includes(r));
   const stamp = Date.now();
@@ -276,7 +284,7 @@ async function recordMoves(day, items, from, to, qty, note = "", amt = "") {
       // เบิก = บิลบวกให้ปลายทาง · คืน = บิลติดลบของต้นทาง · ย้ายกับร้านก๋วยเตี๋ยว = บิลคู่ (ต้นทางติดลบ ปลายทางบวก)
       const u = crypto.randomUUID();
       const bills = kind === "draw" ? [["gb-" + u, to, 1]] : kind === "return" ? [["gb-" + u, from, -1]]
-        : [[`gbx-${u}-${from === "ns" ? "n" : "s"}`, from, -1], [`gbx-${u}-${to === "ns" ? "n" : "s"}`, to, 1]];
+        : [[`gbx-${u}-${BILL_SFX[from] || "s"}`, from, -1], [`gbx-${u}-${BILL_SFX[to] || "s"}`, to, 1]];
       for (const [id, loc, sign] of bills) {
         const recItems = ftRows.map((r) => line(r, sign));
         if (recItems.some((x) => !x.product)) throw new Error("ไม่พบสินค้าที่หน้าโรงลูกชิ้น");
@@ -297,7 +305,7 @@ async function recordMoves(day, items, from, to, qty, note = "", amt = "") {
    แถว = ที่ (โรงงาน ซัน เกด …) · ตัวลบ = ส่งออก ตัวบวก = รับเข้า (รวมทุกรอบของเส้นทางเดียวกัน)
    สีตัวเลข = ร้านอีกฝั่ง · โรงงานมีตัวเลขแรก = รวมส่งออกทั้งวัน (สีดำ) */
 const STICK_NAMES = ["ลูกชิ้นเนื้อปิ้ง", "ลูกชิ้นหมูปิ้ง"];
-const PLACE_COLOR = { factory: "#C62828", gbs: "#2E7D32", gbk: "#5E35B1", ns: "#1565C0" };
+const PLACE_COLOR = { factory: "#C62828", gbs: "#2E7D32", gbk: "#5E35B1", ns: "#1565C0", s1: "#EF6C00" };
 function StickFlow({ day }) {
   const sticks = STICK_NAMES.map((n) => day.items.find((i) => i.name === n)).filter(Boolean);
   const ids = new Set(sticks.map((i) => i.id));
@@ -323,6 +331,24 @@ function StickFlow({ day }) {
   );
 }
 
+/* ── ส.1 วันนี้ (7 ธ.ค. 2569): ส.1 คืนของเหลือโรงงานทุกวัน → ขายได้ = รับเข้า − คืน/ส่งออก
+   นับบิล ส.1 ทุกใบของวัน (ลงที่หน้าโรงลูกชิ้นเอง + ที่สร้างจากหน้านี้) ── */
+function S1Card({ day, items }) {
+  const mv = day.moves.filter((m) => m.to_loc === "s1" || m.from_loc === "s1");
+  if (!mv.length) return null;
+  const sum = (id, dir) => r2(mv.filter((m) => m.item_id === id && (dir === "in" ? m.to_loc : m.from_loc) === "s1").reduce((t, m) => t + A(m.qty), 0));
+  const rows = items.map((i) => ({ i, inn: sum(i.id, "in"), out: sum(i.id, "out") })).filter((r) => r.inn || r.out);
+  return (
+    <div className="card">
+      <h2>ส.1 วันนี้</h2>
+      <table className="grid"><thead><tr><th>สินค้า</th><th>รับเข้า</th><th>คืน/ส่งออก</th><th>ขายได้</th></tr></thead>
+        <tbody>{rows.map(({ i, inn, out }) => <tr key={i.id}><td className="nw">{i.name}<span className="muted small"> {i.unit}</span></td>
+          <td className="r">{inn ? fmt(inn) : ""}</td><td className="r">{out ? fmt(out) : ""}</td><td className={"r b " + (inn - out < 0 ? "red" : "")}>{fmt(r2(inn - out))}</td></tr>)}</tbody></table>
+      <p className="small muted">ขายได้ = รับเข้า − คืน/ส่งออก (ส.1 คืนของเหลือโรงงานทุกวัน — ถ้ายังไม่ได้ลงคืน ยอดขายจะสูงเกินจริง)</p>
+    </div>
+  );
+}
+
 /* ── เมนูย้ายของ ── */
 function MovesTab({ day, ent, reload, setMsg }) {
   const [from, setFrom] = useState("factory"), [to, setTo] = useState(SHOPS[ent]?.loc || "gbs");
@@ -336,14 +362,16 @@ function MovesTab({ day, ent, reload, setMsg }) {
   const gLocked = (g) => closedLocs(g.m.from_loc, g.m.to_loc);
   const items = day.items.filter((i) => i.is_active && ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category));
   const isNew = from === "new";
-  useEffect(() => { if (to === "use" && from !== "ns") setTo("factory"); }, [from]);
+  useEffect(() => { if ((to === "use" && from !== "ns") || sameShop(from, to)) setTo("factory"); }, [from]);
+  const s1Mode = from === "s1" || to === "s1";
+  const formItems = s1Mode ? items.filter((i) => i.ft_product_id) : items; // ส.1 = ลูกชิ้นแพ็ค/น้ำจิ้ม
   const sameDay = !editG && !isNew && from !== to && day.moves.some((m) => m.from_loc === from && m.to_loc === to);
   const save = async () => {
     const lk = closedLocs(from, to, ...(editG ? [editG.m.from_loc, editG.m.to_loc] : []));
     if (lk.length) return setMsg(lockMsg([...new Set(lk)]));
     setBusy(true);
     try {
-      const ft = await recordMoves(day, items, from, to, qty, note, amt);
+      const ft = await recordMoves(day, formItems, from, to, qty, note, amt);
       if (editG) {   // ลงใหม่สำเร็จแล้ว → ลบรายการเดิม (ถ้าลบไม่ได้ แจ้งให้ลบเอง กันยอดซ้ำ)
         try { await removeGroup(editG); }
         catch (e) { setEditG(null); setQty({}); setAmt(""); setNote(""); await reload(); setMsg(`ลงรายการใหม่แล้ว แต่ลบรายการเดิม (${timeTH(editG.m.created_at)}) ไม่ได้: ${e.message} — กรุณากดลบแถวเดิมเอง`); setBusy(false); return; }
@@ -404,12 +432,12 @@ function MovesTab({ day, ent, reload, setMsg }) {
             <option value="new">เข้าใหม่ (ผลิต/ซื้อเข้า)</option></select></label>
           <span className="arrow">→</span>
           <label>ไป<select value={to} onChange={(e) => setTo(e.target.value)}>
-            {MOVE_LOCS.map((l) => <option key={l} value={l}>{LOC_NAME[l]}</option>)}
+            {MOVE_LOCS.filter((l) => !sameShop(from, l)).map((l) => <option key={l} value={l}>{LOC_NAME[l]}</option>)}
             {from === "ns" && <option value="use">ร้านก๋วยเตี๋ยวใช้เอง</option>}</select></label>
         </div>
         {sameDay && <p className="warn">วันนี้มีรายการ {LOC_NAME[from]} → {LOC_NAME[to]} แล้ว ถ้าเป็นรอบใหม่บันทึกต่อได้เลย (ระวังลงซ้ำ)</p>}
         <table className="grid mvq"><tbody>
-          {items.map((i) => (
+          {formItems.map((i) => (
             <tr key={i.id}><td>{i.name}</td><td className="r"><Num value={qty[i.id] ?? ""} onChange={(v) => setQty({ ...qty, [i.id]: v })} w="6em" /></td><td className="muted">{i.unit}</td></tr>
           ))}
         </tbody></table>
@@ -422,6 +450,7 @@ function MovesTab({ day, ent, reload, setMsg }) {
         {day.ftUnmapped.length > 0 && <p className="warn">บิลโรงลูกชิ้นของซัน/เกดวันนี้มีสินค้าที่ไม่มีในลูกชิ้นปิ้ง (เช่น เนื้อเอ็น) ไม่ได้นับในหน้านี้</p>}
       </div>
       <StickFlow day={day} />
+      <S1Card day={day} items={items.filter((i) => i.ft_product_id)} />
       <div className="card">
         <h2>รายการวันนี้</h2>
         {!groups.length && <p className="muted">ยังไม่มี</p>}
@@ -555,7 +584,7 @@ function SellTab({ day, ent, reload, setMsg }) {
     } catch (e) { setMsg(e.message); }
   };
   // ปุ่ม "ย้ายของที่เหลือ": ของที่เหลือแต่ละแถวส่งไปตามที่เลือก แล้วช่องเหลือกลับเป็น 0
-  const DEST = [["", "เก็บไว้ที่ร้าน"], [ent === "GBS" ? "gbk" : "gbs", ent === "GBS" ? "เกด" : "ซัน"], ["factory", "โรงงาน"], ["ns", "ร้านก๋วยเตี๋ยว"]];
+  const DEST = [["", "เก็บไว้ที่ร้าน"], [ent === "GBS" ? "gbk" : "gbs", ent === "GBS" ? "เกด" : "ซัน"], ["factory", "โรงงาน"], ["ns", "ร้านก๋วยเตี๋ยว"], ["s1", "ส.1"]];
   const toMove = sell.rows.filter((r) => r.left > 0 && dest[r.s.item_id]);
   // ย้ายของตามช่อง "ส่งไป" · คืนรายการ item_id ที่ย้ายสำเร็จ (ย้ายได้บางส่วนแล้วพลาด → throw พร้อมแก้ช่องเหลือแถวที่ย้ายแล้ว)
   const doMoveLeft = async () => {
@@ -594,7 +623,7 @@ function SellTab({ day, ent, reload, setMsg }) {
               <td className="r">{r.open ? fmt(r.open) : ""}</td><td className="r">{r.inn ? fmt(r.inn) : ""}</td><td className="r">{r.out ? fmt(r.out) : ""}</td>
               <td className="r cnt">{closed ? fmt(r.left) : <Num value={r.leftStr} ph="0" w="5em" onChange={(v) => setLeft({ ...left, [r.s.item_id]: v })} />}</td>
               {!closed && <td>{r.left > 0 && <select className="dest" value={dest[r.s.item_id] || ""} onChange={(e) => setDest({ ...dest, [r.s.item_id]: e.target.value })}>
-                {DEST.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>}</td>}
+                {DEST.filter(([v]) => v !== "s1" || r.it.ft_product_id).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>}</td>}
               <td className={"r b " + (r.sold < 0 ? "red" : "")}>{fmt(r.sold)}</td><td className={"r " + (r.s.price == null ? "red" : "")}>{r.s.price == null ? "ยังไม่ตั้ง" : fmt(A(r.s.price))}</td><td className="r">{fmt(r.amount)}</td></tr>
           ))}</tbody>
           <tfoot><tr><td colSpan={closed ? 7 : 8}>รวมยอดขาย</td><td className="r b">{fmt(sell.total)}</td></tr></tfoot></table></div>
