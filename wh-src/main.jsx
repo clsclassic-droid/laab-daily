@@ -1551,15 +1551,17 @@ function CatManager({ data, reload, setMsg }) {
     const so = Math.max(0, ...data.groups.map((g) => g.sort_order || 0)) + 10;
     chk(await supabase.from("inv_cat_groups").insert({ name: ng.name.trim(), note: ng.note.trim() || null, sort_order: so })); setNg({ name: "", note: "" });
   }, "เพิ่มหัวข้อแล้ว");
+  // 7 ธ.ค. 2569: หัวข้อของบ้าน (home_only) ไม่ลงบัญชีร้าน → ไม่ถามบรรทัดบัญชี ไม่สร้าง/คัดลอกบรรทัดบัญชี
+  const ncHome = !!data.groups.find((g) => String(g.id) === String(nc.group))?.home_only;
   const addCat = () => run(async () => {
     if (!nc.name.trim()) throw new Error("ใส่ชื่อหมวด");
-    if (nc.mode === "like" && !nc.like) throw new Error("เลือกหมวดที่จะลงบัญชีเหมือนกัน");
-    if (nc.mode === "new" && !nc.acc.trim()) throw new Error("ใส่ชื่อบรรทัดบัญชีใหม่");
+    if (!ncHome && nc.mode === "like" && !nc.like) throw new Error("เลือกหมวดที่จะลงบัญชีเหมือนกัน");
+    if (!ncHome && nc.mode === "new" && !nc.acc.trim()) throw new Error("ใส่ชื่อบรรทัดบัญชีใหม่");
     const code = chk(await supabase.rpc("inv_add_category", { p_name: nc.name.trim(), p_group: nc.group || null,
-      p_like: nc.mode === "like" ? nc.like : null, p_acc_name: nc.mode === "new" ? nc.acc.trim() : null, p_food: nc.food }));
+      p_like: !ncHome && nc.mode === "like" ? nc.like : null, p_acc_name: !ncHome && nc.mode === "new" ? nc.acc.trim() : null, p_food: nc.food }));
     setNc({ name: "", group: nc.group, mode: "like", like: "", acc: "", food: true });
     if (code) setMsg(`เพิ่มหมวดแล้ว · สร้างบรรทัดบัญชี ${code} ให้ทุกร้าน`);
-  }, nc.mode === "new" ? null : "เพิ่มหมวดแล้ว");
+  }, nc.mode === "new" && !ncHome ? null : "เพิ่มหมวดแล้ว");
 
   const Arrows = ({ onUp, onDown, first, last }) => (
     <span className="nw"><button className="ghost sm arr" disabled={busy || first} onClick={onUp} aria-label="ย้ายขึ้น">▲</button>
@@ -1627,6 +1629,7 @@ function CatManager({ data, reload, setMsg }) {
         <label>อยู่ในหัวข้อ<select value={nc.group} onChange={(e) => setNc({ ...nc, group: e.target.value })}>
           <option value="">— ไม่มีหัวข้อ —</option>{data.groups.filter((g) => g.is_active).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
       </div>
+      {ncHome ? <p className="small muted" style={{ margin: "8px 0 4px" }}>หมวดของบ้าน ไม่ลงบัญชีร้าน</p> : <>
       <p className="small" style={{ margin: "8px 0 4px" }}>เงินที่ซื้อของในหมวดนี้ ไปรวมที่บรรทัดไหนในรายงานกำไร-ขาดทุน</p>
       <label className="chk"><input type="radio" checked={nc.mode === "like"} onChange={() => setNc({ ...nc, mode: "like" })} /> ใช้บรรทัดเดียวกับหมวด
         <select value={nc.like} disabled={nc.mode !== "like"} onChange={(e) => setNc({ ...nc, like: e.target.value })} style={{ display: "inline-block", margin: "0 0 0 6px" }}>
@@ -1637,6 +1640,7 @@ function CatManager({ data, reload, setMsg }) {
         <label className="chk"><input type="radio" checked={nc.food} onChange={() => setNc({ ...nc, food: true })} /> ต้นทุนวัตถุดิบอาหาร</label>
         <label className="chk"><input type="radio" checked={!nc.food} onChange={() => setNc({ ...nc, food: false })} /> ค่าใช้จ่ายอื่น</label>
         <span className="small muted" style={{ paddingBottom: 10 }}>สร้างให้ทุกร้าน (ร้านลาบ ก๋วยเตี๋ยว โรงลูกชิ้น ซัน เกด)</span></div>}
+      </>}
       <button disabled={busy} onClick={addCat} style={{ marginTop: 8 }}>เพิ่มหมวด</button>
     </div>
   );
