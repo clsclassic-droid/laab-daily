@@ -973,6 +973,34 @@ function ProductsTab({ day, ent, reload, setMsg }) {
   );
 }
 
+/* ── ตัวเตือนวันที่ยังไม่ปิดยอด (7 ธ.ค. 2569): ตั้งแต่ 1 ธ.ค. 2569 ถึงเมื่อวาน · นับเฉพาะวันที่ร้านมีการเคลื่อนไหว
+   (ย้ายของ/บิลโรงลูกชิ้นของร้าน/ยอดขาย/รายจ่าย) แต่ยังไม่ได้กรอกเงินนับ (cash_counts.is_closed) · วันนี้ไม่นับ */
+const PENDING_FROM = "2026-12-01";
+async function loadPending() {
+  const to = addDays(todayTH(), -1);
+  if (to < PENDING_FROM) return [];
+  const GB = Object.keys(SHOPS), locEnt = Object.fromEntries(GB.map((e) => [SHOPS[e].loc, e]));
+  const custs = chk(await supabase.from("ft_customers").select("id,name").in("name", GB.map((e) => SHOPS[e].name)));
+  const custEnt = Object.fromEntries(custs.map((c) => [c.id, GB.find((e) => SHOPS[e].name === c.name)]));
+  const rng = (col) => (q) => q.gte(col, PENDING_FROM).lte(col, to);
+  const [mv, bills, sales, buys, cash] = await Promise.all([
+    fetchAll("inv_moves", "id,move_date,from_loc,to_loc", (q) => rng("move_date")(q).or("from_loc.in.(gbs,gbk),to_loc.in.(gbs,gbk)")),
+    custs.length ? fetchAll("ft_sales", "id,sale_date,customer_id", (q) => rng("sale_date")(q).eq("is_voided", false).in("customer_id", custs.map((c) => c.id))) : [],
+    fetchAll("daily_sales", "id,sale_date,entity", (q) => rng("sale_date")(q).in("entity", GB)),
+    fetchAll("daily_purchases", "id,purchase_date,entity", (q) => rng("purchase_date")(q).in("entity", GB)),
+    fetchAll("cash_counts", "id,count_date,entity,is_closed", (q) => rng("count_date")(q).in("entity", GB)),
+  ]);
+  const act = new Set();
+  for (const m of mv) for (const l of [m.from_loc, m.to_loc]) if (locEnt[l]) act.add(locEnt[l] + "|" + m.move_date);
+  for (const b of bills) if (custEnt[b.customer_id]) act.add(custEnt[b.customer_id] + "|" + b.sale_date);
+  for (const x of sales) act.add(x.entity + "|" + x.sale_date);
+  for (const x of buys) act.add(x.entity + "|" + x.purchase_date);
+  const closed = new Set(cash.filter((c) => c.is_closed).map((c) => c.entity + "|" + c.count_date));
+  return [...act].filter((k) => !closed.has(k)).map((k) => { const [ent, date] = k.split("|"); return { ent, date }; })
+    .sort((a, b) => (a.date + a.ent < b.date + b.ent ? -1 : 1));
+}
+const thShort = (d) => { const [, m, dd] = d.split("-").map(Number); return `${dd} ${["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."][m - 1]}`; };
+
 function App() {
   const [session, setSession] = useState(undefined);
   const [date, setDate] = useState(() => initialDate(todayTH())), [ent, setEnt] = useState(() => initialParam("ent", ["GBS", "GBK"], "GBS")), [tab, setTab] = useState("move");
@@ -984,6 +1012,8 @@ function App() {
   }, []);
   const reload = useCallback(async () => { try { setErr(""); setDay(await loadDay(date)); } catch (e) { setErr(e.message); } }, [date]);
   useEffect(() => { if (session) { setDay(null); reload(); } }, [session, date]);
+  const [pending, setPending] = useState([]);
+  useEffect(() => { if (session && day) loadPending().then(setPending).catch(() => setPending([])); }, [session, day]);
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(""), 4000); return () => clearTimeout(t); } }, [msg]);
   if (session === undefined) return <p className="muted pad">กำลังโหลด…</p>;
   if (!session) return <Login />;
@@ -1002,6 +1032,8 @@ function App() {
         <button className="ghost sm" onClick={() => setDate(addDays(date, 1))}>›</button>
         {tab !== "move" && <div className="seg">{Object.entries(SHOPS).map(([k, s]) => <button key={k} className={ent === k ? "on" : ""} onClick={() => setEnt(k)}>{s.name}</button>)}</div>}
       </div>
+      {pending.length > 0 && <div className="warn" style={{ margin: "8px 12px" }}>⚠ ยังไม่ปิดยอด: {pending.map((x, i) => <React.Fragment key={x.ent + x.date}>{i > 0 && " · "}
+        <button className="link b" onClick={() => { setEnt(x.ent); setDate(x.date); setTab("sell"); }}>{SHOPS[x.ent].name} {thShort(x.date)}</button></React.Fragment>)}</div>}
       <nav className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</nav>
       {msg && <div className="toast">{msg}</div>}
       {err && <p className="red pad">โหลดข้อมูลไม่ได้: {err}</p>}
