@@ -981,6 +981,321 @@ function DebtCard({ data, reload, setMsg }) {
    ยอดหนี้ทุกคู่ ณ สิ้นวันที่เลือก (ฟังก์ชัน ic_balances: owed = เจ้าหนี้ในสมุดร้านที่ค้าง · mirror = ลูกหนี้ในสมุดร้านที่ให้ ควรเท่ากัน)
    จ่ายคืน = inv_ic_payments → ฐานข้อมูลลงใบ IP- (ร้านที่ค้าง) / IR- (ร้านที่ได้คืน) ให้เอง · จ่ายบางส่วนได้ · ลบได้ */
 const ENT_LOCS = Object.fromEntries(ENTS.map(([k]) => [k, Object.keys(LOC_ENT).filter((l) => LOC_ENT[l] === k)]));
+/* ── ตารางค่าแรงรายเดือน (8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 00:51 ตามตัวอย่างที่ลองแล้ว)
+   แถว = วัน · คอลัมน์ = พนักงานรายวันของร้าน · แตะช่อง = การ์ด (ลากย้ายได้): ไม่มา / มา·จ่ายแล้ว / มา·ฝากไว้ / มา·หักเบิก
+   ข้อมูล: staff_attendance (deferred = ฝากไว้ · advance_deducted = หักเบิก) · รับเงิน = staff_wage_payments (ไม่เกินยอดฝาก)
+           + ส่วนที่เกิน = staff_advances (เบิกล่วงหน้า ลูกหนี้ 1032) · ยอดคงค้าง บวก = ร้านค้างจ่าย ลบ = พนักงานติดร้าน
+   ลงบัญชีที่หน้าร้านเหมือนเดิม: ร้านลาบ/ก๋วยเตี๋ยว → ตั้ง cash_counts.is_closed = false ให้หน้าร้านลงบัญชีใหม่ตอนเปิดวันนั้น
+                                ซัน/เกด → ลงตอนปิดยอด/บันทึกเช็คชื่อ · วันที่ล็อก/ปิดยอดแล้ว แก้ไม่ได้ (ต้องปลดล็อกที่หน้าร้าน)
+   โรงลูกชิ้นใช้ระบบค่าแรงหน้า FT (คนละตาราง) — ไม่อยู่ในตารางนี้ */
+const WG_SHOPS = [["NS", "ร้านก๋วยเตี๋ยว"], ["LS", "ร้านลาบ"], ["GBS", "ซัน"], ["GBK", "เกด"], ["FT", "โรงลูกชิ้น"]];
+const WG_WD = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
+const wgThDate = (d) => `${Number(d.slice(8))} ${["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."][Number(d.slice(5, 7)) - 1]} ${Number(d.slice(0, 4)) + 543}`;
+const WG_CSS = `
+.wg-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+.wg-mon{display:flex;align-items:center;gap:4px}.wg-mon b{padding:0 6px}
+.wg-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--muted);margin:4px 0 8px}
+.wg-legend i{font-style:normal;font-weight:600;padding:0 5px;border-radius:5px;margin-right:3px}
+.wg-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff;max-height:70vh}
+.wg-wrap table{border-collapse:separate;border-spacing:0;font-size:15px;width:max-content;min-width:100%}
+.wg-wrap th,.wg-wrap td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:0;text-align:center;white-space:nowrap}
+.wg-wrap thead th{position:sticky;top:0;background:var(--field);z-index:2;padding:6px 8px;font-weight:600}
+.wg-wrap thead th small{display:block;font-weight:400;color:var(--muted);font-size:13px}
+.wg-wrap th.off,.wg-wrap th.off small{color:var(--faint)}
+.wg-wrap .d{position:sticky;left:0;background:#fff;z-index:1;text-align:left;padding:0 10px;font-weight:600}
+.wg-wrap thead th.d{z-index:3;background:var(--field)}
+.wg-wrap td.d small{color:var(--muted);font-weight:400;font-size:13px;margin-left:4px}
+.wg-c{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;min-width:74px;min-height:52px;border:0;border-radius:0;background:none;color:var(--ink);padding:4px}
+.wg-c .n{font-variant-numeric:tabular-nums;font-weight:600}.wg-c .no{color:var(--faint)}
+.wg-c.dep{background:#FFF0E0}.wg-c.dep .n{color:#B8560B}
+.wg-c.ded{background:#FCE8E6}
+.wg-c.cur{outline:3px solid #1F5FA8;outline-offset:-3px}
+.wg-c.lk{cursor:not-allowed}
+.wg-t{font-size:12px;border-radius:5px;padding:0 5px;margin-top:2px;font-weight:600}
+.wg-t.p{color:#1F5FA8;background:#E7F0FB}.wg-t.a{color:var(--red);background:#FCE8E6}
+.wg-wrap tr.fut td{background:#FAFAF8}.wg-wrap tr.fut .wg-c{opacity:.5}
+.wg-wrap tr.today td.d{color:var(--green)}
+.wg-wrap td.t{padding:0 10px;text-align:right;font-variant-numeric:tabular-nums}
+.wg-wrap tfoot td{background:var(--field);padding:6px 8px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.wg-wrap tfoot tr:last-child td{color:#B8560B}.wg-wrap tfoot td.neg{color:var(--red)!important}
+.wg-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px}
+.wg-sum div{border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:#fff}
+.wg-sum span{color:var(--muted);font-size:14px}.wg-sum b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.wg-sheet{position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:center;z-index:20;pointer-events:none}
+.wg-box{pointer-events:auto;background:#fff;width:min(520px,100%);max-height:88vh;overflow:auto;border-radius:16px;border:1px solid var(--line);box-shadow:0 8px 34px rgba(0,0,0,.28);padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.wg-box h2{margin:0 0 2px;font-size:20px}.wg-box .sub{color:var(--muted);font-size:14px;margin-bottom:10px}
+.wg-grip{display:flex;align-items:center;justify-content:center;gap:8px;margin:-10px -16px 8px;padding:10px 0 6px;cursor:grab;touch-action:none;color:var(--faint);font-size:12px;user-select:none;-webkit-user-select:none}
+.wg-grip::before{content:"";width:44px;height:5px;border-radius:3px;background:var(--input-line)}
+.wg-opts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
+.wg-opts button{min-height:48px;border:1px solid var(--input-line);background:#fff;color:var(--ink);border-radius:10px}
+.wg-opts button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.wg-opts button.on.dp{background:#B8560B;border-color:#B8560B}.wg-opts button.on.dd{background:var(--red);border-color:var(--red)}
+.wg-opts button:disabled{opacity:.35}
+.wg-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
+.wg-row input{width:8em;font-size:16px;min-height:44px;text-align:right}
+.wg-owed{border-radius:8px;padding:8px 10px;font-size:15px;margin:8px 0;background:#FFF0E0;color:#B8560B}.wg-owed.debt{background:#FCE8E6;color:var(--red)}
+.wg-hint{font-size:14px;color:var(--muted);margin:-4px 0 6px}
+.wg-acts{display:flex;gap:8px;margin-top:12px}.wg-acts button{flex:1;min-height:48px}
+.wg-emp{display:grid;grid-template-columns:minmax(0,1fr) 6.5em auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.wg-emp .nm{font-weight:600}.wg-emp .nm small{display:block;font-weight:400;color:var(--muted);font-size:13px}.wg-emp.off .nm{color:var(--faint)}
+.wg-emp input{font-size:16px;min-height:44px;text-align:right;width:100%}
+.wg-btns{display:flex;gap:6px}.wg-btns button{min-height:44px;padding:0 12px;white-space:nowrap}
+.wg-btns .sure{background:var(--red);color:#fff;border-color:var(--red)}
+.wg-add{display:grid;grid-template-columns:minmax(0,1fr) 6.5em auto;gap:8px;margin-top:12px}.wg-add input{font-size:16px;min-height:44px;width:100%}
+.wg-warn{background:#FCE8E6;color:var(--red);border-radius:8px;padding:8px 10px;font-size:14px;margin:6px 0}
+@media(max-width:480px){.wg-emp{grid-template-columns:minmax(0,1fr) 6em}.wg-emp .wg-btns{grid-column:1/-1}}
+`;
+/* การ์ดลากย้ายได้ · จำตำแหน่งในเครื่องนี้ · แตะแถบสองครั้ง = กลับที่เดิม */
+const WgNum = ({ value, onChange, onBlur, disabled, placeholder }) => (
+  <input className="num" inputMode="decimal" placeholder={placeholder || ""} value={value} disabled={disabled} onBlur={onBlur}
+    onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, ""))} />
+);
+function DragBox({ id, children }) {
+  const key = "wage-card-pos:" + id;
+  const [pos, setPos] = useState(() => { try { return JSON.parse(localStorage.getItem(key) || "null") || [0, 0]; } catch { return [0, 0]; } });
+  const ref = React.useRef(null), drag = React.useRef(null);
+  const down = (ev) => { drag.current = { sx: ev.clientX, sy: ev.clientY, ox: pos[0], oy: pos[1] }; ev.currentTarget.setPointerCapture(ev.pointerId); };
+  const move = (ev) => {
+    const g = drag.current; if (!g || !ref.current) return;
+    const r = ref.current.getBoundingClientRect(), bx = r.left - pos[0], by = r.top - pos[1];
+    const x = Math.min(Math.max(g.ox + ev.clientX - g.sx, -bx), window.innerWidth - r.width - bx);
+    const y = Math.min(Math.max(g.oy + ev.clientY - g.sy, -by), window.innerHeight - 60 - by);
+    setPos([x, y]);
+  };
+  const up = () => { if (!drag.current) return; drag.current = null; try { localStorage.setItem(key, JSON.stringify(pos)); } catch { /* ไม่จำก็ได้ */ } };
+  const reset = () => { setPos([0, 0]); try { localStorage.removeItem(key); } catch { /* */ } };
+  return (
+    <div className="wg-sheet"><div className="wg-box" ref={ref} style={{ transform: `translate(${pos[0]}px,${pos[1]}px)` }} role="dialog">
+      <div className="wg-grip" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={reset}>ลากย้าย</div>
+      {children}
+    </div></div>
+  );
+}
+function WageGrid({ date, setMsg }) {
+  const [ent, setEnt] = useState("NS"), [ym, setYm] = useState(date.slice(0, 7));
+  const [d, setD] = useState(null), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const [cur, setCur] = useState(null), [mng, setMng] = useState(false);
+  const from = ym + "-01", to = monthEnd(from), nDays = Number(to.slice(8)), today = todayTH();
+  const load = useCallback(async () => {
+    if (ent === "FT") { setD(null); return; }
+    setErr("");
+    try {
+      const E = (q) => q.eq("entity", ent);
+      const [emps, att, pays, advs, cash, defB, payB, advB, dedB, used] = await Promise.all([
+        fetchAll("employees", "id,name,rate,pay_type,is_active", E),
+        fetchAll("staff_attendance", "id,employee_id,work_date,amount,deferred,advance_deducted", (q) => E(q).gte("work_date", from).lte("work_date", to)),
+        fetchAll("staff_wage_payments", "id,employee_id,pay_date,amount", (q) => E(q).gte("pay_date", from).lte("pay_date", to)),
+        fetchAll("staff_advances", "id,employee_id,advance_date,amount,payment_method,settled_period", (q) => E(q).gte("advance_date", from).lte("advance_date", to)),
+        fetchAll("cash_counts", "id,count_date,is_closed,is_locked", (q) => E(q).gte("count_date", from).lte("count_date", to)),
+        fetchAll("staff_attendance", "id,employee_id,amount", (q) => E(q).eq("deferred", true).lt("work_date", from)),
+        fetchAll("staff_wage_payments", "id,employee_id,amount", (q) => E(q).lt("pay_date", from)),
+        fetchAll("staff_advances", "id,employee_id,amount", (q) => E(q).lt("advance_date", from)),
+        fetchAll("staff_attendance", "id,employee_id,advance_deducted", (q) => E(q).gt("advance_deducted", 0).lt("work_date", from)),
+        fetchAll("staff_attendance", "id,employee_id", (q) => E(q).lt("work_date", from)),
+      ]);
+      const open = {}, add = (id, v) => { open[id] = r2((open[id] || 0) + v); };
+      defB.forEach((a) => add(a.employee_id, A(a.amount))); payB.forEach((p) => add(p.employee_id, -A(p.amount)));
+      advB.forEach((a) => add(a.employee_id, -A(a.amount))); dedB.forEach((a) => add(a.employee_id, A(a.advance_deducted)));
+      setD({ emps: emps.filter((e) => e.pay_type !== "monthly"), att, pays, advs, cash, open, usedBefore: new Set(used.map((u) => u.employee_id)) });
+    } catch (e) { setErr(errText(e)); }
+  }, [ent, from, to]);
+  useEffect(() => { setD(null); setCur(null); load(); }, [load]);
+  const dayOf = (i) => `${ym}-${String(i).padStart(2, "0")}`;
+  /* ช่อง: s = no/paid/dep/ded · a ค่าแรง · x หักเบิก · p รับเงินวันนี้ (ที่ฝาก + เบิก) */
+  const cells = useMemo(() => {
+    if (!d) return {};
+    const m = {}, get = (e, dt) => m[e + "|" + dt] || (m[e + "|" + dt] = { s: "no", a: 0, x: 0, p: 0, att: null, pays: [], advs: [] });
+    for (const a of d.att) { const c = get(a.employee_id, a.work_date); c.att = a; c.a = A(a.amount);
+      c.x = a.deferred ? 0 : Math.min(A(a.advance_deducted), c.a); c.s = a.deferred ? "dep" : c.x > 0 ? "ded" : "paid"; }
+    for (const p of d.pays) { const c = get(p.employee_id, p.pay_date); c.pays.push(p); c.p = r2(c.p + A(p.amount)); }
+    for (const a of d.advs) { const c = get(a.employee_id, a.advance_date); c.advs.push(a); c.p = r2(c.p + A(a.amount)); }
+    return m;
+  }, [d]);
+  const cell = (e, dt) => cells[e + "|" + dt] || { s: "no", a: 0, x: 0, p: 0, att: null, pays: [], advs: [] };
+  const earnIn = (c) => (c.s === "dep" ? c.a : c.s === "ded" ? c.x : 0);
+  const bal = (e, i) => { let t = d.open[e] || 0; for (let k = 1; k <= i; k++) { const c = cell(e, dayOf(k)); t += earnIn(c) - c.p; } return r2(t); };
+  const split = (e, i) => { const c = cell(e, dayOf(i)), before = Math.max(bal(e, i - 1) + earnIn(c), 0), recv = Math.min(c.p, before); return { recv, adv: r2(c.p - recv) }; };
+  const locked = (dt) => { const c = d?.cash.find((x) => x.count_date === dt); return !!c && (ent === "GBS" || ent === "GBK" ? c.is_closed : c.is_locked); };
+  const hasMonth = (id) => d.att.some((a) => a.employee_id === id) || d.pays.some((p) => p.employee_id === id) || d.advs.some((a) => a.employee_id === id);
+  const shopName = Object.fromEntries(WG_SHOPS)[ent];
+  const stepMonth = (n) => { const [y, m] = ym.split("-").map(Number), t = new Date(Date.UTC(y, m - 1 + n, 1)); setYm(t.toISOString().slice(0, 7)); };
+
+  /* ── บันทึก 1 ช่อง ── */
+  const saveCell = async (e, i, f) => {
+    const dt = dayOf(i), c = cell(e, dt);
+    if (locked(dt)) return setMsg(`${shopName}${ent.startsWith("GB") ? "ปิดยอด" : "ล็อก"}วันที่ ${wgThDate(dt)} แล้ว — ไปหน้า${shopName} กด "ปลดล็อก" ก่อน`);
+    const pChanged = Math.abs(f.p - c.p) > 0.004;
+    if (pChanged && c.advs.some((a) => a.payment_method === "transfer" || a.settled_period))
+      return setMsg("วันนี้มีเงินเบิกที่ลงจากหน้าร้าน (โอน/ปิดยอดเดือนแล้ว) — แก้ยอดรับเงินที่หน้าร้าน");
+    setBusy(true);
+    try {
+      const key = (q) => q.eq("entity", ent).eq("employee_id", e);
+      if (f.s === "no") { if (c.att) chk(await key(supabase.from("staff_attendance").delete()).eq("work_date", dt)); }
+      else chk(await supabase.from("staff_attendance").upsert({ entity: ent, work_date: dt, employee_id: e, amount: f.a, deferred: f.s === "dep",
+        advance_deducted: f.s === "ded" ? f.x : 0, updated_at: new Date().toISOString() }, { onConflict: "entity,work_date,employee_id" }));
+      if (pChanged) {
+        if (c.pays.length) chk(await key(supabase.from("staff_wage_payments").delete()).eq("pay_date", dt));
+        if (c.advs.length) chk(await supabase.from("staff_advances").delete().in("id", c.advs.map((a) => a.id)));
+        const inNew = f.s === "dep" ? f.a : f.s === "ded" ? f.x : 0, avail = Math.max(bal(e, i - 1) + inNew, 0);
+        const recv = r2(Math.min(f.p, avail)), adv = r2(f.p - recv);
+        if (recv > 0) chk(await supabase.from("staff_wage_payments").insert({ entity: ent, pay_date: dt, employee_id: e, amount: recv, note: "ตารางค่าแรง" }));
+        if (adv > 0) chk(await supabase.from("staff_advances").insert({ entity: ent, advance_date: dt, employee_id: e, amount: adv, payment_method: "cash", note: "ตารางค่าแรง" }));
+      }
+      // ร้านลาบ/ก๋วยเตี๋ยว: ให้หน้าร้านลงบัญชีวันนั้นใหม่ (ขึ้นในรายการ "ยังไม่ลงบัญชี")
+      if (ent === "LS" || ent === "NS") chk(await supabase.from("cash_counts").update({ is_closed: false }).eq("entity", ent).eq("count_date", dt).eq("is_locked", false));
+      setCur(null); setMsg(ent === "LS" || ent === "NS" ? `บันทึกแล้ว — เปิดหน้า${shopName}วันที่ ${wgThDate(dt)} เพื่อลงบัญชีใหม่` : "บันทึกแล้ว — ลงบัญชีตอนปิดยอดหน้า" + shopName);
+      await load();
+    } catch (er) { setMsg("บันทึกไม่ได้: " + errText(er)); }
+    setBusy(false);
+  };
+
+  if (ent === "FT" || !d) return (
+    <div className="card"><style>{WG_CSS}</style>
+      <WgHead {...{ ent, setEnt, ym, stepMonth }} />
+      {ent === "FT" ? <p className="muted">ค่าแรงโรงลูกชิ้นใช้ระบบค่าแรงหน้าโรงลูกชิ้น (แท็บรายจ่าย) — ดูยอดรวมได้ที่ตารางสรุปด้านล่าง</p>
+        : err ? <p className="red">โหลดไม่ได้: {err}</p> : <p className="muted">กำลังโหลด…</p>}
+    </div>);
+
+  const cols = d.emps.filter((x) => x.is_active || hasMonth(x.id)).sort((a, b) => (b.is_active - a.is_active) || a.name.localeCompare(b.name, "th"));
+  const totals = cols.map((x) => { let days = 0, earn = 0; for (let i = 1; i <= nDays; i++) { const c = cell(x.id, dayOf(i)); if (c.s !== "no") { days++; earn += c.a; } } return { days, earn: r2(earn), owed: bal(x.id, nDays) }; });
+  const E = r2(totals.reduce((t, x) => t + x.earn, 0)), O = r2(totals.filter((x) => x.owed > 0).reduce((t, x) => t + x.owed, 0)), X = r2(-totals.filter((x) => x.owed < 0).reduce((t, x) => t + x.owed, 0));
+  return (
+    <div className="card"><style>{WG_CSS}</style>
+      <WgHead {...{ ent, setEnt, ym, stepMonth }} />
+      <div className="wg-tools"><button className="ghost" onClick={() => setMng(true)}>จัดการพนักงาน</button>
+        <span className="small muted">{shopName} · ทำงานอยู่ {d.emps.filter((x) => x.is_active).length} คน</span></div>
+      <div className="wg-legend">
+        <span><i style={{ background: "var(--field)" }}>400</i>มา·จ่ายแล้ว</span><span><i style={{ color: "#B8560B", background: "#FFF0E0" }}>400</i>มา·ฝากไว้</span>
+        <span><i style={{ color: "#1F5FA8", background: "#E7F0FB" }}>+รับ</i>รับเงินที่ฝากไว้</span><span><i style={{ color: "var(--red)", background: "#FCE8E6" }}>เบิก</i>เบิกล่วงหน้า</span>
+        <span><i style={{ color: "var(--red)", background: "#FCE8E6" }}>หัก</i>หักคืนเงินเบิก</span><span><i style={{ color: "var(--faint)" }}>–</i>ไม่มา</span>
+      </div>
+      {!cols.length ? <p className="muted">{shopName}ยังไม่มีพนักงาน — กด "จัดการพนักงาน" เพื่อเพิ่ม</p> : (
+        <div className="wg-wrap"><table>
+          <thead><tr><th className="d">วันที่</th>{cols.map((x) => <th key={x.id} className={x.is_active ? "" : "off"}>{x.name}<small>{x.is_active ? fmt(A(x.rate)) + "/วัน" : "เลิกจ้าง"}</small></th>)}<th>ค่าแรงวันนี้</th><th>ออกจากลิ้นชัก</th></tr></thead>
+          <tbody>{Array.from({ length: nDays }, (_, k) => k + 1).map((i) => {
+            const dt = dayOf(i), lk = locked(dt); let tot = 0, cash = 0;
+            const tds = cols.map((x) => { const c = cell(x.id, dt); if (c.s !== "no") tot += c.a;
+              cash += (c.s === "paid" ? c.a : c.s === "ded" ? c.a - c.x : 0) + c.p;
+              const { recv, adv } = split(x.id, i), isCur = cur && cur.e === x.id && cur.i === i;
+              return <td key={x.id}><button className={`wg-c ${c.s}${isCur ? " cur" : ""}${lk ? " lk" : ""}`} onClick={() => setCur({ e: x.id, i })} aria-label={`${x.name} ${wgThDate(dt)}`}>
+                {c.s === "no" ? <span className="no">–</span> : <span className="n">{fmt(c.a)}</span>}
+                {c.s === "ded" && <span className="wg-t a">หัก {fmt(c.x)}</span>}{recv > 0 && <span className="wg-t p">+รับ {fmt(recv)}</span>}{adv > 0 && <span className="wg-t a">เบิก {fmt(adv)}</span>}
+              </button></td>; });
+            return <tr key={i} className={dt > today ? "fut" : dt === today ? "today" : ""}><td className="d">{i}<small>{WG_WD[new Date(Date.parse(dt + "T00:00:00Z")).getUTCDay()]}{lk ? " 🔒" : ""}</small></td>{tds}
+              <td className="t">{tot ? fmt(r2(tot)) : ""}</td><td className="t">{cash ? fmt(r2(cash)) : ""}</td></tr>; })}</tbody>
+          <tfoot>
+            <tr><td className="d">วันทำงาน</td>{totals.map((t, k) => <td key={k}>{t.days}</td>)}<td></td><td></td></tr>
+            <tr><td className="d">ค่าแรงที่ได้</td>{totals.map((t, k) => <td key={k}>{fmt(t.earn)}</td>)}<td></td><td></td></tr>
+            <tr><td className="d">ยังค้างจ่าย</td>{totals.map((t, k) => t.owed < 0 ? <td key={k} className="neg">ติดร้าน {fmt(-t.owed)}</td> : <td key={k}>{t.owed ? fmt(t.owed) : "–"}</td>)}<td></td><td></td></tr>
+          </tfoot></table></div>)}
+      <div className="wg-sum"><div><span>ค่าแรงทั้งเดือน ({shopName})</span><b>{fmt(E)}</b></div><div><span>ร้านยังค้างจ่าย (ฝากไว้)</span><b style={{ color: "#B8560B" }}>{fmt(O)}</b></div>
+        <div><span>พนักงานติดร้าน (เบิก)</span><b className="red">{fmt(X)}</b></div></div>
+      <p className="muted small">แตะช่องเพื่อเช็คชื่อ · จ่ายแล้ว = ออกจากลิ้นชักร้านวันนั้น · ฝากไว้ = ค้างจ่ายพนักงาน · รับเงิน = ออกจากลิ้นชักวันที่รับ (ส่วนที่เกินยอดฝาก = เบิกล่วงหน้า ตั้งเป็นลูกหนี้พนักงาน ไม่ใช่ค่าใช้จ่าย) · หักเบิก = ค่าแรงไปลดหนี้เบิก ส่วนที่เหลือจ่ายเงินสด · วันที่มี 🔒 ร้านล็อก/ปิดยอดแล้ว ต้องปลดล็อกที่หน้าร้านก่อน · พนักงานรายเดือนไม่อยู่ในตารางนี้</p>
+      {cur && <WgCell key={cur.e + "|" + cur.i} emp={d.emps.find((x) => x.id === cur.e)} i={cur.i} dt={dayOf(cur.i)} c={cell(cur.e, dayOf(cur.i))} before={bal(cur.e, cur.i - 1)}
+        shopName={shopName} lk={locked(dayOf(cur.i))} busy={busy} onClose={() => setCur(null)} onSave={(f) => saveCell(cur.e, cur.i, f)} />}
+      {mng && <WgEmps ent={ent} shopName={shopName} d={d} hasMonth={hasMonth} bal={(id) => bal(id, nDays)} setMsg={setMsg} reload={load} onClose={() => setMng(false)} />}
+    </div>
+  );
+}
+function WgHead({ ent, setEnt, ym, stepMonth }) {
+  const [y, m] = ym.split("-").map(Number);
+  return (<>
+    <h2>ตารางค่าแรง</h2>
+    <div className="wg-tools">
+      <div className="seg" style={{ marginLeft: 0, flexWrap: "wrap" }}>{WG_SHOPS.map(([k, n]) => <button key={k} className={ent === k ? "on" : ""} onClick={() => setEnt(k)}>{n}</button>)}</div>
+      <div className="wg-mon"><button className="ghost sm" onClick={() => stepMonth(-1)} aria-label="เดือนก่อน">‹</button>
+        <b>{["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"][m - 1]} {y + 543}</b>
+        <button className="ghost sm" onClick={() => stepMonth(1)} aria-label="เดือนถัดไป">›</button></div>
+    </div>
+  </>);
+}
+/* การ์ดเช็คชื่อ 1 ช่อง (แบบเก่าที่บอสเลือก: 4 ปุ่ม) */
+function WgCell({ emp, dt, c, before, shopName, lk, busy, onClose, onSave }) {
+  const debt = before < 0;
+  const [st, setSt] = useState(() => (c.s === "no" && debt ? "ded" : c.s));
+  const [a, setA] = useState(() => String(c.s === "no" ? A(emp.rate) : c.a));
+  const [x, setX] = useState(() => String(c.s === "ded" ? c.x : Math.min(A(emp.rate), Math.max(-before, 0))));
+  const [p, setP] = useState(() => (c.p ? String(c.p) : ""));
+  const dedOff = !debt && c.s !== "ded";
+  const av = A(a), xv = Math.min(A(x), av), pv = A(p);
+  const avail = Math.max(before + (st === "dep" ? av : st === "ded" ? xv : 0), 0);
+  const save = () => {
+    if (st !== "no" && !(av > 0)) return;
+    onSave({ s: st, a: st === "no" ? 0 : av, x: st === "ded" ? xv : 0, p: pv });
+  };
+  return (
+    <DragBox id="cell">
+      <h2>{emp.name} · {wgThDate(dt)}</h2>
+      <div className="sub">{shopName} · ค่าจ้างปกติ {fmt(A(emp.rate))} บาท/วัน</div>
+      {lk && <div className="wg-warn">{shopName}{shopName === "ซัน" || shopName === "เกด" ? "ปิดยอด" : "ล็อก"}วันนี้แล้ว — ดูได้อย่างเดียว ต้องปลดล็อกที่หน้าร้านก่อน</div>}
+      <div className="wg-opts">
+        {[["no", "ไม่มา", ""], ["paid", "มา · จ่ายแล้ว", ""], ["dep", "มา · ฝากไว้", "dp"], ["ded", "มา · หักเบิก", "dd"]].map(([k, l, cl]) =>
+          <button key={k} className={(st === k ? "on " : "") + cl} disabled={lk || (k === "ded" && dedOff)} onClick={() => setSt(k)}>{l}</button>)}
+      </div>
+      <div className="wg-row"><label>ค่าแรงวันนี้</label><WgNum value={a} onChange={setA} disabled={lk || st === "no"} /></div>
+      <div className={"wg-owed" + (debt ? " debt" : "")}>{before > 0 ? `ฝากค้างไว้ก่อนวันนี้ ${fmt(before)} บาท` : debt ? `ติดร้าน (เบิกค้าง) ${fmt(-before)} บาท` : "ไม่มียอดฝากค้าง ไม่มีเบิกค้าง"}</div>
+      {st === "ded" && <>
+        <div className="wg-row"><label>หักคืนเงินเบิกวันนี้</label><WgNum value={x} onChange={setX} disabled={lk} /></div>
+        <div className="wg-hint">จ่ายเงินสดวันนี้ {fmt(r2(av - xv))} บาท · หลังหักเหลือติดร้าน {fmt(Math.max(-(before + xv), 0))} บาท</div>
+      </>}
+      <div className="wg-row"><label>รับเงินวันนี้ (เบิกเงินที่ฝากไว้/เบิกล่วงหน้า)</label><WgNum value={p} onChange={setP} disabled={lk} /></div>
+      <div className="wg-hint">{pv > avail ? `รับเงินที่ฝาก ${fmt(avail)} + เบิกล่วงหน้า ${fmt(r2(pv - avail))} บาท (ตั้งเป็นลูกหนี้พนักงาน)` : pv ? `รับเงินที่ฝาก ${fmt(pv)} บาท` : `รับได้จากยอดฝาก ${fmt(avail)} บาท · ใส่เกินนี้ = เบิกล่วงหน้า`}</div>
+      <div className="wg-acts"><button className="ghost" onClick={onClose}>{lk ? "ปิด" : "ยกเลิก"}</button>{!lk && <button disabled={busy || (st !== "no" && !(av > 0))} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึก"}</button>}</div>
+    </DragBox>
+  );
+}
+/* จัดการพนักงาน: เพิ่ม · แก้ค่าจ้าง (มีผลวันที่ยังไม่เช็คชื่อ) · เลิกจ้าง/จ้างกลับ · ลบ (เฉพาะคนที่ไม่เคยมีประวัติ) */
+function WgEmps({ ent, shopName, d, hasMonth, bal, setMsg, reload, onClose }) {
+  const [sure, setSure] = useState(null), [nw, setNw] = useState({ name: "", rate: "" }), [w, setW] = useState(""), [rates, setRates] = useState({});
+  const list = [...d.emps].sort((a, b) => (b.is_active - a.is_active) || a.name.localeCompare(b.name, "th"));
+  const run = async (fn) => { try { await fn(); setSure(null); setW(""); await reload(); } catch (er) { setW(errText(er)); } };
+  const used = async (id) => {
+    if (d.usedBefore.has(id) || hasMonth(id)) return true;
+    const n = await Promise.all(["staff_attendance", "staff_wage_payments", "staff_advances"].map((t) =>
+      supabase.from(t).select("id", { count: "exact", head: true }).eq("employee_id", id).then(({ count, error }) => { if (error) throw error; return count || 0; })));
+    return n.some((x) => x > 0);
+  };
+  const tap = async (k, x) => {
+    if (k === "on") return run(async () => chk(await supabase.from("employees").update({ is_active: true }).eq("id", x.id)));
+    const id = k + ":" + x.id;
+    if (sure !== id) {
+      setSure(id); const b = bal(x.id);
+      if (k === "off") setW(b > 0 ? `${x.name}ยังมีเงินฝากค้าง ${fmt(b)} บาท — จ่ายให้ก่อน หรือแตะ "ยืนยันเลิกจ้าง" อีกครั้ง` : b < 0 ? `${x.name}ยังติดร้าน ${fmt(-b)} บาท (เงินเบิก) — แตะ "ยืนยันเลิกจ้าง" อีกครั้งถ้าจะเลิกจ้างเลย` : `แตะ "ยืนยันเลิกจ้าง" อีกครั้ง`);
+      else { if (await used(x.id)) { setSure(null); setW(`${x.name}มีประวัติแล้ว ลบไม่ได้ — ใช้ "เลิกจ้าง" แทน`); } else setW(`ลบ ${x.name} ถาวร? แตะ "ยืนยันลบ" อีกครั้ง`); }
+      return;
+    }
+    if (k === "off") return run(async () => chk(await supabase.from("employees").update({ is_active: false }).eq("id", x.id)));
+    if (k === "del") return run(async () => chk(await supabase.from("employees").delete().eq("id", x.id)));
+  };
+  const saveRate = (x) => { const v = A(rates[x.id]); if (!(v > 0) || v === A(x.rate)) return; run(async () => chk(await supabase.from("employees").update({ rate: v }).eq("id", x.id))); };
+  const add = () => {
+    const name = nw.name.trim(), rate = A(nw.rate);
+    if (!name || !(rate > 0)) return setW("ใส่ชื่อและค่าจ้างต่อวันก่อน");
+    if (d.emps.some((x) => x.name === name)) return setW(`มีชื่อ ${name} ใน${shopName}แล้ว`);
+    run(async () => { chk(await supabase.from("employees").insert({ entity: ent, name, pay_type: "daily", rate, is_active: true })); setNw({ name: "", rate: "" }); setMsg(`เพิ่ม ${name} แล้ว`); });
+  };
+  return (
+    <DragBox id="emps">
+      <h2>พนักงาน{shopName}</h2>
+      <div className="sub">แก้ค่าจ้างแล้วมีผลกับวันที่ยังไม่ได้เช็คชื่อ · วันที่ลงไปแล้วคงค่าแรงเดิม</div>
+      {!list.length && <p className="muted">ยังไม่มีพนักงาน</p>}
+      {list.map((x) => { const b = bal(x.id), s = b > 0 ? `ฝากค้าง ${fmt(b)}` : b < 0 ? `ติดร้าน ${fmt(-b)}` : "";
+        return <div key={x.id} className={"wg-emp" + (x.is_active ? "" : " off")}>
+          <div className="nm">{x.name}<small>{x.is_active ? "ทำงานอยู่" : "เลิกจ้างแล้ว"}{s ? " · " + s : ""}</small></div>
+          <WgNum value={rates[x.id] ?? String(A(x.rate))} onChange={(v) => setRates({ ...rates, [x.id]: v })} onBlur={() => saveRate(x)} disabled={!x.is_active} />
+          <div className="wg-btns">{x.is_active ? <button className={"ghost" + (sure === "off:" + x.id ? " sure" : "")} onClick={() => tap("off", x)}>{sure === "off:" + x.id ? "ยืนยันเลิกจ้าง" : "เลิกจ้าง"}</button>
+            : <button className="ghost" onClick={() => tap("on", x)}>จ้างกลับ</button>}
+            <button className={"ghost red" + (sure === "del:" + x.id ? " sure" : "")} onClick={() => tap("del", x)}>{sure === "del:" + x.id ? "ยืนยันลบ" : "ลบ"}</button></div>
+        </div>; })}
+      {w && <div className="wg-warn">{w}</div>}
+      <div className="wg-add"><input placeholder="ชื่อพนักงานใหม่" value={nw.name} onChange={(e) => setNw({ ...nw, name: e.target.value })} />
+        <WgNum value={nw.rate} onChange={(v) => setNw({ ...nw, rate: v })} placeholder="ค่าจ้าง/วัน" /><button onClick={add}>เพิ่ม</button></div>
+      <p className="muted small">ลบได้เฉพาะคนที่ยังไม่เคยมีวันทำงาน · มีประวัติแล้วให้ "เลิกจ้าง" (ประวัติยังอยู่ จ้างกลับได้)</p>
+      <div className="wg-acts"><button onClick={onClose}>เสร็จ</button></div>
+    </DragBox>
+  );
+}
+
 /* ── เมนู ค่าแรง (6 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 23:00): สรุปค่าแรงทุกร้าน ดูอย่างเดียว · กรอกที่หน้าร้านแต่ละร้าน
    ร้านลาบ/ก๋วยเตี๋ยว/ซัน/เกด = staff_attendance (+ ฝากไว้ − staff_wage_payments) · โรงลูกชิ้น = ft_attendance.earned + ft_wage_adjustments
    ค้างจ่ายโรงลูกชิ้น = ยอดยกมา + ค่าแรง + ปรับ − จ่ายแล้ว (ทั้งหมดถึงวันที่เลือก) · ดึงทีละ 1,000 แถว + นับเทียบ */
@@ -990,7 +1305,7 @@ function WageTab({ date, setMsg }) {
   useEffect(() => {
     let live = true; setD(null); setErr("");
     (async () => {
-      const [emps, att, defAll, payAll, fe, fAtt, fAttAll, fAdj, fAdjAll, fPayAll] = await Promise.all([
+      const [emps, att, defAll, payAll, fe, fAtt, fAttAll, fAdj, fAdjAll, fPayAll, advAll, dedAll] = await Promise.all([
         fetchAll("employees", "id,entity,name,is_active"),
         fetchAll("staff_attendance", "id,entity,employee_id,amount", (q) => q.gte("work_date", from).lte("work_date", to)),
         fetchAll("staff_attendance", "id,employee_id,amount", (q) => q.eq("deferred", true).lte("work_date", date)),
@@ -1001,6 +1316,8 @@ function WageTab({ date, setMsg }) {
         fetchAll("ft_wage_adjustments", "id,employee_id,amount", (q) => q.eq("is_voided", false).gte("adj_date", from).lte("adj_date", to)),
         fetchAll("ft_wage_adjustments", "id,employee_id,amount", (q) => q.eq("is_voided", false).lte("adj_date", date)),
         fetchAll("ft_labor_payments", "id,employee_id,amount", (q) => q.eq("is_voided", false).lte("pay_date", date)),
+        fetchAll("staff_advances", "id,employee_id,amount", (q) => q.lte("advance_date", date)),
+        fetchAll("staff_attendance", "id,employee_id,advance_deducted", (q) => q.gt("advance_deducted", 0).lte("work_date", date)),
       ]);
       const P = {}; // คน: { name, ent, days, wage, owed }
       const get = (id, name, ent) => P[id] || (P[id] = { id, name, ent, days: 0, wage: 0, owed: 0 });
@@ -1008,6 +1325,9 @@ function WageTab({ date, setMsg }) {
       for (const a of att) { const e = eById[a.employee_id]; if (!e) continue; const x = get(e.id, e.name, a.entity); x.days += 1; x.wage = r2(x.wage + A(a.amount)); }
       for (const a of defAll) { const e = eById[a.employee_id]; if (e) { const x = get(e.id, e.name, e.entity); x.owed = r2(x.owed + A(a.amount)); } }
       for (const p of payAll) { const e = eById[p.employee_id]; if (e) { const x = get(e.id, e.name, e.entity); x.owed = r2(x.owed - A(p.amount)); } }
+      // 8 ธ.ค. 2569: เบิกล่วงหน้า (ลบ) · หักเบิกจากค่าแรง (บวก) — ติดลบ = พนักงานติดร้าน
+      for (const p of advAll) { const e = eById[p.employee_id]; if (e) { const x = get(e.id, e.name, e.entity); x.owed = r2(x.owed - A(p.amount)); } }
+      for (const p of dedAll) { const e = eById[p.employee_id]; if (e) { const x = get(e.id, e.name, e.entity); x.owed = r2(x.owed + A(p.advance_deducted)); } }
       const fById = Object.fromEntries(fe.map((e) => [e.id, e]));
       const fx = (id) => { const e = fById[id]; return e ? get("ft:" + id, e.name, "FT") : null; };
       for (const a of fAtt) { const x = fx(a.employee_id); if (x && A(a.earned) > 0) { x.days += 1; x.wage = r2(x.wage + A(a.earned)); } }
@@ -1029,8 +1349,9 @@ function WageTab({ date, setMsg }) {
   const people = [...d].sort((a, b) => order.indexOf(a.ent) - order.indexOf(b.ent) || b.wage - a.wage || a.name.localeCompare(b.name, "th"));
   return (
     <>
+      <WageGrid date={date} setMsg={setMsg} />
       <div className="card">
-        <h2>ค่าแรงเดือน {ym} <span className="tag">ดูอย่างเดียว</span></h2>
+        <h2>สรุปค่าแรงทุกร้าน เดือน {ym} <span className="tag">ดูอย่างเดียว</span></h2>
         <div className="scroll"><table className="grid"><thead><tr><th>ร้าน</th><th>คน</th><th>วันคนทำงาน</th><th>ค่าแรงเดือนนี้</th><th>ฝากไว้ค้างจ่าย</th></tr></thead>
           <tbody>{shops.map((x) => (
             <tr key={x.k} className={x.days || x.owed ? "" : "muted"}><td className="nw">{x.n}</td><td className="r">{x.people || ""}</td><td className="r">{x.days || ""}</td>
@@ -1045,7 +1366,7 @@ function WageTab({ date, setMsg }) {
             <tbody>{people.map((x) => (
               <tr key={x.id}><td className="nw">{x.name}</td><td className="nw">{ENT_NAME[x.ent]}</td><td className="r">{x.days || ""}</td><td className="r">{x.wage ? fmt(x.wage, 2) : ""}</td>
                 <td className={"r " + (x.owed > 0.004 ? "red b" : "")}>{Math.abs(x.owed) > 0.004 ? fmt(x.owed, 2) : ""}</td></tr>))}</tbody></table></div>)}
-        <p className="muted small">เช็คชื่อ / ฝากไว้ / จ่ายที่ฝาก กรอกที่หน้าร้านแต่ละร้าน (ร้านลาบ ก๋วยเตี๋ยว: หมวดค่าแรงคนงาน · ซัน เกด: เมนูรายจ่าย · โรงลูกชิ้น: แท็บรายจ่ายหน้า FT)</p>
+        <p className="muted small">ค้างจ่าย ติดลบ = พนักงานติดร้าน (เบิกล่วงหน้า) · กรอกได้ที่ตารางค่าแรงด้านบน หรือหน้าร้านแต่ละร้านเหมือนเดิม (โรงลูกชิ้น: แท็บรายจ่ายหน้า FT)</p>
       </div>
     </>
   );

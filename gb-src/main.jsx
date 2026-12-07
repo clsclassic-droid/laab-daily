@@ -70,16 +70,23 @@ async function loadDay(date) {
   ]);
   // ค่าแรง (6 ธ.ค. 2569): เช็คชื่อวันนี้ · จ่ายที่ฝากวันนี้ · ยอดฝากสะสมถึงวันนี้ (ดึงทีละ 1,000 แถว + นับเทียบ)
   const GB = ["GBS", "GBK"];
-  const [employees, att, wpay, defAll, payAll] = await Promise.all([
+  const [employees, att, wpay, defAll, payAll, adv, advAll, dedAll] = await Promise.all([
     supabase.from("employees").select("id,entity,name,rate,is_active").in("entity", GB).order("name").then(chk),
-    supabase.from("staff_attendance").select("id,entity,employee_id,amount,deferred").in("entity", GB).eq("work_date", date).then(chk),
+    supabase.from("staff_attendance").select("id,entity,employee_id,amount,deferred,advance_deducted").in("entity", GB).eq("work_date", date).then(chk),
     supabase.from("staff_wage_payments").select("id,entity,employee_id,amount,created_at").in("entity", GB).eq("pay_date", date).order("created_at").then(chk),
     fetchAll("staff_attendance", "id,employee_id,amount", (q) => q.in("entity", GB).eq("deferred", true).lte("work_date", date)),
     fetchAll("staff_wage_payments", "id,employee_id,amount", (q) => q.in("entity", GB).lte("pay_date", date)),
+    // เบิกล่วงหน้า / หักเบิกจากค่าแรง (8 ธ.ค. 2569 ตารางค่าแรงหน้าคลังกลาง)
+    supabase.from("staff_advances").select("id,entity,employee_id,amount,payment_method").in("entity", GB).eq("advance_date", date).then(chk),
+    fetchAll("staff_advances", "id,employee_id,amount", (q) => q.in("entity", GB).lte("advance_date", date)),
+    fetchAll("staff_attendance", "id,employee_id,advance_deducted", (q) => q.in("entity", GB).gt("advance_deducted", 0).lte("work_date", date)),
   ]);
   const owed = {};
   for (const a of defAll) owed[a.employee_id] = r2((owed[a.employee_id] || 0) + A(a.amount));
   for (const p of payAll) owed[p.employee_id] = r2((owed[p.employee_id] || 0) - A(p.amount));
+  // ติดลบ = พนักงานติดเงินร้าน (เบิกล่วงหน้าเกินยอดฝาก)
+  for (const a of advAll) owed[a.employee_id] = r2((owed[a.employee_id] || 0) - A(a.amount));
+  for (const a of dedAll) owed[a.employee_id] = r2((owed[a.employee_id] || 0) + A(a.advance_deducted));
   // การย้ายที่ผูกกับบิลโรงลูกชิ้นที่ถูกยกเลิก (เช่น ยอดไม้จากบิลเสียบที่ยกเลิก) ไม่นับ
   const moves = rawMoves.filter((m) => !m.ft_sales?.is_voided);
   const ftUnmapped = [];
@@ -113,7 +120,7 @@ async function loadDay(date) {
   const prev = {};
   for (const c of prevCounts) { const k = c.location + "|" + c.item_id; if (!(k in prev)) prev[k] = A(c.qty); }
   const who = Object.fromEntries(profiles.map((p) => [p.id, p.display_name]));
-  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })), employees, att, wpay, owed };
+  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })), employees, att, wpay, owed, adv };
 }
 
 /* ── รายการคลังกลางของร้านหนึ่ง: ต้นทุน (บัญชี 5/6) · VAT ซื้อ (1150) · เงินสดที่ออกจากลิ้นชัก (1010) · โอน (1020)
@@ -133,10 +140,14 @@ const whCash = (day, ent) => r2(whRows(day, ent).reduce((t, w) => t + w.cash, 0)
 /* ── ค่าแรงของวัน: paid = จ่ายสดจากลิ้นชัก · deferred = ฝากไว้ (ค้างจ่าย 2020) · payout = มารับเงินที่ฝากวันนี้ (ออกจากลิ้นชัก ไม่ใช่รายจ่ายซ้ำ) */
 function wageDay(day, ent) {
   const att = (day.att || []).filter((a) => a.entity === ent);
-  const paid = r2(att.filter((a) => !a.deferred).reduce((t, a) => t + A(a.amount), 0));
+  // ded = ค่าแรงที่หักคืนเงินเบิก (ไม่ออกลิ้นชัก) · adv = เบิกล่วงหน้าวันนี้ (ออกลิ้นชัก เป็นลูกหนี้ 1032) — 8 ธ.ค. 2569
+  const dedOf = (a) => Math.min(A(a.advance_deducted), A(a.amount));
+  const ded = r2(att.filter((a) => !a.deferred).reduce((t, a) => t + dedOf(a), 0));
+  const paid = r2(att.filter((a) => !a.deferred).reduce((t, a) => t + A(a.amount) - dedOf(a), 0));
   const deferred = r2(att.filter((a) => a.deferred).reduce((t, a) => t + A(a.amount), 0));
   const payout = r2((day.wpay || []).filter((p) => p.entity === ent).reduce((t, p) => t + A(p.amount), 0));
-  return { paid, deferred, payout, total: r2(paid + deferred), drawer: r2(paid + payout) };
+  const adv = r2((day.adv || []).filter((a) => a.entity === ent && a.payment_method !== "transfer").reduce((t, a) => t + A(a.amount), 0));
+  return { paid, ded, deferred, payout, adv, total: r2(paid + ded + deferred), drawer: r2(paid + payout + adv) };
 }
 
 /* ── คำนวณหน้าขายของร้านหนึ่ง (ใช้ทั้งหน้าจอและตอนลงบัญชี) ── */
@@ -197,9 +208,12 @@ async function postDay(day, ent) {
   // ค่าแรงเช็คชื่อ (6 ธ.ค. 2569): รายจ่ายวันนั้นเสมอ · จ่ายสด Cr 1010 · ฝากไว้ Cr 2020 ค้างจ่าย · มารับที่ฝาก Dr 2020 / Cr 1010
   const w = wageDay(day, ent);
   if (w.total) J.push({ no: no("W"), title: `ค่าแรง ${SHOPS[ent].name} (เช็คชื่อ)`, type: "gb_wage",
-    lines: [{ code: "6010" + sfx, dr: w.total, cr: 0 }, ...(w.paid ? [{ code: "1010" + sfx, dr: 0, cr: w.paid }] : []), ...(w.deferred ? [{ code: "2020" + sfx, dr: 0, cr: w.deferred, memo: "ฝากไว้" }] : [])] });
+    lines: [{ code: "6010" + sfx, dr: w.total, cr: 0 }, ...(w.paid ? [{ code: "1010" + sfx, dr: 0, cr: w.paid }] : []), ...(w.deferred ? [{ code: "2020" + sfx, dr: 0, cr: w.deferred, memo: "ฝากไว้" }] : []),
+      ...(w.ded ? [{ code: "1032" + sfx, dr: 0, cr: w.ded, memo: "หักคืนเงินเบิก" }] : [])] });
   if (w.payout) J.push({ no: no("X"), title: `จ่ายค่าแรงที่ฝากไว้ ${SHOPS[ent].name}`, type: "gb_wage_pay",
     lines: [{ code: "2020" + sfx, dr: w.payout, cr: 0 }, { code: "1010" + sfx, dr: 0, cr: w.payout }] });
+  if (w.adv) J.push({ no: no("Y"), title: `เบิกค่าแรงล่วงหน้า ${SHOPS[ent].name}`, type: "gb_wage_pay",
+    lines: [{ code: "1032" + sfx, dr: w.adv, cr: 0 }, { code: "1010" + sfx, dr: 0, cr: w.adv }] });
   // ซื้อของขายอื่น (ร้านก๋วยเตี๋ยว/กองกลางจ่าย) → ต้นทุนของขายอื่น
   const goods = r2(day.moves.filter((m) => m.kind === "purchase" && m.to_loc === loc && A(m.amount)).reduce((t, m) => t + A(m.amount), 0));
   if (goods) J.push({ no: no("C"), title: "ซื้อของขายอื่น (ร้านก๋วยเตี๋ยว/กองกลางจ่าย)", type: "gb_goods",
@@ -738,7 +752,10 @@ function WageCard({ day, ent, reload, setMsg }) {
     setBusy(true);
     try {
       chk(await supabase.from("staff_attendance").delete().eq("entity", ent).eq("work_date", day.date));
-      const rows = shown.filter((e) => draft[e.id]?.on).map((e) => ({ entity: ent, work_date: day.date, employee_id: e.id, amount: A(draft[e.id].amt), deferred: !!draft[e.id].def, updated_at: new Date().toISOString() }));
+      // คงยอด "หักเบิก" ที่ลงจากตารางค่าแรงหน้าคลังกลางไว้ (ไม่เกินค่าแรง · ฝากไว้ = ไม่หัก)
+      const rows = shown.filter((e) => draft[e.id]?.on).map((e) => { const old = att.find((x) => x.employee_id === e.id), amt = A(draft[e.id].amt);
+        return { entity: ent, work_date: day.date, employee_id: e.id, amount: amt, deferred: !!draft[e.id].def,
+          advance_deducted: draft[e.id].def ? 0 : Math.min(A(old?.advance_deducted), amt), updated_at: new Date().toISOString() }; });
       if (rows.length) chk(await supabase.from("staff_attendance").insert(rows));
       await postDay(await loadDay(day.date), ent);
       setMsg("บันทึกเช็คชื่อแล้ว"); await reload();
