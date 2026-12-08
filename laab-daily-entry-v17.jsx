@@ -962,6 +962,26 @@ async function fetchUnpostedDays() {
   pr.forEach((r) => { if (A(r.amount) !== 0) days.add(r.purchase_date); });
   return [...days].filter((d) => !posted.has(d) && d <= todayISO()).sort();
 }
+/* ── ตัวเตือนวันที่ยังไม่ปิดยอด (8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 15:47) — แบบหน้าซัน/เกด
+   ตั้งแต่ 1 ธ.ค. 2569 ถึงเมื่อวาน · นับเฉพาะวันที่มียอดขาย/รายจ่าย/ลงค่าแรง แต่ยังไม่ได้กรอก "นับเงินได้จริง" (cash_counts.is_locked) · ดึงทีละ 1,000 แถว */
+const UNCLOSED_FROM = "2026-12-01";
+async function fetchUnclosedDays() {
+  const t = new Date(); t.setDate(t.getDate() - 1);
+  const to = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
+  if (to < UNCLOSED_FROM) return [];
+  const [sr, pr, ar, cr] = await Promise.all([
+    fetchAllRows(() => supabase.from("daily_sales").select("sale_date,amount").eq("entity", ENTITY).gte("sale_date", UNCLOSED_FROM).lte("sale_date", to).order("sale_date").order("id")),
+    fetchAllRows(() => supabase.from("daily_purchases").select("purchase_date,amount").eq("entity", ENTITY).gte("purchase_date", UNCLOSED_FROM).lte("purchase_date", to).order("purchase_date").order("id")),
+    fetchAllRows(() => supabase.from("staff_attendance").select("work_date").eq("entity", ENTITY).gte("work_date", UNCLOSED_FROM).lte("work_date", to).order("work_date").order("id")),
+    fetchAllRows(() => supabase.from("cash_counts").select("count_date,is_locked").eq("entity", ENTITY).gte("count_date", UNCLOSED_FROM).lte("count_date", to).order("count_date").order("id")),
+  ]);
+  const days = new Set();
+  sr.forEach((r) => { if (A(r.amount) !== 0) days.add(r.sale_date); });
+  pr.forEach((r) => { if (A(r.amount) !== 0) days.add(r.purchase_date); });
+  ar.forEach((r) => days.add(r.work_date));
+  const locked = new Set(cr.filter((r) => r.is_locked).map((r) => r.count_date));
+  return [...days].filter((d) => !locked.has(d)).sort();
+}
 async function fetchDayPosted(d) {
   const { count, error } = await supabase.from("journal_entries").select("id", { count: "exact", head: true })
     .eq("entity", ENTITY).eq("entry_date", d).not("source_type", "in", NON_DAY_SOURCES).not("voucher_no", "like", MANUAL_VOUCHER);
@@ -2404,6 +2424,7 @@ function LaabEntryApp({ userEmail }) {
   const baseSigRef = useRef(null);    // หน้าตาใบบัญชีตอนโหลดเสร็จ / ตอนลงบัญชีล่าสุด
   const needPostRef = useRef(false);  // วันนี้มีข้อมูลแต่ยังไม่มีใบบัญชีรายวันเลย
   const refreshUnposted = useCallback(() => { fetchUnpostedDays().then(setUnposted).catch(() => {}); }, []);
+  const [unclosed, setUnclosed] = useState([]);   // วันที่ยังไม่ปิดยอด (ยังไม่กรอกเงินนับจริง)
   const [undoState, setUndoState] = useState(null); // { date, snapshot } — เผื่อกดลบผิดจากหน้า "วันที่บันทึกไว้"
   const undoTimerRef = useRef(null);
 
@@ -2446,6 +2467,7 @@ function LaabEntryApp({ userEmail }) {
 
   useEffect(() => { if (bootReady) loadDay(date, catalog); }, [bootReady, date]); // eslint-disable-line
   useEffect(() => { if (bootReady) refreshUnposted(); }, [bootReady, refreshUnposted]);
+  useEffect(() => { if (bootReady && !dayLoading) fetchUnclosedDays().then(setUnclosed).catch(() => setUnclosed([])); }, [bootReady, dayLoading, date, day.locked]);
 
   /* ── ฟังการเปลี่ยนแปลงจากเครื่องอื่นแบบเรียลไทม์ — ไม่เขียนทับของที่กำลังพิมพ์อยู่ แค่ขึ้นแจ้งให้กดโหลดใหม่ ── */
   useEffect(() => {
@@ -4008,6 +4030,14 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
       )}
       {pendingSaves > 0 && (
         <div className="alertbar info" style={{ marginBottom: 14 }}>กำลังบันทึกขึ้นฐานข้อมูล…</div>
+      )}
+      {unclosed.filter((d) => !(d === date && day.locked)).length > 0 && (
+        <div className="alertbar amber" style={{ marginBottom: 14, fontWeight: 400 }}>
+          ⚠ ยังไม่ปิดยอด (ยังไม่กรอก "นับเงินได้จริง"):{" "}
+          {unclosed.filter((d) => !(d === date && day.locked)).map((d) => (
+            <button key={d} className={"tbtn ghost"} style={{ margin: "2px 4px", fontWeight: d === date ? 700 : 400 }} onClick={() => setDate(d)}>{thDate(d)}</button>
+          ))}
+        </div>
       )}
       {unposted.filter((d) => d !== date).length > 0 && (
         <div className="alertbar amber" style={{ marginBottom: 14, fontWeight: 400 }}>

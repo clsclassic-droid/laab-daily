@@ -1501,8 +1501,73 @@ function IcTab({ date, setMsg }) {
 /* ── เมนูสต๊อก (27 พ.ย. 2569 บอสหนึ่ง "แก้เลย"): รายการของในคลังกลาง · แตะชื่อ → เลือกร้าน + จำนวน → ย้าย / ของเสีย ──
    ย้ายไปร้าน = ร้านนั้นใช้ไปแล้ว (ต้นทุนร้านตามราคาเฉลี่ย) เหมือนการเบิกเดิม (inv_moves kind draw) */
 const MOVE_TO = [["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["home", "บ้าน"]];
+/* ── ประวัติสินค้า (8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 15:47) — ปุ่ม "ดูประวัติ" ในหน้าสต๊อก
+   ทุกรายการของสินค้านี้ในเดือนที่เลือก เรียงวันที่: ซื้อ (ทุกที่ รวมซื้อให้ร้านตรง) · ย้าย · ของเสีย · ปรับยอด/นับ · ผลิต
+   ยอดยกมาต้นเดือน + คงเหลือคลังกลางหลังแต่ละรายการ (คิดแบบเดียวกับ inv_main_stock) · ดึงทีละ 1,000 แถว + นับเทียบ (fetchAll) */
+const HIST_KIND = { draw: "ย้าย", return: "คืน", transfer: "ส่งต่อ", adjust: "ปรับยอด/นับ", produce: "ผลิต", waste: "ของเสีย" };
+const locName = (k) => (k ? LOC_NAME[k] || (k === "s1" ? "ส.1" : k) : "");
+function ItemHistory({ item, date }) {
+  const [mon, setMon] = useState(monthStart(date)), [h, setH] = useState(null), [err, setErr] = useState("");
+  const shift = (n) => { const [y, m] = mon.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); setMon(d.toISOString().slice(0, 10)); };
+  useEffect(() => {
+    let live = true; setH(null); setErr("");
+    const end = monthEnd(mon);
+    Promise.all([
+      fetchAll("inv_purchases", "id,purchase_date,qty,unit_price,amount,vat_amount,for_loc,vendor_name,note,created_at", (q) => q.eq("item_id", item.id).lte("purchase_date", end)),
+      fetchAll("inv_moves", "id,move_date,kind,qty,from_loc,to_loc,source,note,created_at", (q) => q.eq("item_id", item.id).lte("move_date", end)),
+    ]).then(([ps, ms]) => {
+      if (!live) return;
+      const ev = [
+        ...ps.map((p) => ({ id: "p" + p.id, d: p.purchase_date, t: p.created_at, kind: "buy", qty: A(p.qty), main: p.for_loc === "main" ? A(p.qty) : 0, p })),
+        ...ms.map((m) => ({ id: "m" + m.id, d: m.move_date, t: m.created_at, kind: m.kind, qty: A(m.qty),
+          main: (m.to_loc === "main" ? A(m.qty) : 0) - (m.from_loc === "main" ? A(m.qty) : 0), m })),
+      ].sort((a, b) => (a.d + (a.t || "")).localeCompare(b.d + (b.t || "")));
+      let bal = 0; const rows = [];
+      for (const e of ev) { bal = r2(bal + e.main); if (e.d >= mon) rows.push({ ...e, bal }); }
+      const open = r2(ev.filter((e) => e.d < mon).reduce((t, e) => t + e.main, 0));
+      setH({ open, rows });
+    }).catch((e) => live && setErr(errText(e)));
+    return () => { live = false; };
+  }, [item.id, mon]);
+  const [y, m] = mon.split("-").map(Number);
+  const TH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+  const dd = (d) => `${+d.slice(8)} ${TH[+d.slice(5, 7) - 1]}`;
+  const what = (e) => {
+    if (e.kind === "buy") { const p = e.p;
+      return <>ซื้อ{p.vendor_name ? " จาก" + p.vendor_name : ""} · ให้{locName(p.for_loc)}<div className="small muted">{fmt(p.unit_price, 2)}/{item.unit} = {fmt(p.amount, 2)} บ.{p.note ? " · " + p.note : ""}</div></>; }
+    const x = e.m, k = HIST_KIND[x.kind] || x.kind;
+    const path = x.kind === "waste" ? `จาก${locName(x.from_loc)}` : x.from_loc && x.to_loc ? `${locName(x.from_loc)} → ${locName(x.to_loc)}` : x.to_loc ? `ที่${locName(x.to_loc)}` : `ที่${locName(x.from_loc)}`;
+    return <>{x.kind === "waste" ? <span className="red">{k}</span> : k} {path}{x.note ? <div className="small muted">{x.note}</div> : null}</>;
+  };
+  const sign = (e) => (e.kind === "adjust" && e.m.from_loc && !e.m.to_loc ? "−" : e.main < 0 ? "−" : e.main > 0 ? "+" : "");
+  return (
+    <div style={{ flexBasis: "100%", marginTop: 6 }}>
+      <div className="bar" style={{ gap: 6 }}>
+        <button type="button" className="ghost sm" onClick={() => shift(-1)}>‹</button>
+        <b>ประวัติ {item.name} · {TH[m - 1]} {y + 543}</b>
+        <button type="button" className="ghost sm" onClick={() => shift(1)}>›</button>
+      </div>
+      {err ? <p className="red">โหลดประวัติไม่ได้: {err}</p> : !h ? <p className="muted small">กำลังโหลด…</p> : (
+        <div className="scroll"><table className="grid">
+          <thead><tr><th>วันที่</th><th>รายการ</th><th>จำนวน</th><th>คงเหลือคลังกลาง</th></tr></thead>
+          <tbody>
+            <tr><td></td><td className="muted">ยกมาต้นเดือน</td><td></td><td className="r"><b>{fmt(h.open)}</b></td></tr>
+            {!h.rows.length ? <tr><td colSpan={4} className="muted">เดือนนี้ไม่มีรายการ</td></tr> : h.rows.map((e) => (
+              <tr key={e.id}>
+                <td className="nw">{dd(e.d)}</td>
+                <td>{what(e)}</td>
+                <td className="r nw">{e.main ? sign(e) : ""}{fmt(e.qty)} {item.unit}</td>
+                <td className="r">{e.main ? <b className={e.bal < 0 ? "red" : ""}>{fmt(e.bal)}</b> : <span className="muted">{fmt(e.bal)}</span>}</td>
+              </tr>))}
+          </tbody>
+        </table></div>)}
+      <p className="small muted" style={{ margin: "4px 0" }}>ตัวเลขจาง = รายการที่ไม่ผ่านคลังกลาง (เช่น ซื้อให้ร้านตรง ย้ายระหว่างร้าน) ยอดคลังกลางไม่เปลี่ยน</p>
+    </div>);
+}
+
 function StockTab({ data, reload, setMsg }) {
   const [op, setOp] = useState(null);   // { id, to, qty, note, editId }
+  const [hist, setHist] = useState(null);   // id สินค้าที่เปิดดูประวัติ
   const [busy, setBusy] = useState(false), [err, setErr] = useState(""), [all, setAll] = useState(false), [q, setQ] = useState("");
   const qs = q.trim();
   const rows = data.items.map((it) => ({ it, s: data.stockById[it.id] }))
@@ -1572,11 +1637,13 @@ function StockTab({ data, reload, setMsg }) {
             {(!op.editId || !isWaste) && <button disabled={busy} onClick={() => save(false)}>{busy ? "กำลังบันทึก…" : op.editId ? "บันทึกที่แก้" : "ย้าย"}</button>}
             {(!op.editId || isWaste) && <button className="ghost red" disabled={busy} onClick={() => save(true)}>{op.editId ? "บันทึกของเสียที่แก้" : "ของเสีย"}</button>}
             <button className="ghost" onClick={() => setOp(null)}>ยกเลิก</button>
+            <button type="button" className="ghost" onClick={() => setHist(hist === it.id ? null : it.id)}>{hist === it.id ? "ปิดประวัติ" : "ดูประวัติ"}</button>
           </div>
           {cost != null && <p className="small muted" style={{ flexBasis: "100%", margin: "2px 0" }}>{isWaste
             ? <>ของเสีย: ตัดออกจากคลังกลาง ไม่เป็นต้นทุนของร้านไหน · ประมาณ {fmt(cost, 2)} บาท</>
             : <>ต้นทุนของ{LOC_NAME[op.to]} ประมาณ {fmt(cost, 2)} บาท (ราคาเฉลี่ย {fmt(s.avg_cost, 2)}/{it.unit} ไม่รวม VAT){A(op.qty) > A(s.qty) ? <b className="red"> · เกินที่มี ({fmt(s.qty)})</b> : null}</>}</p>}
           {err && <p className="red" style={{ flexBasis: "100%", margin: 0 }}>{err}</p>}
+          {hist === it.id && <ItemHistory item={it} date={data.date} />}
         </div>}
       </div>);
   };
