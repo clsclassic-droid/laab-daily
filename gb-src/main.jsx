@@ -10,8 +10,9 @@ import { supabase } from "../supabaseClient.js";
 const SHOPS = { GBS: { name: "ซัน", loc: "gbs", bank: false }, GBK: { name: "เกด", loc: "gbk", bank: true } };
 const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay"];
 const WH_LINK = "../wh/"; // หน้าซื้อของ/คลังกลาง
-const LOC_NAME = { factory: "โรงงาน", gbs: "ซัน", gbk: "เกด", main: "คลังหลัก", ns: "ร้านก๋วยเตี๋ยว", ls: "ร้านลาบ", s1: "ส.1" };
-const MOVE_LOCS = ["factory", "gbs", "gbk", "ns", "s1"]; // ร้านก๋วยเตี๋ยว = ย้ายไปเก็บไว้เฉยๆ · ส.1 (7 ธ.ค. 2569) = บูธร้านก๋วยเตี๋ยว ขาย/ใช้จริง ของเหลือคืนโรงงานทุกวัน
+const LOC_NAME = { factory: "โรงงาน", gbs: "ซัน", gbk: "เกด", main: "คลังกลาง", ns: "ร้านก๋วยเตี๋ยว", ls: "ร้านลาบ", s1: "ส.1" };
+// 8 ธ.ค. 2569: คลังกลาง (main) = ที่เก็บของซื้อมา เช่น โคขุนย่าง (ไม่เก็บที่โรงงานแล้ว) · ย้ายกับคลังกลางได้เฉพาะของที่ไม่ได้ผลิตเอง
+const MOVE_LOCS = ["factory", "main", "gbs", "gbk", "ns", "s1"]; // ร้านก๋วยเตี๋ยว = ย้ายไปเก็บไว้เฉยๆ · ส.1 (7 ธ.ค. 2569) = บูธร้านก๋วยเตี๋ยว ขาย/ใช้จริง ของเหลือคืนโรงงานทุกวัน
 // ส.1 กับร้านก๋วยเตี๋ยวเป็นร้านเดียวกัน → ย้ายระหว่างกันไม่ต้องบันทึก · ส.1 ย้ายได้แค่ของที่มีบิลโรงลูกชิ้น (ลูกชิ้นแพ็ค/น้ำจิ้ม)
 const sameShop = (a, b) => (a === "ns" && b === "s1") || (a === "s1" && b === "ns");
 // ชื่อลูกค้าที่หน้าโรงลูกชิ้น ↔ ที่ตั้ง (ร้านก๋วยเตี๋ยว = ลูกค้า "ร้านก๋วยเตี๋ยวดาวเทียม")
@@ -264,7 +265,11 @@ const Num = ({ value, onChange, ph, w, onBlur }) => (
 async function recordMoves(day, items, from, to, qty, note = "", amt = "") {
   const isNew = from === "new";
   const use = to === "use"; // ร้านก๋วยเตี๋ยวใช้เอง
-  const kind = isNew ? "new" : use ? "use" : to === "factory" ? "return" : from === "factory" ? "draw" : "transfer";
+  const kind = isNew ? "new" : use ? "use" : to === "factory" || to === "main" ? "return" : from === "factory" || from === "main" ? "draw" : "transfer";
+  if (from === "main" || to === "main") {
+    const bad = items.filter((i) => A(qty[i.id]) > 0 && i.is_produced);
+    if (bad.length) throw new Error("ของที่โรงงานผลิต ย้ายกับคลังกลางไม่ได้ (" + bad.map((i) => i.name).join(", ") + ")");
+  }
   if (use && from !== "ns") throw new Error("\"ใช้เอง\" ใช้ได้กับร้านก๋วยเตี๋ยวเท่านั้น");
   if (sameShop(from, to)) throw new Error("ส.1 กับร้านก๋วยเตี๋ยวเป็นร้านเดียวกัน ย้ายกันไม่ต้องบันทึก");
   if (from === "s1" || to === "s1") {
@@ -281,7 +286,7 @@ async function recordMoves(day, items, from, to, qty, note = "", amt = "") {
   if (!isNew && from === to) throw new Error("ต้นทางกับปลายทางต้องไม่ใช่ที่เดียวกัน");
   const itemById = Object.fromEntries(items.map((i) => [i.id, i]));
   // ลูกชิ้นแพ็ค/น้ำจิ้ม: เบิก/คืนโรงงาน และ ซัน/เกด ↔ ร้านก๋วยเตี๋ยว = บิลโรงลูกชิ้น (ข้อมูลจริงที่เดียว)
-  const viaFt = kind === "draw" || kind === "return" || (kind === "transfer" && ["ns", "s1"].some((l) => from === l || to === l));
+  const viaFt = ((kind === "draw" || kind === "return") && (from === "factory" || to === "factory")) || (kind === "transfer" && ["ns", "s1"].some((l) => from === l || to === l));
   const ftRows = viaFt ? rows.filter((r) => itemById[r.item_id].ft_product_id) : [];
   const invRows = rows.filter((r) => !ftRows.includes(r));
   const stamp = Date.now();
@@ -374,11 +379,14 @@ function MovesTab({ day, ent, reload, setMsg }) {
   const closedLocs = (...locs) => Object.entries(SHOPS).filter(([e, sh]) => locs.includes(sh.loc) && day.cash.some((c) => c.entity === e && c.is_closed)).map(([, sh]) => sh.name);
   const lockMsg = (names) => `${names.join(" และ ")}ปิดยอดวันนี้แล้ว — ไปที่เมนูขาย กด "ปลดล็อก" ก่อน แล้วปิดยอดใหม่หลังแก้เสร็จ`;
   const gLocked = (g) => closedLocs(g.m.from_loc, g.m.to_loc);
-  const items = day.items.filter((i) => i.is_active && ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category));
+  // 8 ธ.ค. 2569: ไม้ปิ้งทุกตัว (หน่วย "ไม้") อยู่ในเมนูนี้เสมอ แม้ย้ายไปหมวดซื้อของ (เช่น โคขุนย่าง → หมวดค่าแคปหมู ถั่ว ขนม ของหวาน โคขุนย่าง)
+  const items = day.items.filter((i) => i.is_active && (i.unit === "ไม้" || ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category)));
   const isNew = from === "new";
   useEffect(() => { if ((to === "use" && from !== "ns") || sameShop(from, to)) setTo("factory"); }, [from]);
   const s1Mode = from === "s1" || to === "s1";
-  const formItems = s1Mode ? items.filter((i) => i.ft_product_id) : items; // ส.1 = ลูกชิ้นแพ็ค/น้ำจิ้ม
+  const mainMode = from === "main" || to === "main", facMode = from === "factory" || to === "factory" || isNew;
+  // ส.1 = ลูกชิ้นแพ็ค/น้ำจิ้ม · คลังกลาง = ของซื้อมาเท่านั้น · โรงงาน/เข้าใหม่ = ของที่โรงงานผลิต (โคขุนย่างเบิกจากคลังกลาง)
+  const formItems = s1Mode ? items.filter((i) => i.ft_product_id) : mainMode ? items.filter((i) => !i.is_produced) : facMode ? items.filter((i) => i.is_produced) : items;
   const sameDay = !editG && !isNew && from !== to && day.moves.some((m) => m.from_loc === from && m.to_loc === to);
   const save = async () => {
     const lk = closedLocs(from, to, ...(editG ? [editG.m.from_loc, editG.m.to_loc] : []));
@@ -455,7 +463,7 @@ function MovesTab({ day, ent, reload, setMsg }) {
             <tr key={i.id}><td>{i.name}</td><td className="r"><Num value={qty[i.id] ?? ""} onChange={(v) => setQty({ ...qty, [i.id]: v })} w="6em" /></td><td className="muted">{i.unit}</td></tr>
           ))}
         </tbody></table>
-        {isNew && <label>ค่าของ (ถ้าซื้อเข้า เช่น โคขุน · ร้านก๋วยเตี๋ยวจ่าย)<Num value={amt} onChange={setAmt} ph="บาท" /></label>}
+        {isNew && <label>ค่าของ (ถ้าซื้อเข้า · ร้านก๋วยเตี๋ยวจ่าย)<Num value={amt} onChange={setAmt} ph="บาท" /></label>}
         <label>หมายเหตุ<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
         {editG ? <div className="row"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกการแก้"}</button>
             <button className="ghost" disabled={busy} onClick={cancelEdit}>ยกเลิกการแก้</button></div>
@@ -598,7 +606,7 @@ function SellTab({ day, ent, reload, setMsg }) {
     } catch (e) { setMsg(e.message); }
   };
   // ปุ่ม "ย้ายของที่เหลือ": ของที่เหลือแต่ละแถวส่งไปตามที่เลือก แล้วช่องเหลือกลับเป็น 0
-  const DEST = [["", "เก็บไว้ที่ร้าน"], [ent === "GBS" ? "gbk" : "gbs", ent === "GBS" ? "เกด" : "ซัน"], ["factory", "โรงงาน"], ["ns", "ร้านก๋วยเตี๋ยว"], ["s1", "ส.1"]];
+  const DEST = [["", "เก็บไว้ที่ร้าน"], [ent === "GBS" ? "gbk" : "gbs", ent === "GBS" ? "เกด" : "ซัน"], ["factory", "โรงงาน"], ["main", "คลังกลาง"], ["ns", "ร้านก๋วยเตี๋ยว"], ["s1", "ส.1"]];
   const toMove = sell.rows.filter((r) => r.left > 0 && dest[r.s.item_id]);
   // ย้ายของตามช่อง "ส่งไป" · คืนรายการ item_id ที่ย้ายสำเร็จ (ย้ายได้บางส่วนแล้วพลาด → throw พร้อมแก้ช่องเหลือแถวที่ย้ายแล้ว)
   const doMoveLeft = async () => {
@@ -637,7 +645,7 @@ function SellTab({ day, ent, reload, setMsg }) {
               <td className="r">{r.open ? fmt(r.open) : ""}</td><td className="r">{r.inn ? fmt(r.inn) : ""}</td><td className="r">{r.out ? fmt(r.out) : ""}</td>
               <td className="r cnt">{closed ? fmt(r.left) : <Num value={r.leftStr} ph="0" w="5em" onChange={(v) => setLeft({ ...left, [r.s.item_id]: v })} />}</td>
               {!closed && <td>{r.left > 0 && <select className="dest" value={dest[r.s.item_id] || ""} onChange={(e) => setDest({ ...dest, [r.s.item_id]: e.target.value })}>
-                {DEST.filter(([v]) => v !== "s1" || r.it.ft_product_id).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>}</td>}
+                {DEST.filter(([v]) => (v !== "s1" || r.it.ft_product_id) && (v !== "factory" || r.it.is_produced) && (v !== "main" || !r.it.is_produced)).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>}</td>}
               <td className={"r b " + (r.sold < 0 ? "red" : "")}>{fmt(r.sold)}</td><td className={"r " + (r.s.price == null ? "red" : "")}>{r.s.price == null ? "ยังไม่ตั้ง" : fmt(A(r.s.price))}</td><td className="r">{fmt(r.amount)}</td></tr>
           ))}</tbody>
           <tfoot><tr><td colSpan={closed ? 7 : 8}>รวมยอดขาย</td><td className="r b">{fmt(sell.total)}</td></tr></tfoot></table></div>
