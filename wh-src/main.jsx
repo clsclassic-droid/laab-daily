@@ -987,7 +987,8 @@ const ENT_LOCS = Object.fromEntries(ENTS.map(([k]) => [k, Object.keys(LOC_ENT).f
            + ส่วนที่เกิน = staff_advances (เบิกล่วงหน้า ลูกหนี้ 1032) · ยอดคงค้าง บวก = ร้านค้างจ่าย ลบ = พนักงานติดร้าน
    ลงบัญชีที่หน้าร้านเหมือนเดิม: ร้านลาบ/ก๋วยเตี๋ยว → ตั้ง cash_counts.is_closed = false ให้หน้าร้านลงบัญชีใหม่ตอนเปิดวันนั้น
                                 ซัน/เกด → ลงตอนปิดยอด/บันทึกเช็คชื่อ · วันที่ล็อก/ปิดยอดแล้ว แก้ไม่ได้ (ต้องปลดล็อกที่หน้าร้าน)
-   โรงลูกชิ้นใช้ระบบค่าแรงหน้า FT (คนละตาราง) — ไม่อยู่ในตารางนี้ */
+   โรงลูกชิ้น (8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 18:08): ย้ายมากรอกที่ตารางนี้ เลิกใช้ค่าแรงหน้า FT · เริ่มนับ 1 ธ.ค. ยอดยกมา 0
+     ไม่มีหน้าปิดยอด → ฐานข้อมูลลงบัญชีให้เองทุกครั้งที่บันทึก (trigger ft_wage_post → ft_post_wage_day ใบ FT-YYMMDD-W/X/Y) */
 const WG_SHOPS = [["NS", "ร้านก๋วยเตี๋ยว"], ["LS", "ร้านลาบ"], ["GBS", "ซัน"], ["GBK", "เกด"], ["FT", "โรงลูกชิ้น"]];
 const WG_WD = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 const wgThDate = (d) => `${Number(d.slice(8))} ${["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."][Number(d.slice(5, 7)) - 1]} ${Number(d.slice(0, 4)) + 543}`;
@@ -1072,12 +1073,11 @@ function DragBox({ id, children }) {
   );
 }
 function WageGrid({ date, setMsg }) {
-  const [ent, setEnt] = useState("NS"), [ym, setYm] = useState(date.slice(0, 7));
+  const [ent, setEnt] = useState(() => initialParam("wg", WG_SHOPS.map(([k]) => k), "NS")), [ym, setYm] = useState(date.slice(0, 7));
   const [d, setD] = useState(null), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const [cur, setCur] = useState(null), [mng, setMng] = useState(false);
   const from = ym + "-01", to = monthEnd(from), nDays = Number(to.slice(8)), today = todayTH();
   const load = useCallback(async () => {
-    if (ent === "FT") { setD(null); return; }
     setErr("");
     try {
       const E = (q) => q.eq("entity", ent);
@@ -1123,6 +1123,7 @@ function WageGrid({ date, setMsg }) {
   /* ── บันทึก 1 ช่อง ── */
   const saveCell = async (e, i, f) => {
     const dt = dayOf(i), c = cell(e, dt);
+    if (ent === "FT" && dt < "2026-12-01") return setMsg("ค่าแรงโรงลูกชิ้นเริ่มนับ 1 ธ.ค. 2569 — ก่อนหน้านั้นอยู่ในระบบเดิมหน้า FT");
     if (locked(dt)) return setMsg(`${shopName}${ent.startsWith("GB") ? "ปิดยอด" : "ล็อก"}วันที่ ${wgThDate(dt)} แล้ว — ไปหน้า${shopName} กด "ปลดล็อก" ก่อน`);
     const pChanged = Math.abs(f.p - c.p) > 0.004;
     if (pChanged && c.advs.some((a) => a.payment_method === "transfer" || a.settled_period))
@@ -1143,17 +1144,16 @@ function WageGrid({ date, setMsg }) {
       }
       // ร้านลาบ/ก๋วยเตี๋ยว: ให้หน้าร้านลงบัญชีวันนั้นใหม่ (ขึ้นในรายการ "ยังไม่ลงบัญชี")
       if (ent === "LS" || ent === "NS") chk(await supabase.from("cash_counts").update({ is_closed: false }).eq("entity", ent).eq("count_date", dt).eq("is_locked", false));
-      setCur(null); setMsg(ent === "LS" || ent === "NS" ? `บันทึกแล้ว — เปิดหน้า${shopName}วันที่ ${wgThDate(dt)} เพื่อลงบัญชีใหม่` : "บันทึกแล้ว — ลงบัญชีตอนปิดยอดหน้า" + shopName);
+      setCur(null); setMsg(ent === "LS" || ent === "NS" ? `บันทึกแล้ว — เปิดหน้า${shopName}วันที่ ${wgThDate(dt)} เพื่อลงบัญชีใหม่` : ent === "FT" ? "บันทึกแล้ว — ลงบัญชีโรงลูกชิ้นให้แล้ว" : "บันทึกแล้ว — ลงบัญชีตอนปิดยอดหน้า" + shopName);
       await load();
     } catch (er) { setMsg("บันทึกไม่ได้: " + errText(er)); }
     setBusy(false);
   };
 
-  if (ent === "FT" || !d) return (
+  if (!d) return (
     <div className="card"><style>{WG_CSS}</style>
       <WgHead {...{ ent, setEnt, ym, stepMonth }} />
-      {ent === "FT" ? <p className="muted">ค่าแรงโรงลูกชิ้นใช้ระบบค่าแรงหน้าโรงลูกชิ้น (แท็บรายจ่าย) — ดูยอดรวมได้ที่ตารางสรุปด้านล่าง</p>
-        : err ? <p className="red">โหลดไม่ได้: {err}</p> : <p className="muted">กำลังโหลด…</p>}
+      {err ? <p className="red">โหลดไม่ได้: {err}</p> : <p className="muted">กำลังโหลด…</p>}
     </div>);
 
   const cols = d.emps.filter((x) => x.is_active || hasMonth(x.id)).sort((a, b) => (b.is_active - a.is_active) || a.name.localeCompare(b.name, "th"));
@@ -1297,25 +1297,18 @@ function WgEmps({ ent, shopName, d, hasMonth, bal, setMsg, reload, onClose }) {
 }
 
 /* ── เมนู ค่าแรง (6 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 23:00): สรุปค่าแรงทุกร้าน ดูอย่างเดียว · กรอกที่หน้าร้านแต่ละร้าน
-   ร้านลาบ/ก๋วยเตี๋ยว/ซัน/เกด = staff_attendance (+ ฝากไว้ − staff_wage_payments) · โรงลูกชิ้น = ft_attendance.earned + ft_wage_adjustments
-   ค้างจ่ายโรงลูกชิ้น = ยอดยกมา + ค่าแรง + ปรับ − จ่ายแล้ว (ทั้งหมดถึงวันที่เลือก) · ดึงทีละ 1,000 แถว + นับเทียบ */
+   ทุกร้านรวมโรงลูกชิ้น (ตั้งแต่ 8 ธ.ค. 2569) = staff_attendance (+ ฝากไว้ − staff_wage_payments − เบิก + หักเบิก) · ดึงทีละ 1,000 แถว + นับเทียบ */
 function WageTab({ date, setMsg }) {
   const from = monthStart(date), to = monthEnd(date), ym = date.slice(0, 7);
   const [d, setD] = useState(null), [err, setErr] = useState("");
   useEffect(() => {
     let live = true; setD(null); setErr("");
     (async () => {
-      const [emps, att, defAll, payAll, fe, fAtt, fAttAll, fAdj, fAdjAll, fPayAll, advAll, dedAll] = await Promise.all([
+      const [emps, att, defAll, payAll, advAll, dedAll] = await Promise.all([
         fetchAll("employees", "id,entity,name,is_active"),
         fetchAll("staff_attendance", "id,entity,employee_id,amount", (q) => q.gte("work_date", from).lte("work_date", to)),
         fetchAll("staff_attendance", "id,employee_id,amount", (q) => q.eq("deferred", true).lte("work_date", date)),
         fetchAll("staff_wage_payments", "id,employee_id,amount", (q) => q.lte("pay_date", date)),
-        fetchAll("ft_employees", "id,name,opening_balance,is_active"),
-        fetchAll("ft_attendance", "id,employee_id,earned", (q) => q.gte("work_date", from).lte("work_date", to)),
-        fetchAll("ft_attendance", "id,employee_id,earned", (q) => q.lte("work_date", date)),
-        fetchAll("ft_wage_adjustments", "id,employee_id,amount", (q) => q.eq("is_voided", false).gte("adj_date", from).lte("adj_date", to)),
-        fetchAll("ft_wage_adjustments", "id,employee_id,amount", (q) => q.eq("is_voided", false).lte("adj_date", date)),
-        fetchAll("ft_labor_payments", "id,employee_id,amount", (q) => q.eq("is_voided", false).lte("pay_date", date)),
         fetchAll("staff_advances", "id,employee_id,amount", (q) => q.lte("advance_date", date)),
         fetchAll("staff_attendance", "id,employee_id,advance_deducted", (q) => q.gt("advance_deducted", 0).lte("work_date", date)),
       ]);
@@ -1328,13 +1321,6 @@ function WageTab({ date, setMsg }) {
       // 8 ธ.ค. 2569: เบิกล่วงหน้า (ลบ) · หักเบิกจากค่าแรง (บวก) — ติดลบ = พนักงานติดร้าน
       for (const p of advAll) { const e = eById[p.employee_id]; if (e) { const x = get(e.id, e.name, e.entity); x.owed = r2(x.owed - A(p.amount)); } }
       for (const p of dedAll) { const e = eById[p.employee_id]; if (e) { const x = get(e.id, e.name, e.entity); x.owed = r2(x.owed + A(p.advance_deducted)); } }
-      const fById = Object.fromEntries(fe.map((e) => [e.id, e]));
-      const fx = (id) => { const e = fById[id]; return e ? get("ft:" + id, e.name, "FT") : null; };
-      for (const a of fAtt) { const x = fx(a.employee_id); if (x && A(a.earned) > 0) { x.days += 1; x.wage = r2(x.wage + A(a.earned)); } }
-      for (const a of fAdj) { const x = fx(a.employee_id); if (x) x.wage = r2(x.wage + A(a.amount)); }
-      for (const e of fe) { const t = r2(A(e.opening_balance) + fAttAll.filter((a) => a.employee_id === e.id).reduce((s, a) => s + A(a.earned), 0)
-          + fAdjAll.filter((a) => a.employee_id === e.id).reduce((s, a) => s + A(a.amount), 0) - fPayAll.filter((a) => a.employee_id === e.id).reduce((s, a) => s + A(a.amount), 0));
-        if (t || fAttAll.some((a) => a.employee_id === e.id)) { const x = fx(e.id); x.owed = t; } }
       const people = Object.values(P).filter((x) => x.days || x.wage || Math.abs(x.owed) > 0.004);
       if (live) setD(people);
     })().catch((e) => { if (live) setErr(errText(e)); });
@@ -1357,7 +1343,7 @@ function WageTab({ date, setMsg }) {
             <tr key={x.k} className={x.days || x.owed ? "" : "muted"}><td className="nw">{x.n}</td><td className="r">{x.people || ""}</td><td className="r">{x.days || ""}</td>
               <td className="r">{x.wage ? fmt(x.wage, 2) : "—"}</td><td className={"r " + (x.owed > 0.004 ? "red b" : "")}>{Math.abs(x.owed) > 0.004 ? fmt(x.owed, 2) : ""}</td></tr>))}</tbody>
           <tfoot><tr><td>รวม</td><td></td><td className="r">{T.days || ""}</td><td className="r b">{fmt(T.wage, 2)}</td><td className={"r " + (T.owed > 0.004 ? "red b" : "")}>{Math.abs(T.owed) > 0.004 ? fmt(T.owed, 2) : ""}</td></tr></tfoot></table></div>
-        <p className="muted small">ค่าแรงเดือนนี้ = ทั้งเดือน {ym} · ฝากไว้ค้างจ่าย = ยอดค้างสะสมถึงวันที่ {date.slice(8)}/{date.slice(5, 7)} · โรงลูกชิ้นคิดจากระบบค่าแรงหน้า FT (ยอดยกมา + ค่าแรง + ปรับ − จ่ายแล้ว)</p>
+        <p className="muted small">ค่าแรงเดือนนี้ = ทั้งเดือน {ym} · ฝากไว้ค้างจ่าย = ยอดค้างสะสมถึงวันที่ {date.slice(8)}/{date.slice(5, 7)} · โรงลูกชิ้นนับตั้งแต่ 1 ธ.ค. 2569 (ระบบค่าแรงหน้า FT เดิมเลิกใช้แล้ว)</p>
       </div>
       <div className="card">
         <h2>รายคน</h2>
@@ -1366,7 +1352,7 @@ function WageTab({ date, setMsg }) {
             <tbody>{people.map((x) => (
               <tr key={x.id}><td className="nw">{x.name}</td><td className="nw">{ENT_NAME[x.ent]}</td><td className="r">{x.days || ""}</td><td className="r">{x.wage ? fmt(x.wage, 2) : ""}</td>
                 <td className={"r " + (x.owed > 0.004 ? "red b" : "")}>{Math.abs(x.owed) > 0.004 ? fmt(x.owed, 2) : ""}</td></tr>))}</tbody></table></div>)}
-        <p className="muted small">ค้างจ่าย ติดลบ = พนักงานติดร้าน (เบิกล่วงหน้า) · กรอกได้ที่ตารางค่าแรงด้านบน หรือหน้าร้านแต่ละร้านเหมือนเดิม (โรงลูกชิ้น: แท็บรายจ่ายหน้า FT)</p>
+        <p className="muted small">ค้างจ่าย ติดลบ = พนักงานติดร้าน (เบิกล่วงหน้า) · กรอกได้ที่ตารางค่าแรงด้านบน หรือหน้าร้านแต่ละร้านเหมือนเดิม (โรงลูกชิ้น: กรอกที่ตารางด้านบนเท่านั้น)</p>
       </div>
     </>
   );
@@ -2520,7 +2506,7 @@ function HomePage({ date }) {
 
 function App() {
   const [session, setSession] = useState(undefined);
-  const [date, setDate] = useState(() => initialDate(todayTH())), [tab, setTab] = useState("ov");
+  const [date, setDate] = useState(() => initialDate(todayTH())), [tab, setTab] = useState(() => initialParam("tab", ["ov", "buy", "fixed", "wage", "stock", "ic", "items"], "ov"));   // ?tab= (8 ธ.ค. 2569 ลิงก์จากหน้า FT)
   const [data, setData] = useState(null), [msg, setMsg] = useState(""), [err, setErr] = useState("");
   const [billId, setBillId] = useState(null);   // บิลที่กำลังใส่สินค้า (อยู่รอดตอนเปลี่ยนวันที่)
   useEffect(() => {
