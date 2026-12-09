@@ -585,7 +585,8 @@ function SellTab({ day, ent, reload, setMsg }) {
         catch (e) { setMsg("ย้ายของที่เหลือไม่ได้ ยังไม่ปิดยอด: " + e.message); setBusy(false); return; }
       }
       chk(await supabase.from("inv_counts").delete().eq("count_date", day.date).eq("location", loc).eq("kind", "close"));
-      const counts = sell.rows.filter((r) => r.leftStr !== "" || moved.has(String(r.s.item_id))).map((r) => ({ count_date: day.date, location: loc, item_id: r.s.item_id, qty: moved.has(String(r.s.item_id)) ? 0 : r.left, kind: "close" }));
+      // 9 ธ.ค. 2569: บันทึกทุกแถว ช่องว่าง = 0 (เดิมข้ามช่องว่าง → ต้นงวดพรุ่งนี้ไปหยิบยอดนับเก่า เช่น โคขุนย่าง เกด 7 ธ.ค.)
+      const counts = sell.rows.map((r) => ({ count_date: day.date, location: loc, item_id: r.s.item_id, qty: moved.has(String(r.s.item_id)) ? 0 : r.left, kind: "close" }));
       if (counts.length) chk(await supabase.from("inv_counts").insert(counts));
       chk(await supabase.from("daily_sales").delete().eq("entity", ent).eq("sale_date", day.date));
       const sales = [{ entity: ent, sale_date: day.date, channel: "cash", amount: cashSales }];
