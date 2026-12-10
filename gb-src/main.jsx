@@ -494,7 +494,7 @@ function MovesTab({ day, ent, reload, setMsg }) {
             return <tr key={l + d}><td className="nw">{LOC_NAME[l]} {lab}</td>{items.map((i) => <td key={i.id} className="r">{t[i.id] ? fmt(t[i.id]) : ""}</td>)}</tr>;
           }))}</tbody></table></div>
       </div>
-      <FactoryStock items={items.filter((i) => i.unit === "ไม้")} date={day.date} reload={reload} setMsg={setMsg} />
+      <FactoryStock items={items.filter((i) => i.unit === "ไม้" && i.is_produced)} date={day.date} reload={reload} setMsg={setMsg} />
     </>
   );
 }
