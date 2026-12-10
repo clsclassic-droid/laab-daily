@@ -436,7 +436,9 @@ function MovesTab({ day, ent, reload, setMsg }) {
   const cancelEdit = () => { setEditG(null); setQty({}); setAmt(""); setNote(""); };
   // รวมรายการที่บันทึกพร้อมกันเป็นแถวเดียว
   const groups = [];
-  for (const m of day.moves.filter((m) => m.source === "gb-move" || MOVE_LOCS.includes(m.from_loc) || MOVE_LOCS.includes(m.to_loc))) {
+  // 10 ธ.ค. 2569: แสดงเฉพาะรายการที่มีสินค้าลูกชิ้นปิ้ง (ซ่อนของคลังกลาง → ร้านก๋วยเตี๋ยว เช่น โค้ก เบียร์)
+  const gbIds = new Set(items.map((i) => String(i.id)));
+  for (const m of day.moves.filter((m) => gbIds.has(String(m.item_id)) && (m.source === "gb-move" || MOVE_LOCS.includes(m.from_loc) || MOVE_LOCS.includes(m.to_loc)))) {
     const k = m.created_at.slice(0, 19) + m.from_loc + m.to_loc;
     let g = groups.find((x) => x.k === k);
     if (!g) groups.push(g = { k, m, ids: [], bills: [], q: {}, ft: false });
