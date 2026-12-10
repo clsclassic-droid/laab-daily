@@ -796,6 +796,28 @@ function WageCard({ day, ent, reload, setMsg }) {
   };
   const updEmp = async (e, patch) => { try { chk(await supabase.from("employees").update(patch).eq("id", e.id)); await reload(); } catch (er) { setMsg(er.message); } };
   const empName = (id) => emps.find((e) => e.id === id)?.name || "?";
+  // เบิกเงิน (11 ธ.ค. 2569 บอสหนึ่ง): ส่วนที่ไม่เกินค่าแรงที่ฝากไว้ = จ่ายที่ฝาก · ส่วนที่เกิน = เบิกล่วงหน้า (ลูกหนี้ 1032) — เหมือนตารางค่าแรงหน้าคลังกลาง
+  const advs = (day.adv || []).filter((a) => a.entity === ent);
+  const [advFor, setAdvFor] = useState(""), [advAmt, setAdvAmt] = useState("");
+  const addAdv = async () => {
+    const e = emps.find((x) => String(x.id) === String(advFor)), v = A(advAmt);
+    if (!e) return setMsg("เลือกพนักงานที่เบิก");
+    if (!(v > 0)) return setMsg("ใส่จำนวนเงินที่เบิก");
+    const dep = Math.max(0, A(day.owed?.[e.id])), fromDep = r2(Math.min(dep, v)), adv = r2(v - fromDep);
+    if (!confirm(`${e.name} เบิก ${fmt(v, 2)} บาท จากลิ้นชัก${SHOPS[ent].name}วันนี้?` + (fromDep ? `\n· ${fmt(fromDep, 2)} = จ่ายค่าแรงที่ฝากไว้` : "") + (adv ? `\n· ${fmt(adv, 2)} = เบิกล่วงหน้า (หักคืนวันหลังด้วย "มา·หักเบิก" ที่ตารางค่าแรงหน้าคลังกลาง)` : ""))) return;
+    setBusy(true);
+    try {
+      if (fromDep) chk(await supabase.from("staff_wage_payments").insert({ entity: ent, pay_date: day.date, employee_id: e.id, amount: fromDep }));
+      if (adv) chk(await supabase.from("staff_advances").insert({ entity: ent, advance_date: day.date, employee_id: e.id, amount: adv, payment_method: "cash", note: "หน้าร้าน" }));
+      await postDay(await loadDay(day.date), ent); setAdvFor(""); setAdvAmt(""); setMsg("บันทึกเบิกเงินแล้ว"); await reload();
+    } catch (er) { setMsg("บันทึกไม่ได้: " + er.message); }
+    setBusy(false);
+  };
+  const delAdv = async (a) => {
+    if (!confirm("ลบรายการเบิกล่วงหน้านี้?")) return;
+    try { chk(await supabase.from("staff_advances").delete().eq("id", a.id)); await postDay(await loadDay(day.date), ent); await reload(); } catch (er) { setMsg(er.message); }
+  };
+  const owesShop = emps.filter((e) => A(day.owed?.[e.id]) < -0.004);
   return (
     <div className="card">
       <h2>ค่าแรง (เช็คชื่อ) {SHOPS[ent].name}</h2>
@@ -819,6 +841,14 @@ function WageCard({ day, ent, reload, setMsg }) {
             <tr key={p.id} className="muted"><td>จ่ายแล้ววันนี้ · {empName(p.employee_id)}</td><td className="r">{fmt(A(p.amount), 2)}</td><td></td><td><button className="link" onClick={() => delPay(p)}>ลบ</button></td></tr>))}
         </tbody></table>
       </>}
+      <h3 className="h3">เบิกเงิน</h3>
+      {advs.length > 0 && <table className="grid"><tbody>{advs.map((a) => (
+        <tr key={a.id} className="muted"><td>เบิกล่วงหน้าวันนี้ · {empName(a.employee_id)}</td><td className="r">{fmt(A(a.amount), 2)}</td><td><button className="link" onClick={() => delAdv(a)}>ลบ</button></td></tr>))}</tbody></table>}
+      <div className="row"><label>พนักงาน<select value={advFor} onChange={(x) => setAdvFor(x.target.value)}><option value="">เลือก…</option>
+        {emps.filter((e) => e.is_active).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+        <label>จำนวนเงิน<Num value={advAmt} onChange={setAdvAmt} w="6em" /></label>
+        <button className="sm" disabled={busy} onClick={addAdv}>เบิก</button></div>
+      {owesShop.length > 0 && <p className="muted small">ติดเงินร้าน (เบิกล่วงหน้ายังไม่หักคืน): {owesShop.map((e) => `${e.name} ${fmt(-A(day.owed[e.id]), 2)}`).join(" · ")}</p>}
       <p className="muted small">ติ๊ก "มา" แล้วกดบันทึก ค่าแรงเป็นรายจ่ายของวันนี้ทันที · "จ่ายแล้ว" = หักเงินลิ้นชักวันนี้ · "ฝากไว้" = ไม่หักลิ้นชัก ยอดไปค้างจ่าย · วันที่มารับ กด "จ่ายที่ฝาก" = หักลิ้นชักวันนั้น ไม่นับเป็นรายจ่ายซ้ำ</p>
       <button className="link" onClick={() => setMng(!mng)}>{mng ? "ปิด" : "จัดการพนักงาน"}</button>
       {mng && <>
