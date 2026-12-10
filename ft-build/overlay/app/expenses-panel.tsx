@@ -4,7 +4,8 @@ import {toast} from 'sonner';
 import {emptyExpenses,validateExpenses,rateAt,employeeBalance,expenseTotals,materialDue,cents,materialAccounts,guessMaterialAccount,materialAccountName,type Expenses,type Employee,type Rate} from '@/lib/expenses';
 import LaborDay from './labor-day';
 import {savedFeedback} from '@/lib/save-feedback';
-import {supabase} from '@/src/supabase-adapter';
+import {supabase,isReadOnly} from '@/src/supabase-adapter';
+import WageCard from './wage-card';
 const fmt=(n:number)=>n.toLocaleString('th-TH',{maximumFractionDigits:2});
 const dayText=(date:string)=>new Date(date+'T12:00:00Z').toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'numeric'});
 const types={daily:'รายวัน',monthly:'รายเดือน'};
@@ -47,7 +48,7 @@ export default function ExpensesPanel({today,active,onBusy}:{today:string;active
  <div className="expense-tabs" role="group" aria-label="หมวดรายจ่าย"><button aria-pressed={section==='materials'} onClick={()=>setSection('materials')}>ค่าวัตถุดิบ</button><button aria-pressed={section==='labor'} onClick={()=>setSection('labor')}>ค่าแรง</button></div>
  <div onResetCapture={e=>{dirtyForms.current.delete(e.target as HTMLFormElement);setFormDirty(dirtyForms.current.size>0)}} onSubmitCapture={e=>{submittedForm.current=e.target as HTMLFormElement}} onChangeCapture={e=>{const form=(e.target as HTMLElement).closest('form');if(form){dirtyForms.current.add(form);setFormDirty(true)}}}>
  <div hidden={section!=='materials'}><WhTable rows={wh} error={whError}/><Materials state={state} month={month} today={today} busy={busy} submit={submit}/></div>
- <div hidden={section!=='labor'}>{/* 8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 18:08: ยกเลิกค่าแรงหน้านี้ ย้ายไปกรอกที่ตารางค่าแรงหน้าคลังกลาง (เริ่มนับ 1 ธ.ค. ยอดยกมา 0) · ข้อมูลเก่า (ถึง 30 ต.ค.) ยังอยู่ในฐานข้อมูล ไม่ลบ */}<p className="expense-callout">ค่าแรงโรงลูกชิ้นย้ายไปกรอกที่ <a href={WH_LINK+'?tab=wage&wg=FT'}>หน้าคลังกลาง → เมนูค่าแรง</a> (เลือก "โรงลูกชิ้น") ตั้งแต่ 8 ธ.ค. 2569 · นับค่าแรงตั้งแต่ 1 ธ.ค. 2569 · ลงบัญชีให้อัตโนมัติ</p></div></div>
+ <div hidden={section!=='labor'}>{/* 8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 18:08: ยกเลิกค่าแรงหน้านี้ ย้ายไปกรอกที่ตารางค่าแรงหน้าคลังกลาง (เริ่มนับ 1 ธ.ค. ยอดยกมา 0) · ข้อมูลเก่า (ถึง 30 ต.ค.) ยังอยู่ในฐานข้อมูล ไม่ลบ */}{/* 11 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": เพิ่มการ์ดเช็คชื่อ/จ่ายที่ฝาก/เบิกเงิน ที่หน้านี้ (ตารางเดียวกับหน้าคลังกลาง) */}<WageCard today={today} readOnly={isReadOnly()}/><p className="expense-callout">ดูทั้งเดือน หรือ "มา·หักเบิก" ได้ที่ <a href={WH_LINK+'?tab=wage&wg=FT'}>หน้าคลังกลาง → เมนูค่าแรง</a> (เลือก "โรงลูกชิ้น") · ข้อมูลชุดเดียวกัน กรอกหน้าไหนก็ได้</p></div></div>
  </section>;
 }
 function WhTable({rows,error}:{rows:WhRow[]|null;error:string}){
