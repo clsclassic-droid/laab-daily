@@ -1813,12 +1813,17 @@ function ExportCard({ data }) {
 
 /* ── เมนูภาพรวม: ทุกกิจการเดือนที่เลือก (จากสมุดบัญชี) + คลังกลาง ── */
 function OverviewTab({ data, setTab, setMsg }) {
-  const [ov, setOv] = useState(null), [err, setErr] = useState("");
+  const [ov, setOv] = useState(null), [err, setErr] = useState(""), [ic, setIc] = useState({});
+  // 11 ธ.ค. 2569: ติ๊ก "ตัดยอดระหว่างร้านออก" (จำไว้ในเครื่อง)
+  const [icOn, setIcOn] = useState(() => { try { return localStorage.getItem("wh-ov-ic") === "1"; } catch { return false; } });
+  const toggleIc = (v) => { setIcOn(v); try { localStorage.setItem("wh-ov-ic", v ? "1" : "0"); } catch {} };
   const from = monthStart(data.date), to = monthEnd(data.date);
   useEffect(() => {
-    let live = true; setOv(null); setErr("");
-    supabase.rpc("wh_overview", { p_from: from, p_to: to }).then(({ data: d, error }) => {
-      if (!live) return; if (error) setErr(errText(error)); else setOv(d || []);
+    let live = true; setOv(null); setErr(""); setIc({});
+    Promise.all([supabase.rpc("wh_overview", { p_from: from, p_to: to }), supabase.rpc("wh_overview_ic", { p_from: from, p_to: to })]).then(([a, b]) => {
+      if (!live) return;
+      if (a.error || b.error) return setErr(errText(a.error || b.error));
+      setOv(a.data || []); setIc(Object.fromEntries((b.data || []).map((r) => [r.entity, { s: r2(A(r.ic_sales)), c: r2(A(r.ic_cost)) }])));
     });
     return () => { live = false; };
   }, [from, to, data]);
@@ -1830,6 +1835,9 @@ function OverviewTab({ data, setTab, setMsg }) {
     return { e, n, sales, cost, exp, profit: r2(sales - cost - exp) };
   });
   const T = rows.filter((r) => !r.none).reduce((t, r) => ({ sales: t.sales + r.sales, cost: t.cost + r.cost, exp: t.exp + r.exp, profit: t.profit + r.profit }), { sales: 0, cost: 0, exp: 0, profit: 0 });
+  const icS = r2(Object.values(ic).reduce((t, x) => t + x.s, 0)), icC = r2(Object.values(ic).reduce((t, x) => t + x.c, 0));
+  const icShow = icOn && (icS || icC);
+  const Sub = ({ t, s, c }) => <tr className="muted small"><td style={{ paddingLeft: "1.2em" }}>↳ {t}</td><td className="r">{s != null ? fmt(s, 2) : ""}</td><td className="r">{c != null ? fmt(c, 2) : ""}</td><td></td><td></td></tr>;
   const flow = monthFlow(data);
   const stockVal = r2(data.stock.reduce((t, s) => t + A(s.value), 0));
   const debt = r2(data.credits.reduce((t, p) => t + Math.max(0, A(p.amount) - (data.paidBy[p.id] || 0)), 0));
@@ -1861,15 +1869,20 @@ function OverviewTab({ data, setTab, setMsg }) {
       </div>
       <div className="card">
         <h2>ทุกกิจการ เดือน {ym.slice(5)}/{ym.slice(0, 4)}</h2>
+        <label className="chk" style={{ margin: "0 0 8px" }}><input type="checkbox" checked={icOn} onChange={(x) => toggleIc(x.target.checked)} /> ตัดยอดระหว่างร้านออก</label>
         {err ? <p className="red">โหลดไม่ได้: {err}</p> : !ov ? <p className="muted">กำลังโหลด…</p> : (
           <div className="scroll"><table className="grid">
             <thead><tr><th>กิจการ</th><th>ยอดขาย (รวม VAT)</th><th>ต้นทุน</th><th>ค่าใช้จ่าย</th><th>กำไรเบื้องต้น</th></tr></thead>
             <tbody>{rows.map((r) => r.none ? (
               <tr key={r.e} className="muted"><td>{r.n}</td><td colSpan={4}>ยังไม่มีรายการเดือนนี้</td></tr>
             ) : (
-              <tr key={r.e}><td>{r.n}</td><td className="r">{fmt(r.sales, 2)}</td><td className="r">{fmt(r.cost, 2)}</td><td className="r">{fmt(r.exp, 2)}</td>
-                <td className={"r b" + (r.profit < 0 ? " red" : "")}>{fmt(r.profit, 2)}</td></tr>))}</tbody>
-            <tfoot><tr><td>รวม</td><td className="r">{fmt(r2(T.sales), 2)}</td><td className="r">{fmt(r2(T.cost), 2)}</td><td className="r">{fmt(r2(T.exp), 2)}</td><td className="r b">{fmt(r2(T.profit), 2)}</td></tr></tfoot>
+              <Fragment key={r.e}><tr><td>{r.n}</td><td className="r">{fmt(r.sales, 2)}</td><td className="r">{fmt(r.cost, 2)}</td><td className="r">{fmt(r.exp, 2)}</td>
+                <td className={"r b" + (r.profit < 0 ? " red" : "")}>{fmt(r.profit, 2)}</td></tr>
+                {icShow && ic[r.e]?.s ? <><Sub t="ขายให้ร้านในเครือ" s={ic[r.e].s} /><Sub t="ขายลูกค้าข้างนอก" s={r2(r.sales - ic[r.e].s)} /></> : null}
+                {icShow && ic[r.e]?.c ? <><Sub t="ต้นทุนจากร้านในเครือ" c={ic[r.e].c} /><Sub t="ต้นทุนข้างนอก" c={r2(r.cost - ic[r.e].c)} /></> : null}
+              </Fragment>))}
+              {icShow && <tr className="muted"><td>หักยอดระหว่างร้าน</td><td className="r">{fmt(-icS, 2)}</td><td className="r">{fmt(-icC, 2)}</td><td></td><td className="r">{Math.abs(icS - icC) > 0.004 ? fmt(r2(icC - icS), 2) : ""}</td></tr>}</tbody>
+            <tfoot><tr><td>{icShow ? "รวม (ยอดจริง)" : "รวม"}</td><td className="r">{fmt(r2(T.sales - (icShow ? icS : 0)), 2)}</td><td className="r">{fmt(r2(T.cost - (icShow ? icC : 0)), 2)}</td><td className="r">{fmt(r2(T.exp), 2)}</td><td className="r b">{fmt(r2(T.profit + (icShow ? icC - icS : 0)), 2)}</td></tr></tfoot>
           </table></div>)}
         <p className="small muted">จากสมุดบัญชีของแต่ละร้าน (ลงจากหน้าร้าน + หน้าคลังกลาง) · กำไรเบื้องต้น = ยอดขายรวม VAT − ต้นทุน − ค่าใช้จ่าย ยังไม่หัก VAT ขาย/ภาษี
           · โรงลูกชิ้นยังไม่มีต้นทุนก่อน พ.ย. 69 · ลูกชิ้นปิ้งยังไม่หักต้นทุนลูกชิ้น · ร้านลาบดูกำไรหลัง VAT ที่แดชบอร์ดร้านลาบ · ไม่แสดงเงินคงเหลือ เพราะบัญชียังไม่มียอดเงินตั้งต้น</p>
