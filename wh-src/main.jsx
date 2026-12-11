@@ -102,7 +102,7 @@ async function fetchLocStock(date) {
 }
 
 async function loadAll(date) {
-  const [items, cats, purchases, monthMoves, stock, credits, payments, bills, billLines, locStock, lastPrices, groups, stores] = await Promise.all([
+  const [items, cats, purchases, monthMoves, stock, credits, payments, bills, billLines, locStock, lastPrices, groups, stores, gbCounted] = await Promise.all([
     fetchAll("inv_items", "*"),
     fetchAll("inv_categories", "*", (q) => q, "name"),
     fetchAll("inv_purchases", "*", (q) => q.eq("purchase_date", date)),
@@ -117,7 +117,10 @@ async function loadAll(date) {
     fetchLastPrices(date),
     fetchAll("inv_cat_groups", "*", (q) => q, "sort_order"),   // หัวข้อ (19 พ.ย.)
     fetchAll("stores", "id,name", (q) => q, "name"),            // รายชื่อร้านที่ซื้อ ชุดเดียวกับหน้าร้านลาบ (27 พ.ย.)
+    // ซัน/เกด ปิดยอดวันนี้แล้วหรือยัง (มียอดนับ close) — ตารางสต๊อกทุกที่ติดป้าย "ยังไม่ปิดยอด" (11 ธ.ค. 2569)
+    fetchAll("inv_counts", "id,location", (q) => q.eq("count_date", date).eq("kind", "close").in("location", ["gbs", "gbk"])),
   ]);
+  const gbClosed = { gbs: gbCounted.some((c) => c.location === "gbs"), gbk: gbCounted.some((c) => c.location === "gbk") };
   const billSum = {};
   for (const l of billLines) billSum[l.bill_id] = r2((billSum[l.bill_id] || 0) + A(l.amount));
   cats.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
@@ -128,7 +131,7 @@ async function loadAll(date) {
   const bySort = (a, c) => (a.sort_order ?? 0) - (c.sort_order ?? 0) || a.name.localeCompare(c.name, "th");
   const vendors = [...new Set([...stores.map((s) => s.name), ...items.map((i) => i.def_vendor_name), ...purchases.map((p) => p.vendor_name), ...credits.map((p) => p.vendor_name)]
     .filter((v) => v && v !== "—"))].sort((a, b) => a.localeCompare(b, "th"));
-  return { date, vendors, items, cats: cats.filter((c) => c.is_active).sort(bySort), allCats: [...cats].sort(bySort), groups: [...groups].sort(bySort), purchases, moves, monthMoves, stock, credits, payments, paidBy, bills, billSum, locStock,
+  return { date, vendors, items, cats: cats.filter((c) => c.is_active).sort(bySort), allCats: [...cats].sort(bySort), groups: [...groups].sort(bySort), purchases, moves, monthMoves, stock, credits, payments, paidBy, bills, billSum, locStock, gbClosed,
     // ราคาครั้งก่อน = ราคาซื้อล่าสุด · ยังไม่เคยซื้อ → ราคาตั้งต้น (start_price, 30 พ.ย. 2569) แถวนี้ไม่มีวันที่
     lastBy: { ...Object.fromEntries(items.filter((i) => i.start_price != null && A(i.start_price) > 0).map((i) => [i.id, { item_id: i.id, purchase_date: null, unit_price: i.start_price, start: true }])),
       ...Object.fromEntries(lastPrices.map((x) => [x.item_id, x])) },
@@ -1738,12 +1741,12 @@ function LocStockTable({ data }) {
       <h2>สต๊อกทุกที่ ณ สิ้นวันที่ {dm(data.date)}</h2>
       {!rows.length ? <p className="muted">ไม่มีของคงเหลือ</p> : (
         <div className="scroll"><table className="grid">
-          <thead><tr><th>สินค้า</th>{STOCK_COLS.map(([k, v]) => <th key={k}>{v}</th>)}</tr></thead>
+          <thead><tr><th>สินค้า</th>{STOCK_COLS.map(([k, v]) => <th key={k}>{v}{data.gbClosed && k in data.gbClosed && !data.gbClosed[k] && <div className="small red">ยังไม่ปิดยอด</div>}</th>)}</tr></thead>
           <tbody>{rows.map(({ it, q }) => (
             <tr key={it.id}><td>{it.name} <span className="small muted">{it.unit}</span></td>
               {STOCK_COLS.map(([k]) => <td key={k} className={"r" + (q[k] < 0 ? " red b" : "")}>{q[k] ? fmt(q[k]) : ""}</td>)}</tr>))}</tbody>
         </table></div>)}
-      <p className="small muted">นับจากการซื้อเข้าคลังกลาง + การย้ายของทุกหน้า (ลูกชิ้นปิ้ง · FT · คลังกลาง) ถึงสิ้นวันที่เลือก · ของที่เบิกจากคลังกลางไปร้านถือว่าใช้แล้ว ไม่ขึ้นเป็นสต๊อกร้าน · ตัวแดง = ติดลบ (ย้ายออกมากกว่าที่มี ควรเช็ค)</p>
+      <p className="small muted">นับจากการซื้อเข้าคลังกลาง + การย้ายของทุกหน้า (ลูกชิ้นปิ้ง · FT · คลังกลาง) ถึงสิ้นวันที่เลือก · ซัน/เกด = ของเหลือที่นับตอนปิดยอดล่าสุด + ของเข้า/ออกหลังจากนั้น (วันที่ "ยังไม่ปิดยอด" ยังไม่หักที่ขายไป) · ของที่เบิกจากคลังกลางไปร้านถือว่าใช้แล้ว ไม่ขึ้นเป็นสต๊อกร้าน · ตัวแดง = ติดลบ (ย้ายออกมากกว่าที่มี ควรเช็ค)</p>
     </div>
   );
 }
