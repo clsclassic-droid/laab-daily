@@ -23,8 +23,8 @@ async function loadDay(date:string):Promise<Day>{
  const [emps,att,pays,advs,defAll,payAll,advAll,dedAll]=await Promise.all([
   supabase.from('employees').select('id,name,rate,is_active').eq('entity',ENT).order('name').then(chk),
   supabase.from('staff_attendance').select('id,employee_id,amount,deferred,advance_deducted').eq('entity',ENT).eq('work_date',date).then(chk),
-  supabase.from('staff_wage_payments').select('id,employee_id,amount,created_at').eq('entity',ENT).eq('pay_date',date).order('created_at').then(chk),
-  supabase.from('staff_advances').select('id,employee_id,amount,payment_method').eq('entity',ENT).eq('advance_date',date).then(chk),
+  supabase.from('staff_wage_payments').select('id,employee_id,amount,note,created_at').eq('entity',ENT).eq('pay_date',date).order('created_at').then(chk),
+  supabase.from('staff_advances').select('id,employee_id,amount,payment_method,note').eq('entity',ENT).eq('advance_date',date).then(chk),
   fetchAll('staff_attendance','id,employee_id,amount',q=>q.eq('entity',ENT).eq('deferred',true).lte('work_date',date)),
   fetchAll('staff_wage_payments','id,employee_id,amount',q=>q.eq('entity',ENT).lte('pay_date',date)),
   fetchAll('staff_advances','id,employee_id,amount',q=>q.eq('entity',ENT).lte('advance_date',date)),
@@ -46,16 +46,27 @@ async function loadDay(date:string):Promise<Day>{
  for(const p of payAll)depOwed[p.employee_id]=r2((depOwed[p.employee_id]||0)-A(p.amount));
  return {emps:emps as Emp[],att:att as any[],pays:pays as any[],advs:advs as any[],owed,advOwed,depOwed};
 }
+// รายการเงินที่ปุ่ม "จ่ายแล้ว" สร้างเอง (12 ธ.ค. 2569) — ติดป้ายหมายเหตุ ไว้ลบ/สร้างใหม่ทุกครั้งที่บันทึกเช็คชื่อ
+const CK='เช็คชื่อ',isCk=(x:any)=>String(x?.note||'').startsWith(CK);
+type Dr={on:boolean;amt:string;mode:''|'paid'|'def';paid:string;tc:boolean};
+function PayInp({value,onChange}:{value:string;onChange:(v:string)=>void}){
+ return <input inputMode="decimal" aria-label="จ่ายวันนี้" value={value} style={{width:'6em',textAlign:'right'}} onChange={e=>onChange(e.target.value.replace(/[^\d.,-]/g,''))}/>;
+}
 function Num({value,onChange,w}:{value:string;onChange:(v:string)=>void;w?:string}){
  return <input inputMode="decimal" value={value} style={{width:w||'6em',textAlign:'right'}} onChange={e=>onChange(e.target.value.replace(/[^\d.,]/g,''))}/>;
 }
 export default function WageCard({today,readOnly}:{today:string;readOnly?:boolean}){
  const [date,setDate]=useState(today<START?START:today),[day,setDay]=useState<Day|null>(null),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
- const [draft,setDraft]=useState<Record<string,{on:boolean;amt:string;def:boolean}>>({}),[payAmt,setPayAmt]=useState<Record<string,string>>({});
+ const [draft,setDraft]=useState<Record<string,Dr>>({}),[payAmt,setPayAmt]=useState<Record<string,string>>({});
  const [advFor,setAdvFor]=useState(''),[advAmt,setAdvAmt]=useState(''),[rowAdv,setRowAdv]=useState(''),[rowAmt,setRowAmt]=useState(''),[mng,setMng]=useState(false),[nw,setNw]=useState({name:'',rate:''}),[rates,setRates]=useState<Record<string,string>>({});
  async function reload(d=date){setErr('');try{const x=await loadDay(d);setDay(x);
-  const dr:Record<string,{on:boolean;amt:string;def:boolean}>={};
-  for(const e of x.emps){const a=x.att.find(t=>t.employee_id===e.id);dr[e.id]=a?{on:true,amt:String(A(a.amount)),def:!!a.deferred}:{on:false,amt:String(A(e.rate)||''),def:false};}
+  const dr:Record<string,Dr>={};
+  for(const e of x.emps){const a=x.att.find(t=>t.employee_id===e.id);
+   const ckP=r2(x.pays.filter(p=>p.employee_id===e.id&&isCk(p)).reduce((t,p)=>t+A(p.amount),0)),ckA=r2(x.advs.filter(v=>v.employee_id===e.id&&isCk(v)).reduce((t,v)=>t+A(v.amount),0));
+   if(!a){dr[e.id]={on:false,amt:String(A(e.rate)||''),mode:'',paid:'',tc:false};continue;}
+   const W=A(a.amount),ded=Math.min(A(a.advance_deducted),W);
+   dr[e.id]=a.deferred?(ckP>0?{on:true,amt:String(W),mode:'paid',paid:String(ckP),tc:false}:{on:true,amt:String(W),mode:'def',paid:'',tc:false})
+    :{on:true,amt:String(W),mode:'paid',paid:ded>=W-0.004?'0':String(r2(W-ded+ckP+ckA)),tc:false};}
   setDraft(dr);setPayAmt({});setRates(Object.fromEntries(x.emps.map(e=>[e.id,String(A(e.rate)||'')])));
  }catch(e){setErr('โหลดค่าแรงไม่ได้: '+(e as Error).message)}}
  useEffect(()=>{void reload(date)},[date]);
@@ -64,18 +75,49 @@ export default function WageCard({today,readOnly}:{today:string;readOnly?:boolea
  if(!day)return <p className="muted">กำลังโหลดค่าแรง…</p>;
  const {emps,att,pays,advs,owed,advOwed,depOwed}=day;
  const shown=emps.filter(e=>e.is_active||att.some(a=>a.employee_id===e.id));
- const set=(id:string,k:string,v:unknown)=>setDraft({...draft,[id]:{...draft[id],[k]:v}});
+ const set=(id:string,k:string,v:unknown)=>setDraft({...draft,[id]:{...draft[id],[k]:v,tc:true}});
+ const tick=(id:string,on:boolean)=>setDraft({...draft,[id]:{...draft[id],on,mode:'',paid:'',tc:true}});   // ติ๊กมา: ยังไม่เลือกจ่าย/ฝาก
+ // ยอดก่อนเช็คชื่อวันนี้ (ไม่นับรายการที่เช็คชื่อวันนี้สร้าง) ไว้คิดว่ายอดที่จ่ายไปหักอะไร
+ const base=(id:string)=>{const a=att.find(x=>x.employee_id===id),ckP=pays.filter(p=>p.employee_id===id&&isCk(p)).reduce((t,p)=>t+A(p.amount),0),ckA=advs.filter(v=>v.employee_id===id&&isCk(v)).reduce((t,v)=>t+A(v.amount),0);
+  return {dep:r2(A(depOwed[id])-(a?.deferred?A(a.amount):0)+ckP),adv:r2(A(advOwed[id])-ckA+(a&&!a.deferred?Math.min(A(a.advance_deducted),A(a.amount)):0))};};
+ /* จ่ายแล้ว → กรอกยอดที่จ่าย (12 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): เท่าค่าแรง = จ่ายครบ · น้อยกว่า = ที่เหลือเข้ายอดฝาก
+    มากกว่า = ส่วนเกินหักยอดฝากก่อน ที่เหลือเป็นค้างเบิก · 0 หรือ - = หักค้างเบิก (ค้างเบิกไม่พอ ส่วนที่เหลือเข้ายอดฝาก) */
+ const plan=(id:string)=>{const d=draft[id],W=A(d.amt),b=base(id);
+  if(d.mode==='def')return {deferred:true,ded:0,pay:0,adv:0,text:`ฝากทั้งหมด ${fmt(W)}`};
+  const s=d.paid.trim();if(s==='')return {err:'ใส่ยอดที่จ่าย'};
+  if(s==='-'||A(s)===0){const V=Math.max(0,b.adv);
+   if(V<=0.004)return {deferred:true,ded:0,pay:0,adv:0,text:`ไม่มีค้างเบิก → เข้ายอดฝาก ${fmt(W)}`};
+   return {deferred:false,ded:W,pay:0,adv:0,text:V>=W-0.004?`หักค้างเบิก ${fmt(W)}`:`หักค้างเบิก ${fmt(V)} · เข้ายอดฝาก ${fmt(r2(W-V))}`};}
+  const P=A(s);if(P<0)return {err:'ยอดจ่ายติดลบไม่ได้'};
+  if(Math.abs(P-W)<0.005)return {deferred:false,ded:0,pay:0,adv:0,text:'จ่ายครบ'};
+  if(P<W)return {deferred:true,ded:0,pay:r2(P),adv:0,text:`จ่าย ${fmt(P)} · เข้ายอดฝาก ${fmt(r2(W-P))}`};
+  const E=r2(P-W),fromDep=r2(Math.min(Math.max(b.dep,0),E)),adv=r2(E-fromDep);
+  return {deferred:false,ded:0,pay:fromDep,adv,text:`จ่ายเกิน ${fmt(E)}`+(fromDep?` · หักยอดฝาก ${fmt(fromDep)}`:'')+(adv?` · เป็นค้างเบิก ${fmt(adv)}`:'')};};
+ const shownBal=(id:string)=>{let dep=A(depOwed[id]),adv=A(advOwed[id]);if(adv<0){dep=r2(dep-adv);adv=0;}if(dep<0){adv=r2(adv-dep);dep=0;}return {dep,adv};};
  const sumOn=r2(shown.reduce((t,e)=>t+(draft[e.id]?.on?A(draft[e.id].amt):0),0));
  const empName=(id:string)=>emps.find(e=>e.id===id)?.name||'?';
  const owing=emps.filter(e=>A(owed[e.id])>0.004),owesShop=emps.filter(e=>A(owed[e.id])<-0.004);
  const tooEarly=date<START,lock=busy||readOnly||tooEarly;
- const save=()=>{const bad=shown.find(e=>draft[e.id]?.on&&!(A(draft[e.id].amt)>0));if(bad)return void toast.error(`ใส่ค่าแรงของ ${bad.name}`);
+ const save=()=>{const on=shown.filter(e=>draft[e.id]?.on);
+  const bad=on.find(e=>!(A(draft[e.id].amt)>0));if(bad)return void toast.error(`ใส่ค่าแรงของ ${bad.name}`);
+  const nomode=on.find(e=>draft[e.id].tc&&!draft[e.id].mode);if(nomode)return void toast.error(`กด "จ่ายแล้ว" หรือ "ฝากไว้" ของ ${nomode.name}`);
+  const plans:Record<string,any>={};for(const e of on)if(draft[e.id].tc){const pl=plan(e.id);if(pl.err)return void toast.error(`${e.name}: ${pl.err}`);plans[e.id]=pl;}
+  const touched=shown.filter(e=>draft[e.id]?.tc).map(e=>e.id);
   void run(async()=>{
+   // ลบรายการเงินที่เช็คชื่อเคยสร้างของคนที่แก้ แล้วสร้างใหม่ตามยอดที่จ่าย (กดบันทึกซ้ำไม่ซ้ำซ้อน)
+   if(touched.length){chk(await supabase.from('staff_wage_payments').delete().eq('entity',ENT).eq('pay_date',date).in('employee_id',touched).like('note',CK+'%'));
+    chk(await supabase.from('staff_advances').delete().eq('entity',ENT).eq('advance_date',date).in('employee_id',touched).like('note',CK+'%'));}
    chk(await supabase.from('staff_attendance').delete().eq('entity',ENT).eq('work_date',date));
-   // คงยอด "หักเบิก" ที่ลงจากตารางค่าแรงหน้าคลังกลางไว้ (ไม่เกินค่าแรง · ฝากไว้ = ไม่หัก)
-   const rows=shown.filter(e=>draft[e.id]?.on).map(e=>{const old=att.find(x=>x.employee_id===e.id),amt=A(draft[e.id].amt);
-    return {entity:ENT,work_date:date,employee_id:e.id,amount:amt,deferred:!!draft[e.id].def,advance_deducted:draft[e.id].def?0:Math.min(A(old?.advance_deducted),amt),updated_at:new Date().toISOString()}});
+   const now=new Date().toISOString();
+   // คนที่ไม่ได้แก้ = คงค่าเดิม (รวม "หักเบิก" ที่ลงจากตารางค่าแรงหน้าคลังกลาง)
+   const rows=on.map(e=>{const old=att.find(x=>x.employee_id===e.id),amt=A(draft[e.id].amt),pl=plans[e.id];
+    return pl?{entity:ENT,work_date:date,employee_id:e.id,amount:amt,deferred:pl.deferred,advance_deducted:pl.ded,updated_at:now}
+     :{entity:ENT,work_date:date,employee_id:e.id,amount:amt,deferred:!!old?.deferred,advance_deducted:old?.deferred?0:Math.min(A(old?.advance_deducted),amt),updated_at:now}});
    if(rows.length)chk(await supabase.from('staff_attendance').insert(rows));
+   const py=on.filter(e=>plans[e.id]?.pay>0).map(e=>({entity:ENT,pay_date:date,employee_id:e.id,amount:plans[e.id].pay,note:CK}));
+   if(py.length)chk(await supabase.from('staff_wage_payments').insert(py));
+   const av=on.filter(e=>plans[e.id]?.adv>0).map(e=>({entity:ENT,advance_date:date,employee_id:e.id,amount:plans[e.id].adv,payment_method:'cash',note:CK+' (จ่ายเกินค่าแรง)'}));
+   if(av.length)chk(await supabase.from('staff_advances').insert(av));
   },'บันทึกเช็คชื่อแล้ว');};
  const payBack=(e:Emp)=>{const v=A(payAmt[e.id]??owed[e.id]);if(!(v>0))return void toast.error('ใส่ยอดที่จ่าย');
   if(v>A(owed[e.id])+0.004)return void toast.error(`${e.name} ค้างอยู่แค่ ${fmt(owed[e.id])} บาท`);
@@ -107,27 +149,28 @@ export default function WageCard({today,readOnly}:{today:string;readOnly?:boolea
   {tooEarly&&<p className="expense-callout">นับค่าแรงหน้านี้ตั้งแต่ 1 ธ.ค. 2569</p>}
   {!shown.length?<p className="muted">ยังไม่มีรายชื่อพนักงาน กด "จัดการพนักงาน" ด้านล่างเพื่อเพิ่ม</p>:
   <div className="expense-table"><table style={{tableLayout:'fixed',width:'100%'}}><colgroup><col style={{width:'14%'}}/><col style={{width:'8%'}}/><col style={{width:'14%'}}/><col style={{width:'12%'}}/><col style={{width:'12%'}}/><col/></colgroup><thead><tr><th>ชื่อ</th><th>มา</th><th>ค่าแรง</th><th>ยอดฝาก</th><th>ค้างเบิก</th><th>วันนี้</th></tr></thead><tbody>
-   {shown.map(e=>{const d=draft[e.id]||{on:false,amt:'',def:false};return <Fragment key={e.id}><tr className={d.on?'':'muted'}><td>{e.name}</td>
-    <td><input type="checkbox" style={{width:'1.4em',height:'1.4em'}} checked={d.on} disabled={lock} onChange={x=>set(e.id,'on',x.target.checked)}/></td>
+   {shown.map(e=>{const d=draft[e.id]||{on:false,amt:'',mode:'',paid:'',tc:false},bal=shownBal(e.id),pl=d.on&&d.mode==='paid'?plan(e.id):null;return <Fragment key={e.id}><tr className={d.on?'':'muted'}><td>{e.name}</td>
+    <td><input type="checkbox" style={{width:'1.4em',height:'1.4em'}} checked={d.on} disabled={lock} onChange={x=>tick(e.id,x.target.checked)}/></td>
     <td>{d.on?<Num value={d.amt} onChange={v=>set(e.id,'amt',v)} w="100%"/>:''}</td>
-    <td>{A(depOwed[e.id])>0.004?<b>{fmt(depOwed[e.id])}</b>:''}</td>
-    <td>{A(advOwed[e.id])>0.004?<b>{fmt(advOwed[e.id])}</b>:''}</td>
-    <td><span style={{display:'inline-flex',gap:4,flexWrap:'wrap'}}>{d.on&&<><button type="button" disabled={lock} style={seg(!d.def)} onClick={()=>set(e.id,'def',false)}>จ่ายแล้ว</button><button type="button" disabled={lock} style={seg(d.def)} onClick={()=>set(e.id,'def',true)}>ฝากไว้</button></>}
+    <td>{bal.dep>0.004?<b>{fmt(bal.dep)}</b>:''}</td>
+    <td>{bal.adv>0.004?<b>{fmt(bal.adv)}</b>:''}</td>
+    <td><span style={{display:'inline-flex',gap:4,flexWrap:'wrap'}}>{d.on&&<><button type="button" disabled={lock} style={seg(d.mode==='paid')} onClick={()=>setDraft({...draft,[e.id]:{...d,mode:'paid',paid:d.mode==='paid'?d.paid:d.amt,tc:true}})}>จ่ายแล้ว</button><button type="button" disabled={lock} style={seg(d.mode==='def')} onClick={()=>setDraft({...draft,[e.id]:{...d,mode:'def',tc:true}})}>ฝากไว้</button></>}
      <button type="button" disabled={lock} style={seg(rowAdv===e.id)} onClick={()=>{setRowAdv(rowAdv===e.id?'':e.id);setRowAmt('')}}>เบิกเพิ่ม</button></span></td></tr>
+    {pl&&<tr className="wage-pay"><td colSpan={6}><span style={{display:'inline-flex',gap:6,alignItems:'center',flexWrap:'wrap'}}>{e.name} จ่ายวันนี้ <PayInp value={d.paid} onChange={v=>set(e.id,'paid',v)}/> บาท <span className={pl.err?'expense-callout':'muted'}>→ {pl.err||pl.text}</span></span></td></tr>}
     {rowAdv===e.id&&<tr><td colSpan={6}><span style={{display:'inline-flex',gap:6,alignItems:'center',flexWrap:'wrap'}}>{e.name} เบิกเพิ่ม <Num value={rowAmt} onChange={setRowAmt} w="6em"/> บาท <button type="button" disabled={lock} onClick={()=>addRowAdv(e)}>ยืนยันเบิก</button><button type="button" className="expense-link" onClick={()=>{setRowAdv('');setRowAmt('')}}>ยกเลิก</button></span></td></tr>}</Fragment>})}
   </tbody><tfoot><tr><td colSpan={2}>รวมค่าแรงวันนี้</td><td><b>{fmt(sumOn)}</b></td><td/><td/><td/></tr></tfoot></table></div>}
   {shown.length>0&&<button type="button" className="save" disabled={lock} onClick={save}>{busy?'กำลังบันทึก…':'บันทึกเช็คชื่อ'}</button>}
   {(owing.length>0||pays.length>0)&&<><h3>ค่าแรงที่ฝากไว้ (ค้างจ่าย ถึงวันนี้)</h3><div className="expense-table"><table><tbody>
    {owing.map(e=><tr key={e.id}><td>{e.name}</td><td><b>{fmt(owed[e.id])}</b></td><td><Num value={payAmt[e.id]??String(owed[e.id])} onChange={v=>setPayAmt({...payAmt,[e.id]:v})} w="5em"/></td><td><button type="button" disabled={lock} onClick={()=>payBack(e)}>จ่ายที่ฝาก</button></td></tr>)}
-   {pays.map(p=><tr key={p.id} className="muted"><td>จ่ายแล้ววันนี้ · {empName(p.employee_id)}</td><td>{fmt(A(p.amount))}</td><td/><td><button type="button" className="expense-link" disabled={lock} onClick={()=>delPay(p)}>ลบ</button></td></tr>)}
+   {pays.filter(p=>!isCk(p)).map(p=><tr key={p.id} className="muted"><td>จ่ายแล้ววันนี้ · {empName(p.employee_id)}</td><td>{fmt(A(p.amount))}</td><td/><td><button type="button" className="expense-link" disabled={lock} onClick={()=>delPay(p)}>ลบ</button></td></tr>)}
   </tbody></table></div></>}
   <h3>เบิกเงิน</h3>
-  {advs.length>0&&<div className="expense-table"><table><tbody>{advs.map(a=><tr key={a.id} className="muted"><td>เบิกล่วงหน้าวันนี้ · {empName(a.employee_id)}</td><td>{fmt(A(a.amount))}</td><td><button type="button" className="expense-link" disabled={lock} onClick={()=>delAdv(a)}>ลบ</button></td></tr>)}</tbody></table></div>}
+  {advs.some(a=>!isCk(a))&&<div className="expense-table"><table><tbody>{advs.filter(a=>!isCk(a)).map(a=><tr key={a.id} className="muted"><td>เบิกล่วงหน้าวันนี้ · {empName(a.employee_id)}</td><td>{fmt(A(a.amount))}</td><td><button type="button" className="expense-link" disabled={lock} onClick={()=>delAdv(a)}>ลบ</button></td></tr>)}</tbody></table></div>}
   <div className="expense-fields"><label>พนักงาน<select value={advFor} onChange={x=>setAdvFor(x.target.value)}><option value="">เลือก…</option>{emps.filter(e=>e.is_active).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
    <label>จำนวนเงิน<Num value={advAmt} onChange={setAdvAmt}/></label></div>
   <button type="button" disabled={lock} onClick={addAdv}>เบิก</button>
   {owesShop.length>0&&<p className="muted">ติดเงินโรงงาน (เบิกล่วงหน้ายังไม่หักคืน): {owesShop.map(e=>`${e.name} ${fmt(-A(owed[e.id]))}`).join(' · ')}</p>}
-  <p className="muted">ติ๊ก "มา" แล้วกดบันทึก ค่าแรงเป็นรายจ่ายของวันนั้นทันที · "จ่ายแล้ว" = จ่ายเงินสดวันนี้ · "ฝากไว้" = ยอดไปค้างจ่าย · วันที่มารับ กด "จ่ายที่ฝาก" ไม่นับเป็นรายจ่ายซ้ำ · ลงบัญชีให้อัตโนมัติ</p>
+  <p className="muted">ติ๊ก "มา" แล้วกด "จ่ายแล้ว" ใส่ยอดที่จ่ายจริง: เท่าค่าแรง = จ่ายครบ · น้อยกว่า = ที่เหลือเข้ายอดฝาก · มากกว่า = หักยอดฝากก่อน ที่เหลือเป็นค้างเบิก · 0 หรือ - = หักค้างเบิก · "ฝากไว้" = ไม่จ่ายเลย ฝากทั้งหมด · แล้วกดบันทึกเช็คชื่อ · วันที่มารับ กด "จ่ายที่ฝาก" ไม่นับเป็นรายจ่ายซ้ำ · ลงบัญชีให้อัตโนมัติ</p>
   <button type="button" className="expense-link" onClick={()=>setMng(!mng)}>{mng?'ปิด':'จัดการพนักงาน'}</button>
   {mng&&<><div className="expense-table"><table><thead><tr><th>ชื่อ</th><th>ค่าแรง/วัน</th><th/></tr></thead><tbody>
    {emps.map(e=><tr key={e.id} className={e.is_active?'':'muted'}><td>{e.name}</td><td><Num value={rates[e.id]??''} onChange={v=>setRates({...rates,[e.id]:v})} w="5em"/></td>

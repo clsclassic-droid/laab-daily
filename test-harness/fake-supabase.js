@@ -22,6 +22,7 @@ class Q {
   in(c, a) { this.f.push((r) => a.map(String).includes(String(r[c]))); return this; }
   is(c, v) { this.f.push((r) => (v === null ? r[c] == null : r[c] === v)); return this; }
   not(c, op, v) { if (op === "is" && v === null) this.f.push((r) => r[c] != null); return this; }
+  like(c, pat) { const re = new RegExp("^" + pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*") + "$"); this.f.push((r) => re.test(String(r[c] ?? ""))); return this; }
   or() { return this; }   // ไม่จำลอง (ได้แถวเกินมาได้ — โค้ดหน้าเว็บกรองซ้ำเอง)
   order(c) { this.ord.push(c); return this; }
   range(a, b) { this.r = [a, b]; return this; }
