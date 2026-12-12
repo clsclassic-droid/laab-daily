@@ -227,8 +227,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   // ค่าที่แสดง = ที่กำลังพิมพ์ ?? รายการวันนี้ ?? ค่าปกติของสินค้า (จำนวน/ราคา แปลงเป็นหน่วยที่กรอก)
   const val = (it) => {
     const p = single(it.id), d = draft[it.id] || {}, f = fac(it);
-    const base = p ? { qty: String(n4(A(p.qty) / f)), price: p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price))), amt: String(p.amount ?? ""), am: Math.abs(A(p.qty) * A(p.unit_price) - A(p.amount)) > 0.005, loc: p.for_loc, paid: p.paid_from, ent: p.paid_entity, inv: p.has_tax_invoice, vendor: p.vendor_name || "" }
-      : { qty: "", price: "", amt: "", am: false, loc: it.def_for_loc || "main", paid: it.def_paid_from || "pool", ent: it.def_paid_entity, inv: !!it.def_tax_invoice, vendor: it.def_vendor_name || "" };
+    const base = p ? { qty: String(n4(A(p.qty) / f)), price: p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price))), amt: String(p.amount ?? ""), am: Math.abs(A(p.qty) * A(p.unit_price) - A(p.amount)) > 0.005, loc: p.for_loc, paid: p.paid_from, ent: p.paid_entity, inv: p.has_tax_invoice, vendor: p.vendor_name || "", note: p.note || "" }
+      : { qty: "", price: "", amt: "", am: false, loc: it.def_for_loc || "main", paid: it.def_paid_from || "pool", ent: it.def_paid_entity, inv: !!it.def_tax_invoice, vendor: it.def_vendor_name || "", note: "" };
     return { ...base, ...d };
   };
   const last = (id) => data.lastBy[id];
@@ -241,7 +241,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   const commit = async (it, patch = {}) => {
     const v = { ...val(it), ...patch }, p = single(it.id), qty = A(v.qty), price = priceOf(it, v);
     if (v.am && A(v.amt) > 0 && !(qty > 0)) { setErr(`${it.name}: ใส่จำนวนก่อน แล้วระบบจะคิดราคาต่อหน่วยให้`); return; }
-    if (!p && !(qty > 0)) { setDraft((x) => { const n = { ...x }; if (patch.loc || patch.paid || patch.inv !== undefined || patch.vendor !== undefined) n[it.id] = { ...n[it.id], ...patch }; else delete n[it.id]; return n; }); return; }
+    if (!p && !(qty > 0)) { setDraft((x) => { const n = { ...x }; if (patch.loc || patch.paid || patch.inv !== undefined || patch.vendor !== undefined || patch.note !== undefined) n[it.id] = { ...n[it.id], ...patch }; else delete n[it.id]; return n; }); return; }
     if (qty > 0 && price == null) return;   // ยังไม่มีราคา — รอใส่ราคา (แถวสีส้ม)
     if (qty > 0 && icErr(v.loc, v.paid)) { setErr(`${it.name}: ${icErr(v.loc, v.paid)}`); return; }
     setBusy((b) => ({ ...b, [it.id]: true })); setErr("");
@@ -252,7 +252,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
         const f = fac(it);   // เก็บเป็นหน่วยเล็กเสมอ: จำนวน × f · ราคา ÷ f · ยอดเงินเท่าเดิม
         const row = { qty: n4(qty * f), unit_price: n4(price / f), amount: v.am ? r2(A(v.amt)) : r2(qty * price), for_loc: v.loc, paid_from: v.paid,
           paid_entity: entFor(v.loc, v.paid, v.ent), has_tax_invoice: v.paid === IC ? false : !!v.inv,
-          vendor_name: v.paid === IC ? ENT_NAME[entFor(v.loc, v.paid, v.ent)] : (v.vendor || "").trim() || null };
+          vendor_name: v.paid === IC ? ENT_NAME[entFor(v.loc, v.paid, v.ent)] : (v.vendor || "").trim() || null, note: (v.note || "").trim() || null };
         if (p) chk(await supabase.from("inv_purchases").update({ ...row, updated_at: new Date().toISOString() }).eq("id", p.id));
         else chk(await supabase.from("inv_purchases").insert({ ...row, purchase_date: data.date, item_id: it.id }));
       }
@@ -362,6 +362,10 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
               onChange={(val) => setD(it.id, editing ? "dv" : "vendor", val)}
               onBlur={(e) => { const x = e.target.value.trim(); if (editing) { if (x !== defVend) saveDef(it, "def_vendor_name", x || null); setDraft((o) => { const n = { ...o }; delete n[it.id]; return n; }); }
                 else if (draft[it.id] && draft[it.id].vendor !== undefined) commit(it, { vendor: x }); }} /></span>
+          {!editing && <span className="qp qnote"><span className="ql">หมายเหตุ</span>
+            <input className="qs qnoteinp" aria-label={`หมายเหตุ ${it.name}`} disabled={lock} placeholder="—" value={v.note || ""}
+              onChange={(e) => setD(it.id, "note", e.target.value)}
+              onBlur={(e) => { if (draft[it.id] && draft[it.id].note !== undefined) commit(it, { note: e.target.value.trim() }); }} /></span>}
           <span className="qp"><span className="ql">คชจ.ของ</span>
             <select className={"qs" + chg(ho ? "home" : v.loc, defLoc)} disabled={lock || ho} value={editing || ho ? defLoc : v.loc} onChange={(e) => onSel("loc", e.target.value)}>
               {(ho ? HOME_OPT : QLOC).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>
