@@ -15,8 +15,8 @@ with sync_playwright() as p:
     pg.wait_for_selector("text=ค่าแรง (เช็คชื่อ)"); pg.wait_for_timeout(500)
     check("มีหัวคอลัมน์ ยอดฝาก", pg.locator("th", has_text="ยอดฝาก").count() == 1)
     cells = pg.locator("table").first.locator("tbody tr").nth(0).locator("td")
-    check("ติ ยอดฝาก 300 (ฝาก 500 − จ่าย 200) ในคอลัมน์ยอดฝาก", cells.nth(3).inner_text().strip() == "300", cells.nth(3).inner_text())
-    check("ติ ค้างเบิกว่างก่อนเบิก", cells.nth(4).inner_text().strip() == "", cells.nth(4).inner_text())
+    check("ติ ยอดฝาก 300 (ฝาก 500 − จ่าย 200) ในคอลัมน์ยอดฝาก", cells.nth(4).inner_text().strip() == "300", cells.nth(5).inner_text())
+    check("ติ ค้างเบิกว่างก่อนเบิก", cells.nth(5).inner_text().strip() == "", cells.nth(5).inner_text())
     xs = [pg.locator("button", has_text="เบิกเพิ่ม").nth(i).bounding_box()["x"] for i in range(2)]
     pg.locator("table").first.locator("tbody tr").nth(1).locator("input[type=checkbox]").check(); pg.wait_for_timeout(200)
     xs2 = [pg.locator("button", has_text="เบิกเพิ่ม").nth(i).bounding_box()["x"] for i in range(2)]
@@ -39,7 +39,7 @@ with sync_playwright() as p:
         r = a[0]["rows"][0]
         check("ข้อมูลถูก (FT · e1 · 300 · วันที่เลือก · เงินสด)", (r["entity"], r["employee_id"], r["amount"], r["advance_date"], r["payment_method"]) == ("FT", "e1", 300, D, "cash"), r)
     check("ช่องใส่จำนวนปิดหลังบันทึก", pg.locator("button", has_text="ยืนยันเบิก").count() == 0)
-    c1 = pg.locator("table").first.locator("tbody tr").nth(0).locator("td"); check("ติ ค้างเบิก 300 ในคอลัมน์ค้างเบิก · ยอดฝากยัง 300", (c1.nth(4).inner_text().strip(), c1.nth(3).inner_text().strip()) == ("300", "300"), (c1.nth(3).inner_text(), c1.nth(4).inner_text()))
+    c1 = pg.locator("table").first.locator("tbody tr").nth(0).locator("td"); check("ติ ค้างเบิก 300 ในคอลัมน์ค้างเบิก · ยอดฝากยัง 300", (c1.nth(5).inner_text().strip(), c1.nth(4).inner_text().strip()) == ("300", "300"), (c1.nth(4).inner_text(), c1.nth(5).inner_text()))
     body = pg.inner_text("body"); check("บรรทัด 'ติดเงินโรงงาน' คิดสุทธิเหมือนเดิม (ติ ฝาก 300 − เบิก 300 = 0 → ไม่ขึ้น)", "ติ 300" not in body.split("ติดเงินโรงงาน")[-1][:60] if "ติดเงินโรงงาน" in body else True, body[-400:])
     # ยกเลิก
     pg.locator("button", has_text="เบิกเพิ่ม").nth(1).click(); pg.locator("button", has_text="ยกเลิก").click(); pg.wait_for_timeout(200)

@@ -15,7 +15,7 @@ def check(name, ok, info=""):
     if not ok: fails.append(name)
 def db(pg, t): return [r for r in pg.evaluate("window.__db")[t] if r.get("work_date", r.get("pay_date", r.get("advance_date"))) == D]
 import re
-def row(pg, name): return pg.locator("table").first.locator("tbody tr", has=pg.locator("td:first-child", has_text=re.compile("^" + name + "$"))).first
+def row(pg, name): return pg.locator("table").first.locator("tbody tr", has=pg.locator("td:first-child .wage-name", has_text=re.compile("^" + name + "$"))).first
 with sync_playwright() as p:
     b, pg, errs = open_page(p, seed, {}, "/test-harness/wage.html", "/tmp/th/wage.js", "**/wage.js*")
     pg.wait_for_selector("text=ค่าแรง (เช็คชื่อ)"); pg.wait_for_timeout(400)
@@ -47,7 +47,7 @@ with sync_playwright() as p:
     check("ง จ่าย 0: หักเบิก 500", (att["e4"]["deferred"], att["e4"]["advance_deducted"]) == (False, 500), att["e4"])
     check("จ จ่าย -: หักเบิก 500 (สุทธิ ค้างเบิก 0 ฝาก 300)", (att["e5"]["deferred"], att["e5"]["advance_deducted"]) == (False, 500), att["e5"])
     check("ฉ ฝากไว้: ฝากทั้งวัน ไม่มีเงิน", (att["e6"]["deferred"], pays.get("e6")) == (True, None), att["e6"])
-    def cols(n): c = row(pg, n).locator("td"); return (c.nth(3).inner_text().strip(), c.nth(4).inner_text().strip())
+    def cols(n): c = row(pg, n).locator("td"); return (c.nth(4).inner_text().strip(), c.nth(5).inner_text().strip())
     check("คอลัมน์ ข: ฝาก 200", cols("ข") == ("200", ""), cols("ข"))
     check("คอลัมน์ ค: ฝากว่าง · ค้างเบิก 200", cols("ค") == ("", "200"), cols("ค"))
     check("คอลัมน์ ง: ค้างเบิก 500", cols("ง") == ("", "500"), cols("ง"))
