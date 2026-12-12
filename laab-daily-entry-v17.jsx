@@ -501,7 +501,8 @@ async function setGrabPctDB(pct) {
    ═══════════ พนักงาน · ค่าแรง · เงินเบิกล่วงหน้า ═══════════
    คนรายวัน  : เช็คชื่อ → ลงค่าแรงและจ่ายสดวันนั้นเลย
    คนรายเดือน: ไม่ต้องเช็คชื่อ → ลงค่าแรงตอนปิดยอดสิ้นเดือน
-   เงินเบิกล่วงหน้า: ยังไม่ใช่ค่าแรง เก็บเป็นลูกหนี้ 1032 จนกว่าจะหักคืนสิ้นเดือน
+   เงินเบิกล่วงหน้า: ยังไม่ใช่ค่าแรง เก็บเป็นลูกหนี้ 1032 จนกว่าจะหักคืน
+     (คนรายวัน: "มา·หักเบิก" ตารางค่าแรงหน้าคลังกลาง · คนรายเดือน: ตอนปิดยอดสิ้นเดือน)
    ═══════════════════════════════════════════════════════════ */
 async function fetchEmployees() {
   const { data, error } = await supabase.from("employees")
@@ -629,6 +630,36 @@ async function fetchOpenAdvances() {
     .eq("entity", ENTITY).is("settled_period", null).order("advance_date");
   if (error) throw error;
   return data || [];
+}
+
+/* ยอดค้างเบิกจริงต่อคน (12 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") = เบิกทั้งหมด − หักรายวัน (มา·หักเบิก) − หักตอนปิดเดือนที่ปิดแล้ว
+   คิดแบบเดียวกับตารางค่าแรงหน้าคลังกลาง · ดึงทีละ 1,000 แถว + นับเทียบจำนวนจริง */
+async function fetchAllCounted(table, cols, filter) {
+  const { count, error } = await filter(supabase.from(table).select("id", { count: "exact", head: true }));
+  if (error) throw error;
+  if (typeof count !== "number") throw new Error(`นับแถว ${table} ไม่ได้`);
+  const out = [];
+  for (let from = 0; from < count; from += 1000) {
+    const { data, error: e2 } = await filter(supabase.from(table).select(cols)).order("id").range(from, from + 999);
+    if (e2) throw e2;
+    out.push(...(data || []));
+  }
+  if (out.length !== count) throw new Error(`โหลด ${table} ไม่ครบ (${out.length}/${count})`);
+  return out;
+}
+async function fetchAdvState() {
+  const [open, all, att, pay] = await Promise.all([
+    fetchOpenAdvances(),
+    fetchAllCounted("staff_advances", "id,employee_id,amount", (q) => q.eq("entity", ENTITY)),
+    fetchAllCounted("staff_attendance", "id,employee_id,advance_deducted", (q) => q.eq("entity", ENTITY).gt("advance_deducted", 0)),
+    fetchAllCounted("payroll_months", "id,employee_id,advance_deducted", (q) => q.eq("entity", ENTITY).eq("is_closed", true).gt("advance_deducted", 0)),
+  ]);
+  const bal = {};
+  const add = (id, v) => { bal[id] = r2((bal[id] || 0) + v); };
+  all.forEach((a) => add(a.employee_id, A(a.amount)));
+  att.forEach((a) => add(a.employee_id, -A(a.advance_deducted)));
+  pay.forEach((a) => add(a.employee_id, -A(a.advance_deducted)));
+  return { open, bal };
 }
 
 async function addAdvanceDB(date, employeeId, amount, method) {
@@ -2392,7 +2423,9 @@ function LaabEntryApp({ userEmail }) {
   const [wpayToday, setWpayToday] = useState([]);  // มารับค่าแรงที่ฝากไว้ วันที่เลือก
   const [wageOwed, setWageOwed] = useState({});    // ยอดฝากค้างถึงวันที่เลือก
   const [payAmt, setPayAmt] = useState({});
-  const [openAdv, setOpenAdv] = useState([]);     // เงินเบิกที่ยังไม่ได้หักคืน (ทุกวัน)
+  const [openAdv, setOpenAdv] = useState([]);     // เงินเบิกที่ยังไม่ได้ตัดใบ (ใช้ตัดใบตอนปิดเดือน)
+  const [advBal, setAdvBal] = useState({});       // ยอดค้างเบิกจริงต่อคน (หลังหักรายวัน/ปิดเดือน) — 12 ธ.ค. 2569
+  const applyAdv = (st) => { setOpenAdv(st.open); setAdvBal(st.bal); };
   const [apToday, setApToday] = useState([]);     // จ่ายชำระเจ้าหนี้ในวันที่เลือก (บันทึกจากหน้าเจ้าหนี้)
   const [whToday, setWhToday] = useState([]);     // รายการจากหน้าซื้อของ/คลังกลาง (ดูอย่างเดียว)
   const [view, setView] = useState("daily"); // "daily" | "dashboard" | "payables"
@@ -2433,10 +2466,10 @@ function LaabEntryApp({ userEmail }) {
     (async () => {
       try {
         const [c, v, g, emp, oa] = await Promise.all([
-          fetchCatalog(), fetchVendors(), fetchGrabPct(), fetchEmployees(), fetchOpenAdvances(),
+          fetchCatalog(), fetchVendors(), fetchGrabPct(), fetchEmployees(), fetchAdvState(),
         ]);
         setCatalogState(c); setVendorsState(v); setGrabPctState(g);
-        setEmployeesState(emp); setOpenAdv(oa);
+        setEmployeesState(emp); applyAdv(oa);
         setBootReady(true);
       } catch (e) {
         setBootError(String((e && e.message) || e));
@@ -2585,15 +2618,15 @@ function LaabEntryApp({ userEmail }) {
     track((async () => {
       const row = await addAdvanceDB(date, empId, amt, method);
       setAdvToday((p) => [...p, row]);
-      setOpenAdv(await fetchOpenAdvances());
+      applyAdv(await fetchAdvState());
     })());
   };
   const delAdvance = (id) => {
     setAdvToday((p) => p.filter((a) => a.id !== id));
     dirty();
-    track((async () => { await removeAdvanceDB(id); setOpenAdv(await fetchOpenAdvances()); })());
+    track((async () => { await removeAdvanceDB(id); applyAdv(await fetchAdvState()); })());
   };
-  const owedBy = (empId) => r2(openAdv.filter((a) => a.employee_id === empId).reduce((s, a) => s + A(a.amount), 0));
+  const owedBy = (empId) => Math.max(0, A(advBal[empId]));
 
   /* ── ทะเบียนพนักงาน ── */
   const addEmployee = () => {
@@ -2678,7 +2711,7 @@ function LaabEntryApp({ userEmail }) {
     track((async () => {
       try {
         await closePayrollDB(payPeriod, rows, payJournal);
-        setOpenAdv(await fetchOpenAdvances());
+        applyAdv(await fetchAdvState());
         setPayData((d) => d && ({ ...d, rows: d.rows.map((r) => ({ ...r, closed: true })) }));
       } finally {
         setPayrollClosing(false);
@@ -4364,8 +4397,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                     )}
                     <p className="enote">
                       คนรายวันจ่ายสดไปแล้วทุกวัน (ยอดที่โชว์คือรวมทั้งเดือน ไม่ลงบัญชีซ้ำ) — ใบสำคัญเดือนนี้ลงเฉพาะค่าแรงคนรายเดือน
-                      <br />ยอด "หักเงินเบิก" ตั้งให้เท่ายอดค้างอัตโนมัติ แก้ลงได้ · ระบบตัดเงินเบิกใบเก่าก่อน เฉพาะใบที่ยอดหักครอบคลุมเต็มใบ
-                      <br />หักเงินเบิกได้เฉพาะคนรายเดือน — คนรายวันรับเงินครบทุกวันแล้ว ไม่มีค่าแรงค้างให้หัก ถ้าคนรายวันค้างเบิกต้องเก็บเงินคืนเอง แล้วค่อยลบรายการเบิกวันนั้นออก
+                      <br />ยอด "หักเงินเบิก" ตั้งให้เท่ายอดค้างอัตโนมัติ (หักส่วนที่หัก "มา·หักเบิก" รายวันไปแล้วออกก่อน ไม่หักซ้ำ) แก้ลงได้ · ระบบตัดเงินเบิกใบเก่าก่อน เฉพาะใบที่ยอดหักครอบคลุมเต็มใบ
+                      <br />หักเงินเบิกตอนปิดเดือนได้เฉพาะคนรายเดือน — คนรายวันที่ค้างเบิก ให้หักคืนรายวันด้วย "มา·หักเบิก" ที่ตารางค่าแรงหน้าคลังกลาง
                     </p>
                     {payJournal && (
                       <div className="je">
@@ -4430,7 +4463,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               </div>
             )}
 
-            <div className="advhead">เงินเบิกล่วงหน้าวันนี้ <em>ยังไม่ใช่ค่าแรง — หักคืนตอนปิดยอดสิ้นเดือน</em></div>
+            <div className="advhead">เงินเบิกล่วงหน้าวันนี้ <em>ยังไม่ใช่ค่าแรง — หักคืนได้ด้วย "มา·หักเบิก" ที่ตารางค่าแรงหน้าคลังกลาง (คนรายวัน) หรือตอนปิดยอดสิ้นเดือน (คนรายเดือน)</em></div>
             {advToday.map((a) => (
               <div className="advrow" key={a.id}>
                 <span className="advname">{(empById[a.employee_id] || {}).name || "—"}</span>
@@ -4455,7 +4488,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               </div>
             )}
 
-            {openAdv.length > 0 && (
+            {employees.some((e) => owedBy(e.id) > 0) && (
               <div className="owedbox">
                 <b>ยอดค้างเบิก (ยังไม่ได้หักคืน)</b>
                 {employees.filter((e) => owedBy(e.id) > 0).map((e) => (
