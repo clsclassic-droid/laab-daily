@@ -17,6 +17,10 @@ const LOC_NAME = Object.fromEntries(LOCS.map(([k, v]) => [k, v.replace(" (ใช
 const homeOnlyCat = (data, cat) => { const c = (data.allCats || data.cats || []).find((x) => x.name === cat);
   return !!(c && (data.groups || []).some((g) => g.id === c.group_id && g.home_only)); };
 const HOME_OPT = [["home", "บ้าน"]];
+/* ค่าใช้จ่ายบ้าน รายการตามคน (12 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — ชื่อเต็ม "พ่อ แม่ (อาหาร)" (ชื่อสินค้าซ้ำกันไม่ได้)
+   ใต้หัวหมวดโชว์แค่ชื่อคน · เรียงตาม sort_order · หน้าบ้านสรุปคน × หมวด */
+const HOME_PEOPLE = ["พ่อ แม่", "พี่หนึ่ง น้องนัท", "เอก อิม", "อร มิน", "ปอเช่", "บ้าน"];
+const homeShort = (n) => (n || "").replace(/\s*\([^()]*\)\s*$/, "");
 const DRAW_TO = [...LOCS.filter(([k]) => k !== "main"), ["waste", "ของเสีย (ทิ้ง)"]];
 // 30 พ.ย. 2569: ใบกำกับภาษีในนามร้าน (vat_entity) — VAT ซื้อลงร้านนั้นทันที ของเข้าคลังทุนไม่รวม VAT · 6 ธ.ค. 2569: ร้านลาบแยก VAT ซื้อแล้ว เลือกได้
 const VAT_ENTS = [["", "ร้านที่ได้ของ (เดิม)"], ["LS", "ร้านลาบ"], ["NS", "ร้านก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
@@ -295,8 +299,9 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
     const vkey = (n) => (n || "").trim().replace(/^ร้าน\s*/, "").replace(/\s+/g, "");
     const vOf = (it) => { const l = today[it.id] || []; return vkey(l.length ? l[0].vendor_name : it.def_vendor_name); };
     const boughtOf = (it) => (today[it.id] || []).length > 0;
+    const hoSort = (a, b) => (homeOnlyCat(data, a.category) && homeOnlyCat(data, b.category) ? (a.sort_order ?? 9999) - (b.sort_order ?? 9999) : 0);   // ค่าใช้จ่ายบ้าน: เรียงตามคนที่บอสกำหนด
     for (const k of Object.keys(m)) m[k].sort((a, b) => { const x = vOf(a) || "\uffff", y = vOf(b) || "\uffff";
-      return x.localeCompare(y, "th") || (boughtOf(b) - boughtOf(a)) || a.name.localeCompare(b.name, "th"); });
+      return hoSort(a, b) || x.localeCompare(y, "th") || (boughtOf(b) - boughtOf(a)) || a.name.localeCompare(b.name, "th"); });
     const ks = SUB_ORDER.filter((k) => m[k]);
     return ks.map((k) => [k, ks.length > 1 ? (k === "main" ? "ใช้หลายร้าน" : QLOC.find(([x]) => x === k)[1]) : null, m[k]]);
   };
@@ -339,7 +344,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
                 if (!x || x === it.name) return drop();
                 if (data.items.some((i) => i.id !== it.id && i.name === x)) { setErr(`มีสินค้าชื่อ "${x}" แล้ว`); return drop(); }
                 saveDef(it, "name", x).then(drop); }} />
-            : <b>{it.name}</b>}{editing && <button className="link red" style={{ float: "right", marginLeft: 8 }} disabled={!!busy[it.id]}
+            : <b>{ho && showCat !== true ? homeShort(it.name) : it.name}</b>}{editing && <button className="link red" style={{ float: "right", marginLeft: 8 }} disabled={!!busy[it.id]}
               onClick={async (e) => { e.stopPropagation(); setBusy((b) => ({ ...b, [it.id]: true })); await deleteItem(it, reload, setMsg); setBusy((b) => { const n = { ...b }; delete n[it.id]; return n; }); }}>ลบ</button>}{showCat === true && !editing && <span className="qcat">{it.category || "ไม่มีหมวด"}</span>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
           <small>{l ? <>{l.start ? "ราคาตั้งต้น" : `เทียบ ${dTH(l.purchase_date)}`} · {fmt(lp, 2)}/{unitOf(it)}</> : "ยังไม่เคยซื้อ"}
             {hasPack(it) && (f > 1 && qty > 0
@@ -2466,14 +2471,20 @@ function HomePage({ date }) {
       const [mvOut, mvBack, pur, hf, subs, sa] = await Promise.all([
         fetchAll("inv_moves", "id,move_date,item_id,qty,unit_cost,unit_vat,note", (q) => q.eq("to_loc", "home").gte("move_date", from).lte("move_date", to), "move_date"),
         fetchAll("inv_moves", "id,move_date,item_id,qty,unit_cost,unit_vat,note", (q) => q.eq("from_loc", "home").gte("move_date", from).lte("move_date", to), "move_date"),
-        fetchAll("inv_purchases", "id,purchase_date,item_id,qty,amount,vendor_name", (q) => q.eq("for_loc", "home").gte("purchase_date", from).lte("purchase_date", to), "purchase_date"),
+        fetchAll("inv_purchases", "id,purchase_date,item_id,qty,amount,vendor_name,note", (q) => q.eq("for_loc", "home").gte("purchase_date", from).lte("purchase_date", to), "purchase_date"),
         fetchAll("home_fixed", "kind,amount,payment_method", (q) => q.eq("period", period)),
         fetchAll("fixed_subs", "id,name,sort_order", (q) => q.eq("owner", "HOME"), "sort_order"),
         fetchAll("fixed_sub_amounts", "sub_id,amount", (q) => q.eq("period", period)),
       ]);
       const ids = [...new Set([...mvOut, ...mvBack, ...pur].map((r) => r.item_id))];
-      const items = ids.length ? await fetchAll("inv_items", "id,name,unit,category", (q) => q.in("id", ids)) : [];
-      if (live) setD({ mvOut, mvBack, pur, hf, subs, sa, item: Object.fromEntries(items.map((i) => [i.id, i])) });
+      const [items, allCats, hgroups] = await Promise.all([
+        ids.length ? fetchAll("inv_items", "id,name,unit,category", (q) => q.in("id", ids)) : [],
+        fetchAll("inv_categories", "name,sort_order,group_id", (q) => q, "name"),
+        fetchAll("inv_cat_groups", "id", (q) => q.eq("home_only", true)),
+      ]);
+      const hg = new Set(hgroups.map((g) => g.id));
+      if (live) setD({ mvOut, mvBack, pur, hf, subs, sa, item: Object.fromEntries(items.map((i) => [i.id, i])),
+        hcats: allCats.filter((c) => hg.has(c.group_id)).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map((c) => c.name) });
     })().catch((e) => live && setErr(errText(e)));
     return () => { live = false; };
   }, [period]);
@@ -2492,6 +2503,16 @@ function HomePage({ date }) {
   const byCat = {};
   for (const x of [...draws, ...purs]) { const c = d.item[x.item_id]?.category || "ไม่มีหมวด"; byCat[c] = r2((byCat[c] || 0) + x.v); }
   if (tFix) byCat["คชจ.คงที่ (เช่า ไฟ น้ำ เน็ต Subscribe)"] = tFix;
+  // สรุปรายคน × หมวด (ซื้อในหมวดค่าใช้จ่ายบ้าน) — ชื่อคน = ชื่อสินค้าตัดวงเล็บท้าย · ไม่ตรงรายชื่อ = แถว "อื่นๆ"
+  const pc = {}, pcRows = {};
+  for (const x of purs) { const it = d.item[x.item_id]; if (!it || !d.hcats.includes(it.category)) continue;
+    const who = HOME_PEOPLE.includes(homeShort(it.name)) ? homeShort(it.name) : "อื่นๆ", k = who + "|" + it.category;
+    pc[k] = r2((pc[k] || 0) + x.v); (pcRows[k] = pcRows[k] || []).push(x); }
+  const pcWho = [...HOME_PEOPLE, ...(Object.keys(pc).some((k) => k.startsWith("อื่นๆ|")) ? ["อื่นๆ"] : [])];
+  const pcCell = (w, c) => pc[w + "|" + c] || 0;
+  const pcRowT = (w) => r2(d.hcats.reduce((t, c) => t + pcCell(w, c), 0)), pcColT = (c) => r2(pcWho.reduce((t, w) => t + pcCell(w, c), 0));
+  const pcAll = r2(pcWho.reduce((t, w) => t + pcRowT(w), 0));
+  const shortCat = (c) => c.replace(/^ค่า/, "");
   const thD = (s) => { const [, m, dd] = s.split("-"); return `${+dd}/${+m}`; };
   const section = (key, title, total, rows, render) => (
     <div className="qc open" style={{ marginTop: 10 }}>
@@ -2505,6 +2526,16 @@ function HomePage({ date }) {
       <div className="bar"><h2 style={{ margin: 0 }}>รายจ่ายบ้าน เดือน {period}</h2>
         <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(grand, 2)}</b> บาท</span></div>
       <p className="small muted" style={{ margin: "4px 0 6px" }}>ดูอย่างเดียว · กรอกที่คลังกลาง: เบิกไป "บ้าน" (หน้าสต๊อก) · ซื้อของ คชจ.ของ "บ้าน" · คชจ.คงที่ คอลัมน์บ้าน · ไม่ลงบัญชีร้านไหน</p>
+      <h3 className="fxh3">สรุปรายคน (ซื้อในหมวดค่าใช้จ่ายบ้าน)</h3>
+      <div style={{ overflowX: "auto" }}><table className="grid hpc"><thead><tr><th>คน</th>{d.hcats.map((c) => <th key={c} className="r">{shortCat(c)}</th>)}<th className="r">รวม</th></tr></thead>
+        <tbody>{pcWho.map((w) => <tr key={w}><td className="nw">{w === "บ้าน" ? "บ้าน (ใช้ร่วม)" : w}</td>
+          {d.hcats.map((c) => { const v = pcCell(w, c), k = w + "|" + c;
+            return <td key={c} className="r">{v ? <button className="link" onClick={() => setOpen((o) => ({ ...o, pc: o.pc === k ? null : k }))}>{fmt(v, 2)}</button> : <span className="muted">—</span>}</td>; })}
+          <td className="r"><b>{pcRowT(w) ? fmt(pcRowT(w), 2) : "—"}</b></td></tr>)}</tbody>
+        <tfoot><tr><td>รวม</td>{d.hcats.map((c) => <td key={c} className="r">{pcColT(c) ? fmt(pcColT(c), 2) : "—"}</td>)}<td className="r">{fmt(pcAll, 2)}</td></tr></tfoot></table></div>
+      {open.pc && pcRows[open.pc] && <div className="qr" style={{ marginTop: 6 }}><p className="small" style={{ margin: "4px 0" }}><b>{open.pc.split("|")[0]} · {open.pc.split("|")[1]}</b> <button className="link" onClick={() => setOpen((o) => ({ ...o, pc: null }))}>ปิด</button></p>
+        <table className="grid"><tbody>{pcRows[open.pc].map((x) => <tr key={x.id}><td className="nw">{thD(x.purchase_date)}</td><td>{x.note || d.item[x.item_id]?.name}{x.vendor_name && <span className="small muted"> · {x.vendor_name}</span>}</td><td className="r">{fmt(x.v, 2)}</td></tr>)}</tbody></table></div>}
+      <p className="small muted" style={{ margin: "4px 0 0" }}>แตะตัวเลขเพื่อดูรายการ · ไม่รวมของที่เบิกจากคลังกลางและคชจ.คงที่ (ดูด้านล่าง)</p>
       {section("draw", "เบิกจากคลังกลาง (มูลค่าตามทุน)", tDraw, draws, (x) => { const it = d.item[x.item_id];
         return <tr key={x.id + (x.back ? "b" : "")}><td className="nw">{thD(x.move_date)}</td><td>{it?.name || "?"}{x.back && <span className="small muted"> (คืนคลัง)</span>}
           {x.note && <span className="small muted"> · {x.note}</span>}</td><td className="r nw">{fmt(x.q)} {it?.unit || ""}</td><td className="r">{fmt(x.v, 2)}</td></tr>; })}
