@@ -6,7 +6,7 @@ import "../shared/tokens.js";
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
 import SiteNav, { initialDate, initialParam } from "../shared/site-nav.jsx";
 import SearchBox from "../shared/search-box.jsx";
-import React, { useEffect, useMemo, useState, useCallback, Fragment } from "react";
+import React, { useEffect, useMemo, useState, useCallback, useRef, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
 
@@ -1006,6 +1006,18 @@ const WG_WD = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 const wgThDate = (d) => `${Number(d.slice(8))} ${["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."][Number(d.slice(5, 7)) - 1]} ${Number(d.slice(0, 4)) + 543}`;
 const WG_CSS = `
 .wg-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+.text-zoom{display:inline-flex;align-items:center;flex-wrap:nowrap;min-width:max-content;font-size:16px}
+.text-zoom button{background:transparent;border:0;box-shadow:none;border-radius:6px;padding:0 8px;min-height:44px;min-width:44px;color:inherit;font:inherit;white-space:nowrap;cursor:pointer}
+.text-zoom button:active{background:#edf1f5}
+.text-zoom span{min-width:3em;text-align:center;font-variant-numeric:tabular-nums}
+.wg-wrap{--mzf:max(calc(13.5px * min(1, var(--mz,1) / .5)), calc(15px * var(--mz,1)));--mzs:max(calc(10.5px * min(1, var(--mz,1) / .5)), calc(12px * var(--mz,1)))}
+.wg-wrap.wg-wrap table{font-size:var(--mzf)}
+.wg-wrap.wg-wrap thead th{padding:calc(6px * var(--mz,1)) calc(8px * var(--mz,1))}
+.wg-wrap.wg-wrap thead th small,.wg-wrap.wg-wrap td.d small{font-size:var(--mzs)}
+.wg-wrap.wg-wrap .d,.wg-wrap.wg-wrap td.t{padding-left:calc(10px * var(--mz,1));padding-right:calc(10px * var(--mz,1))}
+.wg-wrap.wg-wrap .wg-c{min-width:calc(74px * var(--mz,1));min-height:calc(52px * var(--mz,1));padding:calc(4px * var(--mz,1));font-size:inherit}
+.wg-wrap.wg-wrap .wg-t{font-size:var(--mzs)}
+.wg-wrap.wg-wrap tfoot td{padding:calc(6px * var(--mz,1)) calc(8px * var(--mz,1))}
 .wg-mon{display:flex;align-items:center;gap:4px}.wg-mon b{padding:0 6px}
 .wg-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--muted);margin:4px 0 8px}
 .wg-legend i{font-style:normal;font-weight:600;padding:0 5px;border-radius:5px;margin-right:3px}
@@ -1084,7 +1096,44 @@ function DragBox({ id, children }) {
     </div></div>
   );
 }
+/* ย่อ–ขยายตาราง (14 ธ.ค. 2569 บอสหนึ่ง "ทำเหมือนหน้าโรงลูกชิ้น") — ปุ่ม − % + คืนขนาด + จีบสองนิ้วบนตาราง
+   ยกมาจาก ft-src/lib/table-pinch.ts · ตัวหนังสือไม่เล็กกว่า 13.5px จนถึง 50% */
+const clampZoom = (v) => Math.max(0.3, Math.min(1.6, Math.round(v * 100) / 100));
+function bindTablePinch(el, getZoom, setZoom) {
+  const dist = (t) => (t.length === 2 ? Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY) : 0);
+  let d0 = 0, z0 = 1, frame = 0, pending = 1, suppressUntil = 0;
+  const flush = () => { frame = 0; setZoom(pending); };
+  const stop = () => { d0 = 0; if (frame) { cancelAnimationFrame(frame); flush(); } };
+  const start = (e) => { if (e.touches.length !== 2) return; d0 = dist(e.touches); z0 = getZoom(); suppressUntil = Date.now() + 500; e.preventDefault(); };
+  const move = (e) => { if (e.touches.length !== 2) { stop(); return; } if (!d0) { start(e); return; } e.preventDefault(); suppressUntil = Date.now() + 500;
+    pending = clampZoom(z0 * dist(e.touches) / d0); if (!frame) frame = requestAnimationFrame(flush); };
+  const end = () => { if (d0) suppressUntil = Date.now() + 500; stop(); };
+  const gesture = (e) => e.preventDefault();
+  const click = (e) => { if (Date.now() < suppressUntil) { e.preventDefault(); e.stopPropagation(); } };
+  el.addEventListener("touchstart", start, { passive: false }); el.addEventListener("touchmove", move, { passive: false });
+  el.addEventListener("touchend", end); el.addEventListener("touchcancel", end);
+  el.addEventListener("gesturestart", gesture, { passive: false }); el.addEventListener("gesturechange", gesture, { passive: false });
+  el.addEventListener("click", click, true);
+  return () => { if (frame) cancelAnimationFrame(frame); el.removeEventListener("touchstart", start); el.removeEventListener("touchmove", move);
+    el.removeEventListener("touchend", end); el.removeEventListener("touchcancel", end); el.removeEventListener("gesturestart", gesture);
+    el.removeEventListener("gesturechange", gesture); el.removeEventListener("click", click, true); };
+}
+function useTableZoom(key) {
+  const [zoom, setZoomState] = useState(() => { try { const v = Number(localStorage.getItem(key)); return v ? clampZoom(v) : 1; } catch { return 1; } });
+  const zr = useRef(zoom); zr.current = zoom;
+  const setZoom = useCallback((f) => setZoomState((z) => { const n = clampZoom(typeof f === "function" ? f(z) : f); try { localStorage.setItem(key, String(n)); } catch { /* เก็บไม่ได้ก็ไม่เป็นไร */ } return n; }), [key]);
+  const [el, setEl] = useState(null);
+  useEffect(() => { if (!el) return undefined; return bindTablePinch(el, () => zr.current, (n) => setZoom(n)); }, [el, setZoom]);
+  return { zoom, setZoom, ref: setEl, style: { "--mz": String(zoom) } };
+}
+function ZoomControls({ zoom, setZoom }) {
+  return <div className="text-zoom" role="group" aria-label="ขนาดตาราง">
+    <button type="button" aria-label="ย่อตาราง" onClick={() => setZoom((n) => n - 0.1)}>−</button><span>{Math.round(zoom * 100)}%</span>
+    <button type="button" aria-label="ขยายตาราง" onClick={() => setZoom((n) => n + 0.1)}>+</button><button type="button" onClick={() => setZoom(1)}>คืนขนาด</button></div>;
+}
+
 function WageGrid({ date, setMsg }) {
+  const tz = useTableZoom("wh-wg-zoom");
   const [ent, setEnt] = useState(() => initialParam("wg", WG_SHOPS.map(([k]) => k), "NS")), [ym, setYm] = useState(date.slice(0, 7));
   const [d, setD] = useState(null), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const [cur, setCur] = useState(null), [mng, setMng] = useState(false);
@@ -1175,14 +1224,15 @@ function WageGrid({ date, setMsg }) {
     <div className="card"><style>{WG_CSS}</style>
       <WgHead {...{ ent, setEnt, ym, stepMonth }} />
       <div className="wg-tools"><button className="ghost" onClick={() => setMng(true)}>จัดการพนักงาน</button>
-        <span className="small muted">{shopName} · ทำงานอยู่ {d.emps.filter((x) => x.is_active).length} คน</span></div>
+        <span className="small muted">{shopName} · ทำงานอยู่ {d.emps.filter((x) => x.is_active).length} คน</span>
+        {cols.length > 0 && <span style={{ marginLeft: "auto" }}><ZoomControls zoom={tz.zoom} setZoom={tz.setZoom} /></span>}</div>
       <div className="wg-legend">
         <span><i style={{ background: "var(--field)" }}>400</i>มา·จ่ายแล้ว</span><span><i style={{ color: "#B8560B", background: "#FFF0E0" }}>400</i>มา·ฝากไว้</span>
         <span><i style={{ color: "#1F5FA8", background: "#E7F0FB" }}>+รับ</i>รับเงินที่ฝากไว้</span><span><i style={{ color: "var(--red)", background: "#FCE8E6" }}>เบิก</i>เบิกล่วงหน้า</span>
         <span><i style={{ color: "var(--red)", background: "#FCE8E6" }}>หัก</i>หักคืนเงินเบิก</span><span><i style={{ color: "var(--faint)" }}>–</i>ไม่มา</span>
       </div>
       {!cols.length ? <p className="muted">{shopName}ยังไม่มีพนักงาน — กด "จัดการพนักงาน" เพื่อเพิ่ม</p> : (
-        <div className="wg-wrap"><table>
+        <div className="wg-wrap" ref={tz.ref} style={tz.style}><table>
           <thead><tr><th className="d">วันที่</th>{cols.map((x) => <th key={x.id} className={x.is_active ? "" : "off"}>{x.name}<small>{x.is_active ? fmt(A(x.rate)) + "/วัน" : "เลิกจ้าง"}</small></th>)}<th>ค่าแรงวันนี้</th><th>ออกจากลิ้นชัก</th></tr></thead>
           <tbody>{Array.from({ length: nDays }, (_, k) => k + 1).map((i) => {
             const dt = dayOf(i), lk = locked(dt); let tot = 0, cash = 0;
