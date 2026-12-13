@@ -1039,11 +1039,27 @@ async function fetchUnclosedDays() {
   const locked = new Set(cr.filter((r) => r.is_locked).map((r) => r.count_date));
   return [...days].filter((d) => !locked.has(d)).sort();
 }
+/* หน้าตาใบบัญชีแบบเทียบกันได้ (เลขใบ + บรรทัด รหัส/เดบิต/เครดิต ปัดทศนิยม 2 ตำแหน่ง เรียงแล้ว)
+   ใช้เทียบ "ใบบนหน้าจอ" กับ "ใบจริงในฐานข้อมูล" ตอนเปิดวัน (14 ธ.ค. 2569 — กันใบค้าง เช่น RJ-691212-A) */
+const normJournalSig = (js) => JSON.stringify(js.map((j) => [j.no,
+  j.lines.map((l) => [l.code, r2(A(l.dr)), r2(A(l.cr))]).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))])
+  .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+/* ใบรายวันที่ลงแล้วของวันนั้น → { posted: มีใบไหม, sig: หน้าตาใบ } */
 async function fetchDayPosted(d) {
-  const { count, error } = await supabase.from("journal_entries").select("id", { count: "exact", head: true })
+  const { data, error } = await supabase.from("journal_entries").select("id,voucher_no")
     .eq("entity", ENTITY).eq("entry_date", d).not("source_type", "in", NON_DAY_SOURCES).not("voucher_no", "like", MANUAL_VOUCHER);
   if (error) throw error;
-  return (count || 0) > 0;
+  const es = data || [];
+  let lines = [];
+  for (let i = 0; i < es.length; i += 200) {   // ใบต่อวันมีไม่กี่ใบ แต่แบ่งไว้กันรายการ in() ยาวเกิน
+    const { data: ls, error: lErr } = await supabase.from("journal_lines").select("entry_id,account_code,debit,credit")
+      .in("entry_id", es.slice(i, i + 200).map((e) => e.id));
+    if (lErr) throw lErr;
+    lines = lines.concat(ls || []);
+  }
+  const js = es.map((e) => ({ no: e.voucher_no,
+    lines: lines.filter((l) => l.entry_id === e.id).map((l) => ({ code: l.account_code, dr: l.debit, cr: l.credit })) }));
+  return { posted: es.length > 0, sig: normJournalSig(js) };
 }
 
 async function fetchPayables() {
@@ -2707,6 +2723,8 @@ function LaabEntryApp({ userEmail }) {
   const touchedRef = useRef(false);   // ผู้ใช้แตะหน้าวันนี้แล้ว (พิมพ์/กด) — ไม่แตะ ไม่ลงบัญชีทับ
   const baseSigRef = useRef(null);    // หน้าตาใบบัญชีตอนโหลดเสร็จ / ตอนลงบัญชีล่าสุด
   const needPostRef = useRef(false);  // วันนี้มีข้อมูลแต่ยังไม่มีใบบัญชีรายวันเลย
+  const dbSigRef = useRef(null);      // หน้าตาใบจริงในฐานข้อมูลตอนโหลดวัน (null = ไม่เทียบ)
+  const pendingPostRef = useRef(null); // ใบที่รอลงบัญชี (รอ 2 วินาที) { d, js, sig } — เปลี่ยนวัน/ปิดหน้าก่อนครบ ต้องลงให้เสร็จ
   const refreshUnposted = useCallback(() => { fetchUnpostedDays().then(setUnposted).catch(() => {}); }, []);
   const [unclosed, setUnclosed] = useState([]);   // วันที่ยังไม่ปิดยอด (ยังไม่กรอกเงินนับจริง)
   const [undoState, setUndoState] = useState(null); // { date, snapshot } — เผื่อกดลบผิดจากหน้า "วันที่บันทึกไว้"
@@ -2739,8 +2757,11 @@ function LaabEntryApp({ userEmail }) {
       ]);
       setAttDed(add); setAttDef(adf); setWpayToday(wpt); setWageOwed(wo); setPayAmt({}); setWcd(wc);
       /* ลงบัญชีอัตโนมัติ: เริ่มนับใหม่ทุกครั้งที่โหลดวัน — ยังไม่แตะ = ไม่เขียนทับใบเดิม (กันวันข้อมูลนำเข้าเก่าโดนเขียนทับ) */
-      touchedRef.current = false; baseSigRef.current = null; needPostRef.current = !posted;
-      setLoadedDate(d); setPostState({ st: posted ? "ok" : "idle", at: null, err: "" });
+      touchedRef.current = false; baseSigRef.current = null; needPostRef.current = !posted.posted;
+      /* 14 ธ.ค. 2569: วันตั้งแต่ 1 ธ.ค. 2569 — จำหน้าตาใบจริงในฐานข้อมูลไว้ ถ้าไม่ตรงกับหน้าจอ ระบบลงบัญชีใหม่ให้เอง
+         (วันก่อนหน้านั้นเป็นข้อมูลนำเข้าเก่า ไม่เทียบ — ไม่แตะ = ไม่เขียนทับ เหมือนเดิม) */
+      dbSigRef.current = d >= UNCLOSED_FROM ? posted.sig : null;
+      setLoadedDate(d); setPostState({ st: posted.posted ? "ok" : "idle", at: null, err: "" });
       setDayState(dd); setPrevOf(po); setPrevCash(pc); setAttState(at); setAdvToday(ad); setApToday(ap); setWhToday(whSplit(wh));
       setRemoteChanged(false);
     } catch (e) {
@@ -3612,27 +3633,54 @@ function LaabEntryApp({ userEmail }) {
   useEffect(() => {
     if (!bootReady || dayLoading || loadedDate !== date) return;
     if (baseSigRef.current === null) baseSigRef.current = jsig;
-    const want = (needPostRef.current && journals.length > 0) || (touchedRef.current && jsig !== baseSigRef.current);
-    if (!want) return;
+    const dbMismatch = dbSigRef.current !== null && normJournalSig(journals) !== dbSigRef.current;   // ใบในฐานข้อมูลไม่ตรงหน้าจอ (เช่น ใบค้าง)
+    const want = (needPostRef.current && journals.length > 0) || (touchedRef.current && jsig !== baseSigRef.current) || dbMismatch;
+    if (!want) { pendingPostRef.current = null; return; }
     const d = date, js = journals, sig = jsig;
+    pendingPostRef.current = { d, js, sig };
     setPostState((s) => ({ ...s, st: "wait" }));
-    const t = setTimeout(async () => {
-      setPostState((s) => ({ ...s, st: "saving" }));
-      setPendingSaves((n) => n + 1);
-      try {
-        await saveJournalsDB(d, js);
-        await saveCashDB(d, { is_closed: js.length > 0 });
-        baseSigRef.current = sig; needPostRef.current = false;
-        setPostState({ st: "ok", at: new Date(), err: "" });
-        refreshUnposted();
-      } catch (e) {
-        setPostState({ st: "err", at: null, err: String((e && e.message) || e) });
-      } finally {
-        setPendingSaves((n) => Math.max(0, n - 1));
-      }
+    const t = setTimeout(() => {
+      if (!pendingPostRef.current || pendingPostRef.current.d !== d) return;
+      pendingPostRef.current = null;
+      postJournals(d, js, sig, true);
     }, 2000);
     return () => clearTimeout(t);
   }, [jsig, dayLoading, bootReady, loadedDate, date, postNonce]); // eslint-disable-line
+
+  /* ลงบัญชี 1 วัน: ลบใบรายวันเดิมแล้วเขียนใหม่ · here = ยังอยู่หน้าวันนั้น (อัปเดตสถานะบนจอ) */
+  async function postJournals(d, js, sig, here) {
+    if (here) setPostState((s) => ({ ...s, st: "saving" }));
+    setPendingSaves((n) => n + 1);
+    try {
+      await saveJournalsDB(d, js);
+      await saveCashDB(d, { is_closed: js.length > 0 });
+      if (here) {
+        baseSigRef.current = sig; needPostRef.current = false; dbSigRef.current = null;
+        setPostState({ st: "ok", at: new Date(), err: "" });
+      }
+      refreshUnposted();
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      if (here) setPostState({ st: "err", at: null, err: msg });
+      else setSaveError(`ลงบัญชีวันที่ ${thDate(d)} ไม่สำเร็จ: ${msg} — เปิดวันนั้นแล้วกด "ลองอีกครั้ง"`);
+    } finally {
+      setPendingSaves((n) => Math.max(0, n - 1));
+    }
+  }
+  /* 14 ธ.ค. 2569: เปลี่ยนวัน / โหลดวันใหม่ / ปิดหน้า ก่อนครบ 2 วินาที → ลงบัญชีที่ค้างรอให้เสร็จทันที (เดิมถูกยกเลิกทิ้ง ทำให้ใบเก่าค้าง) */
+  const flushPendingPost = () => {
+    const p = pendingPostRef.current;
+    if (!p) return;
+    pendingPostRef.current = null;
+    postJournals(p.d, p.js, p.sig, false);
+  };
+  useEffect(() => () => flushPendingPost(), [date, dayLoading]); // eslint-disable-line
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") flushPendingPost(); };
+    window.addEventListener("pagehide", flushPendingPost);
+    document.addEventListener("visibilitychange", onHide);
+    return () => { window.removeEventListener("pagehide", flushPendingPost); document.removeEventListener("visibilitychange", onHide); };
+  }, []); // eslint-disable-line
   const retryPost = () => { touchedRef.current = true; baseSigRef.current = "__retry__"; setPostNonce((n) => n + 1); };
 
   const shiftDay = (n) => {
@@ -3658,6 +3706,7 @@ function LaabEntryApp({ userEmail }) {
     if (!window.confirm(`ลบข้อมูลวันที่ ${thDate(d)} ทั้งหมด? กดยืนยันแล้วจะมีปุ่ม "เลิกทำ" ให้กดคืนได้ในไม่กี่วินาทีถัดไป`)) return;
     try {
       const snapshot = await fetchDayRaw(d);
+      if (pendingPostRef.current && pendingPostRef.current.d === d) pendingPostRef.current = null;   // ลบวันแล้ว ไม่ต้องลงบัญชีที่ค้างรอ
       await deleteDayDB(d);
       setDaysSummary((p) => p && p.filter((x) => x.d !== d));
       if (d === date) loadDay(date, catalog);
