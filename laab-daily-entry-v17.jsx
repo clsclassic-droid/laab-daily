@@ -567,7 +567,7 @@ async function fetchAttDed(date) {
 }
 async function fetchWagePayOnDate(date) {
   const { data, error } = await supabase.from("staff_wage_payments")
-    .select("id,employee_id,amount").eq("entity", ENTITY).eq("pay_date", date).order("created_at");
+    .select("id,employee_id,amount,note,is_offset").eq("entity", ENTITY).eq("pay_date", date).order("created_at");
   if (error) throw error;
   return data || [];
 }
@@ -617,7 +617,7 @@ async function fetchAttendanceMonth(period) {
 
 async function fetchAdvancesOnDate(date) {
   const { data, error } = await supabase.from("staff_advances")
-    .select("id,employee_id,amount,payment_method")
+    .select("id,employee_id,amount,payment_method,note,is_offset")
     .eq("entity", ENTITY).eq("advance_date", date).order("created_at");
   if (error) throw error;
   return data || [];
@@ -660,6 +660,29 @@ async function fetchAdvState() {
   att.forEach((a) => add(a.employee_id, -A(a.advance_deducted)));
   pay.forEach((a) => add(a.employee_id, -A(a.advance_deducted)));
   return { open, bal };
+}
+
+/* ข้อมูลการ์ดค่าแรง (14 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — เช็คชื่อวันนี้ + ยอดฝาก/ค้างเบิกสะสมถึงวันนี้
+   ยอดฝาก = ค่าแรงที่ฝาก − จ่ายที่ฝาก · ค้างเบิก = เบิก − หักเบิกจากค่าแรง − หักตอนปิดเดือน (ระบบเดิม)
+   ดึงทีละ 1,000 แถว + นับเทียบจำนวนจริง (fetchAllCounted) */
+async function fetchWageCardDay(date) {
+  const [att, defAll, payAll, advAll, dedAll, pmAll] = await Promise.all([
+    supabase.from("staff_attendance").select("id,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted")
+      .eq("entity", ENTITY).eq("work_date", date).then((r) => { if (r.error) throw r.error; return r.data || []; }),
+    fetchAllCounted("staff_attendance", "id,employee_id,amount", (q) => q.eq("entity", ENTITY).eq("deferred", true).lte("work_date", date)),
+    fetchAllCounted("staff_wage_payments", "id,employee_id,amount", (q) => q.eq("entity", ENTITY).lte("pay_date", date)),
+    fetchAllCounted("staff_advances", "id,employee_id,amount", (q) => q.eq("entity", ENTITY).lte("advance_date", date)),
+    fetchAllCounted("staff_attendance", "id,employee_id,advance_deducted", (q) => q.eq("entity", ENTITY).gt("advance_deducted", 0).lte("work_date", date)),
+    fetchAllCounted("payroll_months", "id,employee_id,advance_deducted", (q) => q.eq("entity", ENTITY).eq("is_closed", true).gt("advance_deducted", 0)),
+  ]);
+  const depOwed = {}, advOwed = {};
+  const add = (m, id, v) => { m[id] = r2((m[id] || 0) + v); };
+  defAll.forEach((a) => add(depOwed, a.employee_id, A(a.amount)));
+  payAll.forEach((p) => add(depOwed, p.employee_id, -A(p.amount)));
+  advAll.forEach((a) => add(advOwed, a.employee_id, A(a.amount)));
+  dedAll.forEach((a) => add(advOwed, a.employee_id, -A(a.advance_deducted)));
+  pmAll.forEach((a) => add(advOwed, a.employee_id, -A(a.advance_deducted)));
+  return { att, depOwed, advOwed };
 }
 
 async function addAdvanceDB(date, employeeId, amount, method) {
@@ -1197,7 +1220,7 @@ async function saveJournalsDB(date, journals) {
       : j.no.endsWith("-G") ? "cash_out"
       : /-[HIJ]$/.test(j.no) ? "cash_adjustment"
       : j.no.endsWith("-K") ? "wage_deferred"
-      : j.no.endsWith("-L") ? "wage_payout"
+      : /-[LZ]$/.test(j.no) ? "wage_payout"
       : /ค้างจ่ายร้านก๋วยเตี๋ยว|ก๋วยเตี๋ยว/.test(j.title) ? "received_from_ns"
       : /ซื้อเชื่อ/.test(j.title) ? "purchase_credit"
       : /จ่ายโอน/.test(j.title) ? "purchase_transfer"
@@ -2386,6 +2409,194 @@ function Dashboard() {
   );
 }
 
+/* ═══════════ การ์ดค่าแรง (14 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") ═══════════
+   แบบเดียวกับการ์ดโรงลูกชิ้น / ซัน-เกด (gb-src/main.jsx WageCard) · พนักงานทุกคนเป็นรายวัน
+   ติ๊กมา → ค่าแรง + พิเศษ − หัก · "จ่าย" ขึ้นยอดให้เอง แก้ได้ · ปุ่ม "ฝาก" = จ่าย 0 · ไม่ติ๊กมา = ช่อง "รับเงิน"
+   จ่ายเกิน/รับเงิน = หักยอดฝากก่อน ที่เหลือเป็นค้างเบิก (staff_advances) · จ่ายขาด = หักค้างเบิกก่อน (advance_deducted) ที่เหลือฝาก (deferred)
+   มีทั้งยอดฝากและค้างเบิก → คู่หักลบ (is_offset: จ่าย +X / เบิก −X ไม่ใช่เงินสด → ใบ -Z Dr 2020 / Cr 1032)
+   เงินออกจากลิ้นชักร้าน · ใบบัญชีรายวันลงอัตโนมัติจากตัวเลขบนหน้า (journals) */
+const WCK = "เช็คชื่อ", wIsCk = (x) => String((x && x.note) || "").startsWith(WCK);
+const WBal = ({ b }) => b > 0.004 ? <b className="wbal dep">ฝาก {dec(b)}</b>
+  : b < -0.004 ? <b className="wbal adv">ค้างเบิก {dec(-b)}</b> : <span className="wbal zero">คงเหลือ 0</span>;
+const WInp = ({ value, onChange, label, ph, left, disabled }) => (
+  <input className={`winp${left ? " left" : ""}`} inputMode={left ? undefined : "decimal"} aria-label={label} placeholder={ph}
+    value={value} disabled={disabled} onChange={(e) => onChange(left ? e.target.value : e.target.value.replace(/[^\d.]/g, ""))} />
+);
+
+function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onError, onEmployee }) {
+  const att = (wd && wd.att) || [];
+  const [draft, setDraft] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [mng, setMng] = useState(false);
+  const [nw, setNw] = useState({ name: "", rate: "" });
+  const [rates, setRates] = useState({});
+  useEffect(() => {
+    const dr = {};
+    for (const e of employees) {
+      const a = att.find((t) => t.employee_id === e.id);
+      const mine = (l) => l.filter((v) => v.employee_id === e.id && wIsCk(v) && !v.is_offset).reduce((t, v) => t + A(v.amount), 0);
+      const ckP = r2(mine(pays)), ckA = r2(mine(advs));
+      if (!a) { const P0 = r2(ckP + ckA); dr[e.id] = { on: false, w: A(e.rate), x: "", h: "", p: P0 ? String(P0) : "", note: "", tc: false }; continue; }
+      const T = A(a.amount), X = A(a.extra_amount), H = A(a.deduct_amount), ded = Math.min(A(a.advance_deducted), T);
+      const P = a.deferred ? ckP : r2(T - ded + ckP + ckA);
+      dr[e.id] = { on: true, w: r2(T - X + H), x: X ? String(X) : "", h: H ? String(H) : "", p: String(P), note: a.note || "", tc: false };
+    }
+    setDraft(dr);
+    setRates(Object.fromEntries(employees.map((e) => [e.id, String(A(e.rate) || "")])));
+  }, [wd, pays, advs, employees]); // eslint-disable-line
+  const shown = employees.filter((e) => e.is_active || att.some((a) => a.employee_id === e.id));
+  const upd = (id, patch) => setDraft((dr) => {
+    const d = { ...dr[id], ...patch, tc: true };
+    if ("x" in patch || "h" in patch) d.p = String(Math.max(0, r2(d.w + A(d.x) - A(d.h))));
+    return { ...dr, [id]: d };
+  });
+  const tick = (e, on) => setDraft((dr) => {
+    const w = (dr[e.id] && dr[e.id].w) || A(e.rate);
+    return { ...dr, [e.id]: on ? { on: true, w, x: "", h: "", p: String(w), note: "", tc: true } : { ...dr[e.id], on: false, x: "", h: "", p: "", tc: true } };
+  });
+  /* ยอดก่อนเช็คชื่อวันนี้ (ไม่นับรายการที่การ์ดนี้สร้างวันนี้ รวมคู่หักลบ) */
+  const base = (id) => {
+    const a = att.find((x) => x.employee_id === id);
+    const ckP = pays.filter((p) => p.employee_id === id && wIsCk(p)).reduce((t, p) => t + A(p.amount), 0);
+    const ckA = advs.filter((v) => v.employee_id === id && wIsCk(v)).reduce((t, v) => t + A(v.amount), 0);
+    const dep = r2(A(wd && wd.depOwed[id]) - (a && a.deferred ? A(a.amount) : 0) + ckP);
+    const adv = r2(A(wd && wd.advOwed[id]) - ckA + (a && !a.deferred ? Math.min(A(a.advance_deducted), A(a.amount)) : 0));
+    return { dep, adv, net: r2(dep - adv) };
+  };
+  const plan = (id) => {
+    const d = draft[id], b = base(id), X = d.on ? A(d.x) : 0, H = d.on ? A(d.h) : 0, T = d.on ? r2(d.w + X - H) : 0;
+    if (T < -0.004) return { err: "หักเกินค่าแรง" };
+    if (d.on && String(d.p).trim() === "") return { err: "ใส่ยอดจ่าย" };
+    const P = A(d.p);
+    let deferred = false, ded = 0, pay = 0, adv = 0, dep1 = b.dep, adv1 = b.adv;
+    if (P >= T - 0.004) {
+      const E = r2(Math.max(0, P - T));
+      pay = r2(Math.min(Math.max(b.dep, 0), E)); adv = r2(E - pay); dep1 = r2(b.dep - pay); adv1 = r2(b.adv + adv);
+    } else {
+      const S = r2(T - P), V = Math.max(b.adv, 0);
+      if (V >= S - 0.004) { ded = S; adv1 = r2(b.adv - S); }
+      else { deferred = true; pay = r2(P); dep1 = r2(b.dep + T - P); }
+    }
+    const off = dep1 > 0.004 && adv1 > 0.004 ? r2(Math.min(dep1, adv1)) : 0;
+    return { T, X, H, P, deferred, ded, pay, adv, off, after: r2(b.net + T - P) };
+  };
+  const sumT = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d && d.on ? d.w + A(d.x) - A(d.h) : 0); }, 0));
+  const sumP = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d ? A(d.p) : 0); }, 0));
+  const empName = (id) => (employees.find((e) => e.id === id) || {}).name || "?";
+  /* รายการที่ลงจากหน้าอื่น (ตารางค่าแรงหน้าคลังกลาง / แบบเดิม) วันนี้ — โชว์ให้เห็น แก้ที่นี่ไม่ได้ */
+  const others = [
+    ...pays.filter((p) => !wIsCk(p) && !p.is_offset).map((p) => `${empName(p.employee_id)} จ่ายที่ฝาก ${dec(A(p.amount))}`),
+    ...advs.filter((a) => !wIsCk(a) && !a.is_offset).map((a) => `${empName(a.employee_id)} เบิก ${dec(A(a.amount))}`),
+  ];
+  const chk = (r) => { if (r.error) throw r.error; return r; };
+  const save = async () => {
+    const on = shown.filter((e) => draft[e.id] && draft[e.id].on), plans = {};
+    for (const e of shown) if (draft[e.id] && draft[e.id].tc) { const pl = plan(e.id); if (pl.err) { onError(`${e.name}: ${pl.err}`); return; } plans[e.id] = pl; }
+    const touched = Object.keys(plans);
+    setBusy(true);
+    try {
+      if (touched.length) {
+        chk(await supabase.from("staff_wage_payments").delete().eq("entity", ENTITY).eq("pay_date", date).in("employee_id", touched).like("note", WCK + "%"));
+        chk(await supabase.from("staff_advances").delete().eq("entity", ENTITY).eq("advance_date", date).in("employee_id", touched).like("note", WCK + "%"));
+      }
+      chk(await supabase.from("staff_attendance").delete().eq("entity", ENTITY).eq("work_date", date));
+      const now = new Date().toISOString();
+      /* คนที่ไม่ได้แก้ = คงค่าเดิม (รวม "หักเบิก" ที่ลงจากตารางค่าแรงหน้าคลังกลาง) */
+      const rows = on.map((e) => {
+        const old = att.find((x) => x.employee_id === e.id) || {}, pl = plans[e.id], d = draft[e.id];
+        return pl
+          ? { entity: ENTITY, work_date: date, employee_id: e.id, amount: pl.T, extra_amount: pl.X, deduct_amount: pl.H, note: d.note.trim() || null, deferred: pl.deferred, advance_deducted: pl.ded, updated_at: now }
+          : { entity: ENTITY, work_date: date, employee_id: e.id, amount: A(old.amount), extra_amount: A(old.extra_amount), deduct_amount: A(old.deduct_amount), note: old.note ?? null, deferred: !!old.deferred, advance_deducted: A(old.advance_deducted), updated_at: now };
+      });
+      if (rows.length) chk(await supabase.from("staff_attendance").insert(rows));
+      const py = [
+        ...touched.filter((i) => plans[i].pay > 0).map((i) => ({ entity: ENTITY, pay_date: date, employee_id: i, amount: plans[i].pay, note: WCK })),
+        ...touched.filter((i) => plans[i].off > 0).map((i) => ({ entity: ENTITY, pay_date: date, employee_id: i, amount: plans[i].off, note: WCK + " หักลบยอดฝากกับค้างเบิก", is_offset: true })),
+      ];
+      if (py.length) chk(await supabase.from("staff_wage_payments").insert(py));
+      const av = [
+        ...touched.filter((i) => plans[i].adv > 0).map((i) => ({ entity: ENTITY, advance_date: date, employee_id: i, amount: plans[i].adv, payment_method: "cash", note: WCK + (draft[i].on ? " (จ่ายเกินค่าแรง)" : " (รับเงินวันไม่มา)") })),
+        ...touched.filter((i) => plans[i].off > 0).map((i) => ({ entity: ENTITY, advance_date: date, employee_id: i, amount: -plans[i].off, payment_method: "cash", note: WCK + " หักลบยอดฝากกับค้างเบิก", is_offset: true })),
+      ];
+      if (av.length) chk(await supabase.from("staff_advances").insert(av));
+      await onSaved();
+    } catch (er) { onError("บันทึกเช็คชื่อไม่ได้: " + String((er && er.message) || er)); }
+    setBusy(false);
+  };
+  const addEmp = async () => {
+    const name = nw.name.trim();
+    if (!name) { onError("ใส่ชื่อพนักงาน"); return; }
+    try { await onEmployee(null, { name, pay_type: "daily", rate: A(nw.rate), is_active: true }); setNw({ name: "", rate: "" }); }
+    catch (er) { onError(String((er && er.message) || er)); }
+  };
+  const dis = busy || closed;
+  return (
+    <div className="wcard">
+      {!shown.length ? <p className="enote" style={{ marginTop: 0 }}>ยังไม่มีรายชื่อพนักงาน กด "จัดการพนักงาน" ด้านล่างเพื่อเพิ่ม</p> : <>
+        {shown.map((e) => {
+          const d = draft[e.id] || { on: false, w: A(e.rate), x: "", h: "", p: "", note: "", tc: false };
+          const pl = draft[e.id] ? plan(e.id) : null;
+          const isDep = d.on && String(d.p).trim() !== "" && A(d.p) === 0, Tn = Math.max(0, r2(d.w + A(d.x) - A(d.h)));
+          const bal = pl && !pl.err ? pl.after : r2(A(wd && wd.depOwed[e.id]) - A(wd && wd.advOwed[e.id]));
+          return (
+            <div key={e.id} className={`wrow${d.on ? " on" : ""}`}>
+              <div className="wtop">
+                <input type="checkbox" aria-label={"มา " + e.name} checked={d.on} disabled={dis} onChange={(x) => tick(e, x.target.checked)} />
+                <span className="wname">{e.name}</span>
+                <span className="wk">{d.on ? `(${dec(d.w)}/วัน)` : "ไม่มา"}</span>
+                {d.on && <button type="button" className={`wdep${isDep ? " on" : ""}`} aria-pressed={isDep} disabled={dis}
+                  onClick={() => upd(e.id, { p: isDep ? String(Tn) : "0" })}>ฝาก</button>}
+                <span className="wbalbox" style={{ marginLeft: d.on ? 6 : "auto" }}><WBal b={bal} /></span>
+              </div>
+              {d.on && <>
+                <div className="wgrid">
+                  <span className="wk">ค่าแรง</span><span className="wval">{dec(d.w)}</span>
+                  <span className="wk">+ พิเศษ</span><WInp label="ค่าแรงพิเศษ" ph="0" value={d.x} disabled={dis} onChange={(v) => upd(e.id, { x: v })} />
+                  <span className="wk">− หัก</span><WInp label="หัก" ph="0" value={d.h} disabled={dis} onChange={(v) => upd(e.id, { h: v })} />
+                  <span className="wk">จ่าย</span><WInp label="จ่าย" value={d.p} disabled={dis} onChange={(v) => upd(e.id, { p: v })} />
+                </div>
+                {(A(d.x) > 0 || A(d.h) > 0 || d.note) && <div className="wline"><span className="wk">หมายเหตุ</span>
+                  <WInp left label="หมายเหตุ" ph="เช่น OT 2 ชม. / หยุดไม่บอก / ทำของเสียหาย" value={d.note} disabled={dis} onChange={(v) => upd(e.id, { note: v })} /></div>}
+              </>}
+              {!d.on && <div className="wline short"><span className="wk">รับเงิน</span>
+                <WInp label="รับเงิน" ph="0" value={d.p} disabled={dis} onChange={(v) => upd(e.id, { p: v })} /></div>}
+              {pl && pl.err && <p className="werr">{pl.err}</p>}
+            </div>
+          );
+        })}
+        <p className="wsum">รวมค่าแรงวันนี้ <b>{dec(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{dec(sumP)}</b></p>
+        {!closed && <button className="btn wsave" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกเช็คชื่อ"}</button>}
+      </>}
+      {others.length > 0 && <p className="enote">รายการจากหน้าคลังกลางวันนี้: {others.join(" · ")}</p>}
+      <button className="newlink" onClick={() => setMng(!mng)}>{mng ? "ปิดจัดการพนักงาน" : "จัดการพนักงาน"}</button>
+      {mng && (
+        <div className="staffbox">
+          {employees.map((e) => (
+            <div className={`wemp${e.is_active ? "" : " off"}`} key={e.id}>
+              <span className="wemp-n">{e.name}</span>
+              <input className="e-rate" inputMode="decimal" aria-label={"ค่าแรง/วัน " + e.name} value={rates[e.id] ?? ""}
+                onChange={(ev) => setRates({ ...rates, [e.id]: numStr(ev.target.value) })} />
+              <span className="e-unit">/วัน</span>
+              {A(rates[e.id]) !== A(e.rate) && <button className="tbtn" onClick={() => onEmployee(e, { rate: A(rates[e.id]) }).catch((er) => onError(String(er.message || er)))}>บันทึก</button>}
+              <button className="tbtn ghost" onClick={() => onEmployee(e, { is_active: !e.is_active }).catch((er) => onError(String(er.message || er)))}>
+                {e.is_active ? "ซ่อน (ลาออก)" : "เอากลับมา"}
+              </button>
+            </div>
+          ))}
+          <div className="addrow">
+            <input className="a-name" placeholder="ชื่อพนักงานใหม่" value={nw.name}
+              onChange={(ev) => setNw({ ...nw, name: ev.target.value })} onKeyDown={(ev) => ev.key === "Enter" && addEmp()} />
+            <input className="a-unit" inputMode="decimal" placeholder="ค่าแรง/วัน" value={nw.rate}
+              onChange={(ev) => setNw({ ...nw, rate: numStr(ev.target.value) })} />
+            <button className="addbtn" onClick={addEmp}>เพิ่ม</button>
+          </div>
+          <p className="enote">"ซ่อน" = ไม่โชว์ในการ์ด <b>ไม่ลบข้อมูลเก่า</b> — ค่าแรงที่บันทึกไปแล้วยังอยู่ครบ</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function LaabEntryV15() {
   const [session, setSession] = useState(undefined); // undefined = กำลังเช็ค · null = ยังไม่ล็อกอิน · object = ล็อกอินแล้ว
 
@@ -2422,6 +2633,7 @@ function LaabEntryApp({ userEmail }) {
   const [attDef, setAttDef] = useState({});        // employee_id → true = ค่าแรงวันนี้ฝากไว้ (ยังไม่จ่าย)
   const [wpayToday, setWpayToday] = useState([]);  // มารับค่าแรงที่ฝากไว้ วันที่เลือก
   const [wageOwed, setWageOwed] = useState({});    // ยอดฝากค้างถึงวันที่เลือก
+  const [wcd, setWcd] = useState(null);            // ข้อมูลการ์ดค่าแรง (เช็คชื่อวันนี้ + ยอดฝาก/ค้างเบิกสะสม) — 14 ธ.ค. 2569
   const [payAmt, setPayAmt] = useState({});
   const [openAdv, setOpenAdv] = useState([]);     // เงินเบิกที่ยังไม่ได้ตัดใบ (ใช้ตัดใบตอนปิดเดือน)
   const [advBal, setAdvBal] = useState({});       // ยอดค้างเบิกจริงต่อคน (หลังหักรายวัน/ปิดเดือน) — 12 ธ.ค. 2569
@@ -2481,11 +2693,12 @@ function LaabEntryApp({ userEmail }) {
   const loadDay = useCallback(async (d, cat) => {
     setDayLoading(true);
     try {
-      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo, add] = await Promise.all([
+      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo, add, wc] = await Promise.all([
         fetchDay(d), fetchPrevOf(d, cat), fetchPrevCash(d), fetchAttendance(d), fetchAdvancesOnDate(d),
         fetchApPaymentsOnDate(d), fetchWhOnDate(d), fetchDayPosted(d), fetchAttDeferred(d), fetchWagePayOnDate(d), fetchWageOwed(d), fetchAttDed(d),
+        fetchWageCardDay(d),
       ]);
-      setAttDed(add); setAttDef(adf); setWpayToday(wpt); setWageOwed(wo); setPayAmt({});
+      setAttDed(add); setAttDef(adf); setWpayToday(wpt); setWageOwed(wo); setPayAmt({}); setWcd(wc);
       /* ลงบัญชีอัตโนมัติ: เริ่มนับใหม่ทุกครั้งที่โหลดวัน — ยังไม่แตะ = ไม่เขียนทับใบเดิม (กันวันข้อมูลนำเข้าเก่าโดนเขียนทับ) */
       touchedRef.current = false; baseSigRef.current = null; needPostRef.current = !posted;
       setLoadedDate(d); setPostState({ st: posted ? "ok" : "idle", at: null, err: "" });
@@ -2627,6 +2840,29 @@ function LaabEntryApp({ userEmail }) {
     track((async () => { await removeAdvanceDB(id); applyAdv(await fetchAdvState()); })());
   };
   const owedBy = (empId) => Math.max(0, A(advBal[empId]));
+
+  /* ── การ์ดค่าแรง: หลังบันทึกเช็คชื่อ โหลดข้อมูลค่าแรงวันนี้ใหม่ทั้งหมด → ใบบัญชีรายวันลงใหม่อัตโนมัติ ── */
+  const reloadStaff = async () => {
+    const d = date;
+    const [at, adf, add, wpt, wo, ad, wc, st] = await Promise.all([
+      fetchAttendance(d), fetchAttDeferred(d), fetchAttDed(d), fetchWagePayOnDate(d), fetchWageOwed(d),
+      fetchAdvancesOnDate(d), fetchWageCardDay(d), fetchAdvState(),
+    ]);
+    touchedRef.current = true;
+    setAttState(at); setAttDef(adf); setAttDed(add); setWpayToday(wpt); setWageOwed(wo); setAdvToday(ad); setWcd(wc); applyAdv(st);
+    dirty();
+  };
+  /* เพิ่ม/แก้พนักงานจากการ์ดค่าแรง (ทุกคนเป็นรายวัน) */
+  const saveEmployee = async (e, patch) => {
+    if (!e) {
+      const id = await upsertEmployeeDB(patch);
+      setEmployeesState((p) => [...p, { ...patch, id }].sort((a, b) => a.name.localeCompare(b.name, "th")));
+      return;
+    }
+    const updated = { ...e, ...patch };
+    await upsertEmployeeDB(updated);
+    setEmployeesState((p) => p.map((x) => (x.id === e.id ? updated : x)));
+  };
 
   /* ── ทะเบียนพนักงาน ── */
   const addEmployee = () => {
@@ -3144,10 +3380,12 @@ function LaabEntryApp({ userEmail }) {
   const wageDef = r2(employees.reduce((s, e) => s + (attDef[e.id] && att[e.id] !== undefined ? A(att[e.id]) : 0), 0));
   const wageDed = r2(employees.reduce((s, e) => s + (!attDef[e.id] && att[e.id] !== undefined ? Math.min(A(attDed[e.id]), A(att[e.id])) : 0), 0));
   const wagePaidNow = r2(wageToday - wageDef - wageDed);
-  const wagePayout = r2(wpayToday.reduce((s, w) => s + A(w.amount), 0));
+  const wagePayout = r2(wpayToday.filter((w) => !w.is_offset).reduce((s, w) => s + A(w.amount), 0));
+  /* คู่หักลบ (14 ธ.ค. 2569) ยอดฝากกับค้างเบิก — ไม่ใช่เงินสด: Dr 2020 ค้างจ่ายค่าแรง / Cr 1032 ลูกหนี้พนักงาน */
+  const wageOffset = r2(wpayToday.filter((w) => w.is_offset).reduce((s, w) => s + A(w.amount), 0));
   /* เงินเบิกล่วงหน้า — เงินออกจากลิ้นชักจริง แต่ยังไม่ใช่ค่าใช้จ่าย (เป็นลูกหนี้ 1032) */
-  const advCash = r2(advToday.filter((a) => a.payment_method === "cash").reduce((s, a) => s + A(a.amount), 0));
-  const advBank = r2(advToday.filter((a) => a.payment_method !== "cash").reduce((s, a) => s + A(a.amount), 0));
+  const advCash = r2(advToday.filter((a) => !a.is_offset && a.payment_method === "cash").reduce((s, a) => s + A(a.amount), 0));
+  const advBank = r2(advToday.filter((a) => !a.is_offset && a.payment_method !== "cash").reduce((s, a) => s + A(a.amount), 0));
   const advTotal = r2(advCash + advBank);
 
   /* ของจากหน้าซื้อของ/คลังกลาง (ลงบัญชีแล้วที่หน้าคลัง) — นับเป็นรายจ่ายวันนี้ และเงินสดที่ออกจากลิ้นชัก */
@@ -3210,6 +3448,8 @@ function LaabEntryApp({ userEmail }) {
       lines: [{ code: `6010${SFX}`, dr: wageDed, cr: 0 }, { code: `1032${SFX}`, dr: 0, cr: wageDed }] });
     if (wagePayout) out.push({ no: no + "-L", title: "จ่ายค่าแรงที่ฝากไว้",
       lines: [{ code: `2020${SFX}`, dr: wagePayout, cr: 0 }, { code: `1010${SFX}`, dr: 0, cr: wagePayout }] });
+    if (wageOffset) out.push({ no: no + "-Z", title: "หักลบยอดฝากค่าแรงกับค้างเบิก",
+      lines: [{ code: `2020${SFX}`, dr: wageOffset, cr: 0 }, { code: `1032${SFX}`, dr: 0, cr: wageOffset }] });
 
     /* เงินเบิกล่วงหน้า — ลงเป็นลูกหนี้พนักงาน ไม่ใช่ค่าใช้จ่าย */
     if (advTotal) {
@@ -3239,7 +3479,7 @@ function LaabEntryApp({ userEmail }) {
         lines: [{ code: `1010${SFX}`, dr: bankWd, cr: 0 }, { code: `1020${SFX}`, dr: 0, cr: bankWd }] });
     }
     return out;
-  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, wageDef, wageDed, wagePaidNow, wagePayout, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd]);
+  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, wageDef, wageDed, wagePaidNow, wagePayout, wageOffset, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd]);
 
   const sumDr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.dr, 0), 0));
   const sumCr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.cr, 0), 0));
@@ -3269,11 +3509,11 @@ function LaabEntryApp({ userEmail }) {
       L.push(T([d, "ค่าแรง", "ค่าแรงคนงาน", e.name, "", attDef[e.id] ? "ฝากไว้ (ค้างจ่าย)" : "จ่ายสด", "1", "วัน",
                 String(r2(A(att[e.id]))), String(r2(A(att[e.id]))), `6010${SFX}`]));
     });
-    wpayToday.forEach((w) => {
+    wpayToday.filter((w) => !w.is_offset).forEach((w) => {
       const e = empById[w.employee_id];
       L.push(T([d, "จ่ายค่าแรงที่ฝาก", "ค่าแรงค้างจ่าย", (e && e.name) || "", "", "จ่ายสด", "", "", "", String(r2(A(w.amount))), `2020${SFX}`]));
     });
-    advToday.forEach((a) => {
+    advToday.filter((a) => !a.is_offset).forEach((a) => {
       const e = empById[a.employee_id];
       L.push(T([d, "เบิกล่วงหน้า", "ลูกหนี้พนักงาน", (e && e.name) || "", "",
                 a.payment_method === "cash" ? "จ่ายสด" : "โอน", "", "", "", String(r2(A(a.amount))), `1032${SFX}`]));
@@ -3944,6 +4184,34 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .wowed-r.paid{grid-template-columns:minmax(0,1fr) auto;color:var(--soft)}
 
 .staffbox{border:1px solid var(--rule);border-radius:var(--r-card);padding:11px;margin-bottom:13px;background:var(--field)}
+/* การ์ดค่าแรง (14 ธ.ค. 2569) — แบบเดียวกับโรงลูกชิ้น/ซัน-เกด · จอ ≥640px ช่องบรรทัดเดียว มือถือ 2 บรรทัด */
+.wcard{padding-top:2px}
+.wrow{border:1px solid var(--rule);border-radius:10px;padding:8px 12px;margin-bottom:6px;background:#fff}
+.wtop{display:flex;align-items:center;gap:8px}
+.wtop input[type=checkbox]{width:1.4em;height:1.4em;margin:0;flex:none}
+.wname{font-weight:700;font-size:17px;color:var(--soft)}
+.wrow.on .wname{color:var(--ink)}
+.wk{color:#4b5563;font-size:14px;white-space:nowrap}
+.wdep{margin-left:auto;height:30px;padding:0 12px;font-family:var(--font);font-size:14px;border-radius:6px;border:1px solid #d1d5db;background:#fff;color:#4b5563;cursor:pointer}
+.wdep.on{border-color:#15803d;background:#dcfce7;color:#15803d;font-weight:700}
+.wdep:disabled{opacity:.45;cursor:default}
+.wbalbox{font-size:16px;white-space:nowrap}
+.wbal.dep{color:#15803d}.wbal.adv{color:#b91c1c}.wbal.zero{color:#4b5563;font-weight:400}
+.wgrid{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);column-gap:8px;row-gap:4px;align-items:center;margin-top:6px;max-width:520px}
+@media(min-width:640px){.wgrid{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);max-width:760px}}
+.wval{text-align:right;font-size:16px;padding-right:2px}
+.winp{border:none;border-bottom:1px solid #9ca3af;border-radius:0;background:transparent;height:30px;padding:0 2px;font-family:var(--font);font-size:16px;width:100%;min-width:0;box-sizing:border-box;text-align:right;color:var(--ink)}
+.winp.left{text-align:left}
+.winp:disabled{color:var(--soft);border-bottom-color:transparent}
+.wline{display:flex;align-items:center;gap:8px;margin-top:6px;max-width:520px}
+.wline.short{max-width:300px}
+.werr{margin:4px 0 0;color:#b91c1c;font-size:14px}
+.wsum{margin:6px 2px;font-size:14.5px}
+.wsave{margin:4px 0 8px}
+.wemp{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:5px 0;border-bottom:1px solid #EEF2EC}
+.wemp.off{opacity:.5}
+.wemp-n{flex:1 1 90px;font-size:14.5px;font-weight:600}
+.wemp .e-rate{width:84px}
 .emprow{display:grid;grid-template-columns:minmax(0,1fr) 92px 78px 46px auto;gap:7px;align-items:center;
  padding:5px 0;border-bottom:1px solid #EEF2EC}
 .emprow.off{opacity:.5}
@@ -4216,62 +4484,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                       </button>
                       {isOpen(c) && c === "wage" ? (
                         <div className="cbody">
-                          {dailyEmps.length === 0 ? (
-                            <p className="enote" style={{ marginTop: 0 }}>
-                              ยังไม่มีพนักงานรายวันในทะเบียน — กด <b>ทะเบียนพนักงาน</b> ในการ์ด "พนักงาน" ด้านล่างเพื่อเพิ่มชื่อ
-                            </p>
-                          ) : dailyEmps.map((e) => {
-                            const on = att[e.id] !== undefined;
-                            return (
-                              <div className={`attrow${on ? " on" : ""}`} key={e.id}>
-                                <div className="attname" role="checkbox" aria-checked={on} tabIndex={closed ? -1 : 0}
-                                  onClick={() => !closed && toggleAtt(e)}
-                                  onKeyDown={(ev) => { if (!closed && (ev.key === " " || ev.key === "Enter")) { ev.preventDefault(); toggleAtt(e); } }}>
-                                  <input type="checkbox" checked={on} readOnly tabIndex={-1} disabled={closed} />
-                                  <span>{e.name}</span>
-                                </div>
-                                <span className="attrate">{money(A(e.rate))}/วัน</span>
-                                <input className="attamt" inputMode="decimal" placeholder="—" disabled={!on || closed}
-                                  value={focusKey === "att:" + e.id ? (att[e.id] || "") : (on ? dec(A(att[e.id])) : "")}
-                                  onFocus={() => setFocusKey("att:" + e.id)} onBlur={() => setFocusKey(null)}
-                                  onChange={(ev) => editAtt(e.id, ev.target.value)} />
-                                {on && (
-                                  <span className="attdef" role="group" aria-label="จ่ายค่าแรง">
-                                    <button className={attDef[e.id] ? "" : "on"} disabled={closed} onClick={() => setDeferred(e.id, false)}>จ่ายแล้ว</button>
-                                    <button className={attDef[e.id] ? "on" : ""} disabled={closed} onClick={() => setDeferred(e.id, true)}>ฝากไว้</button>
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })}
-                          {(employees.some((e) => A(wageOwed[e.id]) > 0.004) || wpayToday.length > 0) && (
-                            <div className="wowed">
-                              <div className="wowed-h">ค่าแรงที่ฝากไว้ (ค้างจ่าย ถึงวันนี้)</div>
-                              {employees.filter((e) => A(wageOwed[e.id]) > 0.004).map((e) => (
-                                <div className="wowed-r" key={e.id}>
-                                  <span>{e.name} <b>{money(A(wageOwed[e.id]))}</b></span>
-                                  <input className="attamt" inputMode="decimal" disabled={closed}
-                                    value={payAmt[e.id] ?? dec(A(wageOwed[e.id]))}
-                                    onChange={(ev) => setPayAmt((p) => ({ ...p, [e.id]: numStr(ev.target.value) }))} />
-                                  <button className="tbtn" disabled={closed} onClick={() => payDeferred(e)}>จ่ายที่ฝาก</button>
-                                </div>
-                              ))}
-                              {wpayToday.map((w) => (
-                                <div className="wowed-r paid" key={w.id}>
-                                  <span>จ่ายแล้ววันนี้ · {(empById[w.employee_id] || {}).name} <b>{money(A(w.amount))}</b></span>
-                                  <button className="tbtn ghost" disabled={closed} onClick={() => delWagePay(w)}>ลบ</button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          {dailyEmps.length > 0 && (
-                            <p className="enote">"ฝากไว้" = ค่าแรงลงเป็นรายจ่ายวันนี้ แต่ไม่หักลิ้นชัก (ค้างจ่าย) · วันที่มารับ กด "จ่ายที่ฝาก" = หักลิ้นชักวันนั้น ไม่นับเป็นรายจ่ายซ้ำ</p>
-                          )}
-                          {monthlyEmps.length > 0 && (
-                            <p className="enote">
-                              คนรายเดือน {monthlyEmps.length} คน ไม่ต้องเช็คชื่อ — ค่าแรงลงตอน <b>ปิดยอดค่าแรงเดือนนี้</b>
-                            </p>
-                          )}
+                          <WageCardLaab date={date} employees={employees} wd={wcd} pays={wpayToday} advs={advToday} closed={closed}
+                            onSaved={reloadStaff} onError={setSaveError} onEmployee={saveEmployee} />
                         </div>
                       ) : isOpen(c) && (
                         <div className="cbody">
@@ -4330,177 +4544,6 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
             ))}
 
             <div className="grand"><span>รวมจ่าย</span><span className="v">{money(totalOut)}</span></div>
-          </div>
-
-          <div className="card">
-            <p className="eyebrow">
-              <span>พนักงาน</span>
-              <span className="plain">
-                <button className="tbtn ghost" onClick={() => setShowStaff((s) => !s)}>
-                  {showStaff ? "ปิดทะเบียน" : "ทะเบียนพนักงาน"}
-                </button>{" "}
-                <button className="tbtn ghost" onClick={() => openPayroll(monthOf(date))}>ปิดยอดค่าแรงเดือนนี้</button>
-              </span>
-            </p>
-
-            {showPayroll && (
-              <div className="card">
-                <p className="eyebrow">
-                  <span>
-                    <button className="tbtn ghost" onClick={() => openPayroll(shiftMonth(payPeriod, -1))}>◀</button>{" "}
-                    ปิดยอดค่าแรง — {thMonth(payPeriod)}{" "}
-                    <button className="tbtn ghost" onClick={() => openPayroll(shiftMonth(payPeriod, 1))}>▶</button>
-                  </span>
-                  <span className="plain"><button className="tbtn ghost" onClick={() => setShowPayroll(false)}>ปิดหน้านี้</button></span>
-                </p>
-                {!payData ? (
-                  <p style={{ fontSize: 14, color: "var(--soft)", margin: 0 }}>กำลังโหลด…</p>
-                ) : (
-                  <>
-                    <div className="prrow prhead">
-                      <span>พนักงาน</span><span>ประเภท</span><span>ค่าแรงเดือนนี้</span><span>หักเงินเบิก</span><span>จ่ายจริง</span><span>วิธีจ่าย</span>
-                    </div>
-                    {payData.rows.map((r) => {
-                      const e = empById[r.id] || {};
-                      const isM = e.pay_type === "monthly";
-                      return (
-                        <div className={`prrow${isM ? "" : " dim"}`} key={r.id}>
-                          <span className="prname">{e.name}</span>
-                          <span className="prtype">{isM ? "รายเดือน" : "รายวัน · จ่ายไปแล้ว"}</span>
-                          <span>
-                            <input className="prin" inputMode="decimal" value={r.wage} disabled={!isM || r.closed}
-                              onChange={(ev) => editPay(r.id, "wage", ev.target.value)} />
-                          </span>
-                          <span>
-                            <input className="prin" inputMode="decimal" value={isM ? r.ded : ""} disabled={!isM || r.closed}
-                              onChange={(ev) => editPay(r.id, "ded", ev.target.value)} />
-                          </span>
-                          <span className="prnet">{isM ? money(A(r.wage) - A(r.ded)) : "—"}</span>
-                          <span>
-                            <select className="prsel" value={r.method} disabled={!isM || r.closed}
-                              onChange={(ev) => setPayData((d) => d && ({ ...d, rows: d.rows.map((x) => (x.id === r.id ? { ...x, method: ev.target.value } : x)) }))}>
-                              <option value="cash">สด</option>
-                              <option value="transfer">โอน</option>
-                            </select>
-                          </span>
-                        </div>
-                      );
-                    })}
-                    {payTotals && (
-                      <div className="prrow prtot">
-                        <span>รวม</span><span />
-                        <span>{money(payTotals.wage)}</span>
-                        <span>{money(payTotals.ded)}</span>
-                        <span>{money(payTotals.net)}</span>
-                        <span />
-                      </div>
-                    )}
-                    <p className="enote">
-                      คนรายวันจ่ายสดไปแล้วทุกวัน (ยอดที่โชว์คือรวมทั้งเดือน ไม่ลงบัญชีซ้ำ) — ใบสำคัญเดือนนี้ลงเฉพาะค่าแรงคนรายเดือน
-                      <br />ยอด "หักเงินเบิก" ตั้งให้เท่ายอดค้างอัตโนมัติ (หักส่วนที่หัก "มา·หักเบิก" รายวันไปแล้วออกก่อน ไม่หักซ้ำ) แก้ลงได้ · ระบบตัดเงินเบิกใบเก่าก่อน เฉพาะใบที่ยอดหักครอบคลุมเต็มใบ
-                      <br />หักเงินเบิกตอนปิดเดือนได้เฉพาะคนรายเดือน — คนรายวันที่ค้างเบิก ให้หักคืนรายวันด้วย "มา·หักเบิก" ที่ตารางค่าแรงหน้าคลังกลาง
-                    </p>
-                    {payJournal && (
-                      <div className="je">
-                        <div className="jetitle">
-                          <span className="jeno">{payJournal.no}</span>
-                          <span>{payJournal.title} · ลงวันที่ {thDate(monthEnd(payPeriod))}</span>
-                        </div>
-                        {payJournal.lines.map((l, i) => (
-                          <div className="jline" key={i}>
-                            <span className="jcode">{l.code}</span>
-                            <span className={`jname${l.cr ? " indent" : ""}`}>{accName(l.code)}</span>
-                            <span className="jamt d">{l.dr ? money(l.dr) : ""}</span>
-                            <span className="jamt c">{l.cr ? money(l.cr) : ""}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    <div style={{ marginTop: 12 }}>
-                      {payData.rows.every((r) => r.closed) ? (
-                        <span className="seal">✓ ปิดยอดเดือนนี้แล้ว</span>
-                      ) : (
-                        <button className="btn" onClick={closePayroll} disabled={!payJournal || payrollClosing}>
-                          {payrollClosing ? "กำลังบันทึก..." : `ปิดยอดค่าแรง ${thMonth(payPeriod)}`}
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {showStaff && (
-              <div className="staffbox">
-                {employees.length === 0 && <p className="enote" style={{ marginTop: 0 }}>ยังไม่มีพนักงานในทะเบียน เพิ่มชื่อด้านล่างได้เลย</p>}
-                {employees.map((e) => (
-                  <div className={`emprow${e.is_active ? "" : " off"}`} key={e.id}>
-                    <input className="e-name" value={e.name} onChange={(ev) => patchEmployee(e.id, { name: ev.target.value })} />
-                    <select className="e-type" value={e.pay_type} onChange={(ev) => patchEmployee(e.id, { pay_type: ev.target.value })}>
-                      <option value="daily">รายวัน</option>
-                      <option value="monthly">รายเดือน</option>
-                    </select>
-                    <input className="e-rate" inputMode="decimal" value={String(e.rate)}
-                      onChange={(ev) => patchEmployee(e.id, { rate: numStr(ev.target.value) })} />
-                    <span className="e-unit">{e.pay_type === "daily" ? "/วัน" : "/เดือน"}</span>
-                    <button className="tbtn ghost" onClick={() => patchEmployee(e.id, { is_active: !e.is_active })}>
-                      {e.is_active ? "เอาออก" : "เอากลับมา"}
-                    </button>
-                  </div>
-                ))}
-                <div className="addrow">
-                  <input className="a-name" placeholder="ชื่อพนักงานใหม่" value={en}
-                    onChange={(ev) => setEn(ev.target.value)} onKeyDown={(ev) => ev.key === "Enter" && addEmployee()} />
-                  <select className="e-type" value={ep} onChange={(ev) => setEp(ev.target.value)}>
-                    <option value="daily">รายวัน</option>
-                    <option value="monthly">รายเดือน</option>
-                  </select>
-                  <input className="a-unit" inputMode="decimal" placeholder="อัตรา" value={er}
-                    onChange={(ev) => setEr(numStr(ev.target.value))} />
-                  <button className="addbtn" onClick={addEmployee}>เพิ่ม</button>
-                </div>
-                <p className="enote">"เอาออก" = ซ่อนจากหน้ากรอก <b>ไม่ลบข้อมูลเก่า</b> — ค่าแรงที่บันทึกไปแล้วยังอยู่ครบ</p>
-              </div>
-            )}
-
-            <div className="advhead">เงินเบิกล่วงหน้าวันนี้ <em>ยังไม่ใช่ค่าแรง — หักคืนได้ด้วย "มา·หักเบิก" ที่ตารางค่าแรงหน้าคลังกลาง (คนรายวัน) หรือตอนปิดยอดสิ้นเดือน (คนรายเดือน)</em></div>
-            {advToday.map((a) => (
-              <div className="advrow" key={a.id}>
-                <span className="advname">{(empById[a.employee_id] || {}).name || "—"}</span>
-                <span className="advpay">{a.payment_method === "cash" ? "จ่ายสด" : "โอน"}</span>
-                <span className="advamt">{money(A(a.amount))}</span>
-                <button className="daydel" onClick={() => delAdvance(a.id)} disabled={closed}>ลบ</button>
-              </div>
-            ))}
-            {!closed && (
-              <div className="addrow">
-                <select className="a-name" value={advFor} onChange={(e) => setAdvFor(e.target.value)}>
-                  <option value="">เลือกพนักงาน…</option>
-                  {employees.filter((e) => e.is_active).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-                </select>
-                <select className="e-type" value={advPay} onChange={(e) => setAdvPay(e.target.value)}>
-                  <option value="cash">จ่ายสด</option>
-                  <option value="transfer">โอน</option>
-                </select>
-                <input className="a-unit" inputMode="decimal" placeholder="จำนวน" value={advAmt}
-                  onChange={(e) => setAdvAmt(numStr(e.target.value))} onKeyDown={(e) => e.key === "Enter" && addAdvance()} />
-                <button className="addbtn" onClick={addAdvance}>เบิก</button>
-              </div>
-            )}
-
-            {employees.some((e) => owedBy(e.id) > 0) && (
-              <div className="owedbox">
-                <b>ยอดค้างเบิก (ยังไม่ได้หักคืน)</b>
-                {employees.filter((e) => owedBy(e.id) > 0).map((e) => (
-                  <div className="owedrow" key={e.id}>
-                    <span>{e.name}</span>
-                    <span className={owedBy(e.id) > A(e.rate) * (e.pay_type === "daily" ? 5 : 1) ? "warn" : ""}>
-                      {money(owedBy(e.id))}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
           <div className="card">

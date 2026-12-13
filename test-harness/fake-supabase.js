@@ -21,7 +21,12 @@ class Q {
   gte(c, v) { this.f.push((r) => r[c] != null && cmp(r[c], v) >= 0); return this; }
   in(c, a) { this.f.push((r) => a.map(String).includes(String(r[c]))); return this; }
   is(c, v) { this.f.push((r) => (v === null ? r[c] == null : r[c] === v)); return this; }
-  not(c, op, v) { if (op === "is" && v === null) this.f.push((r) => r[c] != null); return this; }
+  not(c, op, v) {
+    if (op === "is" && v === null) this.f.push((r) => r[c] != null);
+    else if (op === "in") { const a = String(v).replace(/^\(|\)$/g, "").split(",").map((x) => x.trim()); this.f.push((r) => !a.includes(String(r[c]))); }
+    else if (op === "like") { const q = new Q(this.t); q.like(c, v); const f = q.f[0]; this.f.push((r) => !f(r)); }
+    return this; }
+  upsert(p, o = {}) { this.op = "upsert"; this.p = p; this.oc = (o.onConflict || "id").split(",").map((x) => x.trim()); return this; }
   like(c, pat) { // แบบ Postgres: % = อะไรก็ได้ · _ = 1 ตัว · \x = ตัว x ตรงๆ
     let src = ""; for (let i = 0; i < pat.length; i++) { const ch = pat[i];
       if (ch === "\\" && i + 1 < pat.length) src += pat[++i].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -32,7 +37,7 @@ class Q {
   range(a, b) { this.r = [a, b]; return this; }
   limit() { return this; }
   single() { this.sg = true; return this; }
-  maybeSingle() { this.sg = true; return this; }
+  maybeSingle() { this.sg = true; this.ms = true; return this; }
   run() {
     const db = tables();
     const rows = this.rpc ? (g.__rpc?.[this.t] || []).slice() : (db[this.t] = db[this.t] || []);
@@ -42,12 +47,21 @@ class Q {
       rows.push(...arr); g.__log.push({ op: "insert", table: this.t, rows: JSON.parse(JSON.stringify(arr)) });
       return { data: this.ret ? (this.sg ? arr[0] : arr) : null, error: null };
     }
+    if (this.op === "upsert") {
+      const arr = Array.isArray(this.p) ? this.p : [this.p], out = [];
+      for (const x of arr) {
+        const ex = rows.find((r) => this.oc.every((k) => String(r[k]) === String(x[k])));
+        if (ex) { Object.assign(ex, x); out.push(ex); } else { const n = { id: "t" + seq++, ...x }; rows.push(n); out.push(n); }
+      }
+      g.__log.push({ op: "upsert", table: this.t, rows: JSON.parse(JSON.stringify(out)) });
+      return { data: this.ret ? (this.sg ? out[0] : out) : null, error: null };
+    }
     if (this.op === "update") { hit.forEach((r) => Object.assign(r, this.p)); g.__log.push({ op: "update", table: this.t, patch: JSON.parse(JSON.stringify(this.p)), ids: hit.map((r) => r.id) }); return { data: this.ret ? hit : null, error: null }; }
     if (this.op === "delete") { for (const r of hit) rows.splice(rows.indexOf(r), 1); g.__log.push({ op: "delete", table: this.t, ids: hit.map((r) => r.id) }); return { data: null, error: null }; }
     const sorted = hit.slice(); for (const c of this.ord.slice().reverse()) sorted.sort((a, b) => cmp(a[c] ?? "", b[c] ?? ""));
     if (this.head) return { data: null, count: sorted.length, error: null };
     const out = this.r ? sorted.slice(this.r[0], this.r[1] + 1) : sorted;
-    if (this.sg) return out.length ? { data: out[0], error: null } : { data: null, error: { message: "ไม่พบแถว" } };
+    if (this.sg) return out.length ? { data: out[0], error: null } : { data: null, error: this.ms ? null : { message: "ไม่พบแถว" } };
     return { data: out, count: this.count ? sorted.length : undefined, error: null };
   }
   then(a, b) { try { return Promise.resolve(this.run()).then(a, b); } catch (e) { return Promise.reject(e); } }
@@ -55,6 +69,7 @@ class Q {
 const session = { access_token: "x", user: { id: "u1", email: "test@example.com" } };
 export const createClient = () => ({
   from: (t) => new Q(t), rpc: (n) => new Q(n, true),
+  channel: () => { const ch = { on: () => ch, subscribe: () => ch, unsubscribe() {} }; return ch; }, removeChannel() {},
   auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
     signInWithPassword: async () => ({ error: null }), signOut: async () => ({}) },
 });
