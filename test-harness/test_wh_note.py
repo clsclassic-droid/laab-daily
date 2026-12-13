@@ -12,7 +12,7 @@ def check(name, ok, info=""):
     print(("PASS " if ok else "FAIL ") + name + (" " + str(info) if not ok else "")); 
     if not ok: fails.append(name)
 with sync_playwright() as p:
-    b, pg, errs = open_page(p, seed, {}, "/wh/index.html?tab=buy&date=" + D, "/tmp/th/wh.js", "**/wh/app.js*")
+    b, pg, errs = open_page(p, seed, {}, "/wh/index.html?tab=buy&d=" + D, "/tmp/th/wh.js", "**/wh/app.js*")
     pg.wait_for_selector("text=ค่าอาหาร"); pg.click("text=ค่าอาหาร"); pg.wait_for_timeout(300)
     rows = pg.locator(".qi"); check("พบ 2 แถวสินค้า", rows.count() == 2, rows.count())
     # แถว 1 (ยังไม่ซื้อ): แตะชื่อ → กาง → ช่องหมายเหตุอยู่ใต้ช่องร้าน
