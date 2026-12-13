@@ -666,15 +666,18 @@ async function fetchAdvState() {
    ยอดฝาก = ค่าแรงที่ฝาก − จ่ายที่ฝาก · ค้างเบิก = เบิก − หักเบิกจากค่าแรง − หักตอนปิดเดือน (ระบบเดิม)
    ดึงทีละ 1,000 แถว + นับเทียบจำนวนจริง (fetchAllCounted) */
 async function fetchWageCardDay(date) {
-  const [att, defAll, payAll, advAll, dedAll, pmAll] = await Promise.all([
-    supabase.from("staff_attendance").select("id,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted")
+  const [att, defAll, payAll, advAll, dedAll, pmAll, washAll] = await Promise.all([
+    supabase.from("staff_attendance").select("id,employee_id,amount,extra_amount,deduct_amount,wash_amount,note,deferred,advance_deducted")
       .eq("entity", ENTITY).eq("work_date", date).then((r) => { if (r.error) throw r.error; return r.data || []; }),
     fetchAllCounted("staff_attendance", "id,employee_id,amount", (q) => q.eq("entity", ENTITY).eq("deferred", true).lte("work_date", date)),
     fetchAllCounted("staff_wage_payments", "id,employee_id,amount", (q) => q.eq("entity", ENTITY).lte("pay_date", date)),
     fetchAllCounted("staff_advances", "id,employee_id,amount", (q) => q.eq("entity", ENTITY).lte("advance_date", date)),
     fetchAllCounted("staff_attendance", "id,employee_id,advance_deducted", (q) => q.eq("entity", ENTITY).gt("advance_deducted", 0).lte("work_date", date)),
     fetchAllCounted("payroll_months", "id,employee_id,advance_deducted", (q) => q.eq("entity", ENTITY).eq("is_closed", true).gt("advance_deducted", 0)),
+    /* ค่าล้างถ้วย (ร้านก๋วยเตี๋ยว) — คนล้างล่าสุดก่อนวันนี้ ใช้ตั้งค่าเริ่มต้น */
+    IS_NS ? fetchAllCounted("staff_attendance", "id,employee_id,work_date,wash_amount", (q) => q.eq("entity", ENTITY).gt("wash_amount", 0).lt("work_date", date)) : Promise.resolve([]),
   ]);
+  const lastWash = washAll.reduce((b, r) => (!b || r.work_date > b.work_date ? r : b), null);
   const depOwed = {}, advOwed = {};
   const add = (m, id, v) => { m[id] = r2((m[id] || 0) + v); };
   defAll.forEach((a) => add(depOwed, a.employee_id, A(a.amount)));
@@ -682,7 +685,7 @@ async function fetchWageCardDay(date) {
   advAll.forEach((a) => add(advOwed, a.employee_id, A(a.amount)));
   dedAll.forEach((a) => add(advOwed, a.employee_id, -A(a.advance_deducted)));
   pmAll.forEach((a) => add(advOwed, a.employee_id, -A(a.advance_deducted)));
-  return { att, depOwed, advOwed };
+  return { att, depOwed, advOwed, lastWash };
 }
 
 async function addAdvanceDB(date, employeeId, amount, method) {
@@ -2423,9 +2426,12 @@ const WInp = ({ value, onChange, label, ph, left, disabled }) => (
     value={value} disabled={disabled} onChange={(e) => onChange(left ? e.target.value : e.target.value.replace(/[^\d.]/g, ""))} />
 );
 
-function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onError, onEmployee }) {
+function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onError, onEmployee, wash: washOn }) {
   const att = (wd && wd.att) || [];
   const [draft, setDraft] = useState({});
+  /* คนล้างถ้วยวันนี้ (14 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" — ร้านก๋วยเตี๋ยว) · ค่าเริ่มต้น = ที่บันทึกวันนี้ / คนล้างล่าสุด */
+  const [washWho, setWashWho] = useState("");
+  const [washAmt, setWashAmt] = useState("100");
   const [busy, setBusy] = useState(false);
   const [mng, setMng] = useState(false);
   const [nw, setNw] = useState({ name: "", rate: "" });
@@ -2437,23 +2443,40 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
       const mine = (l) => l.filter((v) => v.employee_id === e.id && wIsCk(v) && !v.is_offset).reduce((t, v) => t + A(v.amount), 0);
       const ckP = r2(mine(pays)), ckA = r2(mine(advs));
       if (!a) { const P0 = r2(ckP + ckA); dr[e.id] = { on: false, w: A(e.rate), x: "", h: "", p: P0 ? String(P0) : "", note: "", tc: false }; continue; }
-      const T = A(a.amount), X = A(a.extra_amount), H = A(a.deduct_amount), ded = Math.min(A(a.advance_deducted), T);
+      const T = A(a.amount), X = A(a.extra_amount), H = A(a.deduct_amount), Wa = A(a.wash_amount), ded = Math.min(A(a.advance_deducted), T);
       const P = a.deferred ? ckP : r2(T - ded + ckP + ckA);
-      dr[e.id] = { on: true, w: r2(T - X + H), x: X ? String(X) : "", h: H ? String(H) : "", p: String(P), note: a.note || "", tc: false };
+      dr[e.id] = { on: true, w: r2(T - X - Wa + H), x: X ? String(X) : "", h: H ? String(H) : "", p: String(P), note: a.note || "", tc: false };
     }
     setDraft(dr);
+    if (washOn) {
+      const today = att.find((a) => A(a.wash_amount) > 0), lw = wd && wd.lastWash;
+      if (today) { setWashWho(today.employee_id); setWashAmt(String(A(today.wash_amount))); }
+      else if (att.length) { setWashWho(""); setWashAmt(lw ? String(A(lw.wash_amount)) : "100"); }   // บันทึกวันนี้แล้ว ไม่มีคนล้าง
+      else { setWashWho(lw ? lw.employee_id : ""); setWashAmt(lw ? String(A(lw.wash_amount)) : "100"); }
+    }
     setRates(Object.fromEntries(employees.map((e) => [e.id, String(A(e.rate) || "")])));
   }, [wd, pays, advs, employees]); // eslint-disable-line
   const shown = employees.filter((e) => e.is_active || att.some((a) => a.employee_id === e.id));
+  const washOf = (id, who = washWho, amt = washAmt) => (washOn && who && who === id ? A(amt) : 0);
   const upd = (id, patch) => setDraft((dr) => {
     const d = { ...dr[id], ...patch, tc: true };
-    if ("x" in patch || "h" in patch) d.p = String(Math.max(0, r2(d.w + A(d.x) - A(d.h))));
+    if ("x" in patch || "h" in patch) d.p = String(Math.max(0, r2(d.w + A(d.x) - A(d.h) + washOf(id))));
     return { ...dr, [id]: d };
   });
   const tick = (e, on) => setDraft((dr) => {
     const w = (dr[e.id] && dr[e.id].w) || A(e.rate);
-    return { ...dr, [e.id]: on ? { on: true, w, x: "", h: "", p: String(w), note: "", tc: true } : { ...dr[e.id], on: false, x: "", h: "", p: "", tc: true } };
+    return { ...dr, [e.id]: on ? { on: true, w, x: "", h: "", p: String(r2(w + washOf(e.id))), note: "", tc: true } : { ...dr[e.id], on: false, x: "", h: "", p: "", tc: true } };
   });
+  /* เปลี่ยนคนล้าง/จำนวน → ยอด "จ่าย" ของคนเดิมและคนใหม่ คิดใหม่ */
+  const setWash = (who, amt) => {
+    const ids = [washWho, who].filter(Boolean);
+    setWashWho(who); setWashAmt(amt);
+    setDraft((dr) => {
+      const n = { ...dr };
+      ids.forEach((id) => { const d = n[id]; if (d && d.on) n[id] = { ...d, tc: true, p: String(Math.max(0, r2(d.w + A(d.x) - A(d.h) + washOf(id, who, amt)))) }; });
+      return n;
+    });
+  };
   /* ยอดก่อนเช็คชื่อวันนี้ (ไม่นับรายการที่การ์ดนี้สร้างวันนี้ รวมคู่หักลบ) */
   const base = (id) => {
     const a = att.find((x) => x.employee_id === id);
@@ -2464,7 +2487,7 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
     return { dep, adv, net: r2(dep - adv) };
   };
   const plan = (id) => {
-    const d = draft[id], b = base(id), X = d.on ? A(d.x) : 0, H = d.on ? A(d.h) : 0, T = d.on ? r2(d.w + X - H) : 0;
+    const d = draft[id], b = base(id), X = d.on ? A(d.x) : 0, H = d.on ? A(d.h) : 0, Wa = d.on ? washOf(id) : 0, T = d.on ? r2(d.w + X + Wa - H) : 0;
     if (T < -0.004) return { err: "หักเกินค่าแรง" };
     if (d.on && String(d.p).trim() === "") return { err: "ใส่ยอดจ่าย" };
     const P = A(d.p);
@@ -2478,9 +2501,9 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
       else { deferred = true; pay = r2(P); dep1 = r2(b.dep + T - P); }
     }
     const off = dep1 > 0.004 && adv1 > 0.004 ? r2(Math.min(dep1, adv1)) : 0;
-    return { T, X, H, P, deferred, ded, pay, adv, off, after: r2(b.net + T - P) };
+    return { T, X, H, Wa, P, deferred, ded, pay, adv, off, after: r2(b.net + T - P) };
   };
-  const sumT = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d && d.on ? d.w + A(d.x) - A(d.h) : 0); }, 0));
+  const sumT = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d && d.on ? d.w + A(d.x) - A(d.h) + washOf(e.id) : 0); }, 0));
   const sumP = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d ? A(d.p) : 0); }, 0));
   const empName = (id) => (employees.find((e) => e.id === id) || {}).name || "?";
   /* รายการที่ลงจากหน้าอื่น (ตารางค่าแรงหน้าคลังกลาง / แบบเดิม) วันนี้ — โชว์ให้เห็น แก้ที่นี่ไม่ได้ */
@@ -2491,7 +2514,9 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
   const chk = (r) => { if (r.error) throw r.error; return r; };
   const save = async () => {
     const on = shown.filter((e) => draft[e.id] && draft[e.id].on), plans = {};
-    for (const e of shown) if (draft[e.id] && draft[e.id].tc) { const pl = plan(e.id); if (pl.err) { onError(`${e.name}: ${pl.err}`); return; } plans[e.id] = pl; }
+    const washChanged = (id) => { const a = att.find((x) => x.employee_id === id); return !!(draft[id] && draft[id].on && a && A(a.wash_amount) !== washOf(id)); };
+    if (washOn && washWho && A(washAmt) > 0 && !(draft[washWho] && draft[washWho].on)) { onError(`${empName(washWho)} ล้างถ้วยแต่ยังไม่ได้ติ๊กมา — ติ๊กมา หรือเลือก "ไม่มีคนล้าง"`); return; }
+    for (const e of shown) if (draft[e.id] && (draft[e.id].tc || washChanged(e.id))) { const pl = plan(e.id); if (pl.err) { onError(`${e.name}: ${pl.err}`); return; } plans[e.id] = pl; }
     const touched = Object.keys(plans);
     setBusy(true);
     try {
@@ -2505,8 +2530,8 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
       const rows = on.map((e) => {
         const old = att.find((x) => x.employee_id === e.id) || {}, pl = plans[e.id], d = draft[e.id];
         return pl
-          ? { entity: ENTITY, work_date: date, employee_id: e.id, amount: pl.T, extra_amount: pl.X, deduct_amount: pl.H, note: d.note.trim() || null, deferred: pl.deferred, advance_deducted: pl.ded, updated_at: now }
-          : { entity: ENTITY, work_date: date, employee_id: e.id, amount: A(old.amount), extra_amount: A(old.extra_amount), deduct_amount: A(old.deduct_amount), note: old.note ?? null, deferred: !!old.deferred, advance_deducted: A(old.advance_deducted), updated_at: now };
+          ? { entity: ENTITY, work_date: date, employee_id: e.id, amount: pl.T, extra_amount: pl.X, deduct_amount: pl.H, wash_amount: pl.Wa, note: d.note.trim() || null, deferred: pl.deferred, advance_deducted: pl.ded, updated_at: now }
+          : { entity: ENTITY, work_date: date, employee_id: e.id, amount: A(old.amount), extra_amount: A(old.extra_amount), deduct_amount: A(old.deduct_amount), wash_amount: A(old.wash_amount), note: old.note ?? null, deferred: !!old.deferred, advance_deducted: A(old.advance_deducted), updated_at: now };
       });
       if (rows.length) chk(await supabase.from("staff_attendance").insert(rows));
       const py = [
@@ -2533,6 +2558,19 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
   return (
     <div className="wcard">
       {!shown.length ? <p className="enote" style={{ marginTop: 0 }}>ยังไม่มีรายชื่อพนักงาน กด "จัดการพนักงาน" ด้านล่างเพื่อเพิ่ม</p> : <>
+        {washOn && (
+          <div className="wwash">
+            <span>คนล้างถ้วยวันนี้</span>
+            <select aria-label="คนล้างถ้วยวันนี้" value={washWho} disabled={dis} onChange={(ev) => setWash(ev.target.value, washAmt)}>
+              <option value="">ไม่มีคนล้าง</option>
+              {shown.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+            </select>
+            <span>+</span>
+            <input className="winp" inputMode="decimal" aria-label="ค่าล้างถ้วย" value={washAmt} disabled={dis}
+              onChange={(ev) => setWash(washWho, ev.target.value.replace(/[^\d.]/g, ""))} />
+          </div>
+        )}
+        {washOn && washWho && !(draft[washWho] && draft[washWho].on) && <p className="werr" style={{ marginTop: 0 }}>{empName(washWho)} ยังไม่ได้ติ๊กมา — ค่าล้างถ้วยยังไม่ถูกนับ</p>}
         {shown.map((e) => {
           const d = draft[e.id] || { on: false, w: A(e.rate), x: "", h: "", p: "", note: "", tc: false };
           const pl = draft[e.id] ? plan(e.id) : null;
@@ -2549,6 +2587,7 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
                 <span className="wbalbox" style={{ marginLeft: d.on ? 6 : "auto" }}><WBal b={bal} /></span>
               </div>
               {d.on && <>
+                {washOf(e.id) > 0 && <span className="wwtag">+ ล้างถ้วย {dec(washOf(e.id))}</span>}
                 <div className="wgrid">
                   <span className="wk">ค่าแรง</span><span className="wval">{dec(d.w)}</span>
                   <span className="wk">+ พิเศษ</span><WInp label="ค่าแรงพิเศษ" ph="0" value={d.x} disabled={dis} onChange={(v) => upd(e.id, { x: v })} />
@@ -4186,6 +4225,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .staffbox{border:1px solid var(--rule);border-radius:var(--r-card);padding:11px;margin-bottom:13px;background:var(--field)}
 /* การ์ดค่าแรง (14 ธ.ค. 2569) — แบบเดียวกับโรงลูกชิ้น/ซัน-เกด · จอ ≥640px ช่องบรรทัดเดียว มือถือ 2 บรรทัด */
 .wcard{padding-top:2px}
+.wwash{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;white-space:nowrap;padding:8px 10px;border-radius:10px;background:#E8F0FB;color:#0C447C;margin-bottom:8px;font-size:15px}
+.wwash select{height:34px;font-family:var(--font);font-size:15px;flex:1;min-width:0;border:1px solid var(--rule);border-radius:var(--r-input);background:#fff}
+.wwash .winp{width:56px;flex:none}
+.wwtag{display:inline-block;margin-top:6px;font-size:13px;padding:2px 10px;border-radius:6px;background:#E8F0FB;color:#0C447C}
 .wrow{border:1px solid var(--rule);border-radius:10px;padding:8px 12px;margin-bottom:6px;background:#fff}
 .wtop{display:flex;align-items:center;gap:8px}
 .wtop input[type=checkbox]{width:1.4em;height:1.4em;margin:0;flex:none}
@@ -4485,7 +4528,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                       {isOpen(c) && c === "wage" ? (
                         <div className="cbody">
                           <WageCardLaab date={date} employees={employees} wd={wcd} pays={wpayToday} advs={advToday} closed={closed}
-                            onSaved={reloadStaff} onError={setSaveError} onEmployee={saveEmployee} />
+                            onSaved={reloadStaff} onError={setSaveError} onEmployee={saveEmployee} wash={IS_NS} />
                         </div>
                       ) : isOpen(c) && (
                         <div className="cbody">
