@@ -151,6 +151,9 @@ export default function WageCard({today,readOnly}:{today:string;readOnly?:boolea
   <h3>ค่าแรง (เช็คชื่อ) โรงลูกชิ้น</h3>
   <label className="expense-date">วันที่<input type="date" min={START} value={date} onChange={e=>{if(e.target.value)setDate(e.target.value)}}/></label>
   {tooEarly&&<p className="expense-callout">นับค่าแรงหน้านี้ตั้งแต่ 1 ธ.ค. 2569</p>}
+  {/* จอกว้าง (iPad) = ค่าแรง · พิเศษ · หัก · จ่าย บรรทัดเดียว · มือถือ = 2 บรรทัด (13 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") */}
+  <style>{`.wage-grid{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);column-gap:8px;row-gap:4px;align-items:center;margin-top:6px;max-width:520px}
+@media (min-width:640px){.wage-grid{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);max-width:760px}}`}</style>
   {!shown.length?<p className="muted">ยังไม่มีรายชื่อพนักงาน กด "จัดการพนักงาน" ด้านล่างเพื่อเพิ่ม</p>:<div className="wage-cards">
    {shown.map(e=>{const d=draft[e.id]||{on:false,w:A(e.rate),x:'',h:'',p:'',note:'',tc:false},pl=d.on?plan(e.id):null;
     const k={color:GRAY,fontSize:14,whiteSpace:'nowrap' as const};
@@ -161,7 +164,7 @@ export default function WageCard({today,readOnly}:{today:string;readOnly?:boolea
       <span className="wage-rate" style={{fontSize:14,color:GRAY}}>{d.on?`(${fmt(d.w)}/วัน)`:'ไม่มา'}</span>
       <span className="wage-bal" style={{marginLeft:'auto',fontSize:16}}><Bal b={pl&&!pl.err?pl.after:A(owed[e.id])}/></span>
      </div>
-     {d.on&&<><div style={{display:'grid',gridTemplateColumns:'auto minmax(0,1fr) auto minmax(0,1fr)',columnGap:8,rowGap:4,alignItems:'center',marginTop:6,maxWidth:520}}>
+     {d.on&&<><div className="wage-grid">
       <span style={k}>ค่าแรง</span><span style={{textAlign:'right',fontSize:16,paddingRight:2}}>{fmt(d.w)}</span>
       <span style={k}>+ พิเศษ</span><Inp label="ค่าแรงพิเศษ" ph="0" value={d.x} onChange={v=>upd(e.id,{x:v})}/>
       <span style={k}>− หัก</span><Inp label="หัก" ph="0" value={d.h} onChange={v=>upd(e.id,{h:v})}/>

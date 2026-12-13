@@ -81,4 +81,16 @@ with sync_playwright() as p:
     pg.locator("button.save").click(); pg.wait_for_timeout(900)
     check("เอาติ๊กออก + บันทึก → ง ไม่มีรายการวันนี้", not [r for r in db(pg, "staff_attendance") + db(pg, "staff_wage_payments") if r["employee_id"] == "e4"])
     check("ไม่มี error ในหน้า", not errs, errs[:3]); pg.set_viewport_size({"width": 820, "height": 1100}); pg.screenshot(path="/tmp/th/wage_card.png", full_page=True); b.close()
-print("\nสรุป:", "ผ่านทั้งหมด" if not fails else "ไม่ผ่าน: " + ", ".join(fails)); raise SystemExit(1 if fails else 0)
+# จัดวางตามขนาดจอ: จอกว้าง = บรรทัดเดียว · มือถือ = 2 บรรทัด
+with sync_playwright() as p:
+    b, pg, errs = open_page(p, seed, {}, "/test-harness/wage.html", "/tmp/th/wage.js", "**/wage.js*")
+    pg.wait_for_selector("text=ค่าแรง (เช็คชื่อ)"); pg.wait_for_timeout(400)
+    row(pg, "ก").locator("input[type=checkbox]").check()
+    def ys(): return sorted({round(inp(pg, "ก", l).bounding_box()["y"]) for l in ["ค่าแรงพิเศษ", "หัก", "จ่าย"]})
+    pg.set_viewport_size({"width": 820, "height": 1000}); pg.wait_for_timeout(200)
+    check("iPad 820px: พิเศษ/หัก/จ่าย อยู่บรรทัดเดียว", len(ys()) == 1, ys()); pg.screenshot(path="/tmp/th/wage_wide.png")
+    pg.set_viewport_size({"width": 375, "height": 800}); pg.wait_for_timeout(200)
+    check("มือถือ 375px: แบ่ง 2 บรรทัด", len(ys()) == 2, ys()); pg.screenshot(path="/tmp/th/wage_phone.png")
+    w = inp(pg, "ก", "จ่าย").bounding_box()["width"]; check("มือถือ: ช่องจ่ายกว้างพอ (≥70px)", w >= 70, w)
+    check("ไม่มี error ในหน้า (รอบ 2)", not errs, errs[:3]); b.close()
+print("\nสรุปรอบจัดวาง:", "ผ่านทั้งหมด" if not fails else "ไม่ผ่าน: " + ", ".join(fails)); raise SystemExit(1 if fails else 0)
