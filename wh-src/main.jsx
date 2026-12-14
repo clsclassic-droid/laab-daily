@@ -1237,7 +1237,7 @@ function WageGrid({ date, setMsg }) {
       </div>
       {!cols.length ? <p className="muted">{shopName}ยังไม่มีพนักงาน — กด "จัดการพนักงาน" เพื่อเพิ่ม</p> : (
         <div className="wg-wrap" ref={tz.ref} style={tz.style}><table>
-          <thead><tr><th className="d">วันที่</th>{cols.map((x) => <th key={x.id} className={x.is_active ? "" : "off"}>{x.name}<small>{x.is_active ? fmt(A(x.rate)) + "/วัน" : "เลิกจ้าง"}</small></th>)}<th>ค่าแรงวันนี้</th><th>ออกจากลิ้นชัก</th></tr></thead>
+          <thead><tr><th className="d">วันที่</th>{cols.map((x) => <th key={x.id} className={x.is_active ? "" : "off"}>{x.name}<small>{x.is_active ? fmt(A(x.rate)) + "/วัน" : "เลิกจ้าง"}</small></th>)}<th>ค่าแรงวันนี้</th><th>ออกจากลิ้นชัก</th><th>ฝาก<small>วันนี้</small></th></tr></thead>
           <tbody>{Array.from({ length: nDays }, (_, k) => k + 1).map((i) => {
             const dt = dayOf(i), lk = locked(dt); let tot = 0, cash = 0;
             const tds = cols.map((x) => { const c = cell(x.id, dt); if (c.s !== "no") tot += c.a;
@@ -1248,11 +1248,14 @@ function WageGrid({ date, setMsg }) {
                 {c.s === "ded" && <span className="wg-t a">หัก {fmt(c.x)}</span>}{recv > 0 && <span className="wg-t p">+รับ {fmt(recv)}</span>}{adv > 0 && <span className="wg-t a">เบิก {fmt(adv)}</span>}
               </button></td>; });
             return <tr key={i} className={dt > today ? "fut" : dt === today ? "today" : ""}><td className="d">{i}<small>{WG_WD[new Date(Date.parse(dt + "T00:00:00Z")).getUTCDay()]}{lk ? " 🔒" : ""}</small></td>{tds}
-              <td className="t">{tot ? fmt(r2(tot)) : ""}</td><td className="t">{cash ? fmt(r2(cash)) : ""}</td></tr>; })}</tbody>
+              <td className="t">{tot ? fmt(r2(tot)) : ""}</td><td className="t">{cash ? fmt(r2(cash)) : ""}</td>
+              {/* 14 ธ.ค. 2569: ฝากวันนี้ = ฝากเพิ่ม − รับเงินฝากคืน (ไม่นับเงินเบิกล่วงหน้า) */}
+              {(() => { const dep = r2(cols.reduce((t, x) => { const c = cell(x.id, dt); return t + (c.s === "dep" ? c.a : 0) - split(x.id, i).recv; }, 0));
+                return <td className={"t" + (dep < 0 ? " neg" : "")}>{dep ? fmt(dep) : ""}</td>; })()}</tr>; })}</tbody>
           <tfoot>
-            <tr><td className="d">วันทำงาน</td>{totals.map((t, k) => <td key={k}>{t.days}</td>)}<td></td><td></td></tr>
-            <tr><td className="d">ค่าแรงที่ได้</td>{totals.map((t, k) => <td key={k}>{fmt(t.earn)}</td>)}<td></td><td></td></tr>
-            <tr><td className="d">ยังค้างจ่าย</td>{totals.map((t, k) => t.owed < 0 ? <td key={k} className="neg">ติดร้าน {fmt(-t.owed)}</td> : <td key={k}>{t.owed ? fmt(t.owed) : "–"}</td>)}<td></td><td></td></tr>
+            <tr><td className="d">วันทำงาน</td>{totals.map((t, k) => <td key={k}>{t.days}</td>)}<td></td><td></td><td></td></tr>
+            <tr><td className="d">ค่าแรงที่ได้</td>{totals.map((t, k) => <td key={k}>{fmt(t.earn)}</td>)}<td></td><td></td><td></td></tr>
+            <tr><td className="d">ยังค้างจ่าย</td>{totals.map((t, k) => t.owed < 0 ? <td key={k} className="neg">ติดร้าน {fmt(-t.owed)}</td> : <td key={k}>{t.owed ? fmt(t.owed) : "–"}</td>)}<td></td><td></td><td></td></tr>
           </tfoot></table></div>)}
       <div className="wg-sum"><div><span>ค่าแรงทั้งเดือน ({shopName})</span><b>{fmt(E)}</b></div><div><span>ร้านยังค้างจ่าย (ฝากไว้)</span><b style={{ color: "#B8560B" }}>{fmt(O)}</b></div>
         <div><span>พนักงานติดร้าน (เบิก)</span><b className="red">{fmt(X)}</b></div></div>
@@ -1706,7 +1709,7 @@ function StockTab({ data, reload, setMsg }) {
         <div className="bar"><h2 style={{ margin: 0 }}>สต๊อกคลังกลาง</h2>
           <span className="muted small" style={{ marginLeft: "auto" }}>{rows.length} รายการ · มูลค่า {fmt(totalVal, 0)} บาท</span></div>
         <div className="row" style={{ alignItems: "center" }}>
-          <input placeholder="หาของ..." value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: "1 1 200px" }} />
+          <SearchBox placeholder="หาของ..." value={q} onChange={setQ} style={{ flex: "1 1 200px" }} />
           <label className="chk"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> แสดงที่หมดแล้ว</label>
         </div>
         {shopsHere.length > 1 && <div className="qmode" role="group" aria-label="กรองตามร้าน">
