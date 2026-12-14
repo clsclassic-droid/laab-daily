@@ -14,6 +14,7 @@ import { supabase } from "../supabaseClient.js";
 const LOCS = [["main", "คลังกลาง (ใช้ร่วม)"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ร้านก๋วยเตี๋ยว"], ["home", "บ้าน"]];
 const LOC_NAME = Object.fromEntries(LOCS.map(([k, v]) => [k, v.replace(" (ใช้ร่วม)", "")]));
 // 6 ธ.ค. 2569: หัวข้อที่ติ๊ก home_only (ค่าใช้จ่ายบ้าน) — คชจ.ของ = บ้าน เสมอ เลือกร้านไม่ได้ (ฐานข้อมูลบังคับซ้ำอีกชั้น)
+const serviceCat = (data, cat) => !!(data.allCats || data.cats || []).find((x) => x.name === cat && x.is_service);   // หมวดค่าบริการ (14 ธ.ค. 2569)
 const homeOnlyCat = (data, cat) => { const c = (data.allCats || data.cats || []).find((x) => x.name === cat);
   return !!(c && (data.groups || []).some((g) => g.id === c.group_id && g.home_only)); };
 const HOME_OPT = [["home", "บ้าน"]];
@@ -239,7 +240,10 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
 
   // บันทึกแถว (ออกจากช่อง/เปลี่ยนตัวเลือก) — จำนวนว่าง = ลบรายการวันนี้
   const commit = async (it, patch = {}) => {
-    const v = { ...val(it), ...patch }, p = single(it.id), qty = A(v.qty), price = priceOf(it, v);
+    const v = { ...val(it), ...patch }, p = single(it.id);
+    // ค่าบริการ (เช่น ค่าเก็บขยะ — 14 ธ.ค. 2569): ใส่แค่ยอดรวมได้ จำนวนเป็น 1 ให้เอง
+    if (serviceCat(data, it.category) && v.am && A(v.amt) > 0 && !(A(v.qty) > 0)) v.qty = "1";
+    const qty = A(v.qty), price = priceOf(it, v);
     if (v.am && A(v.amt) > 0 && !(qty > 0)) { setErr(`${it.name}: ใส่จำนวนก่อน แล้วระบบจะคิดราคาต่อหน่วยให้`); return; }
     if (!p && !(qty > 0)) { setDraft((x) => { const n = { ...x }; if (patch.loc || patch.paid || patch.inv !== undefined || patch.vendor !== undefined || patch.note !== undefined) n[it.id] = { ...n[it.id], ...patch }; else delete n[it.id]; return n; }); return; }
     if (qty > 0 && price == null) return;   // ยังไม่มีราคา — รอใส่ราคา (แถวสีส้ม)
@@ -2188,15 +2192,18 @@ function ItemsTab({ data, reload, setMsg }) {
    30 พ.ย. (บอสหนึ่ง เลือกแบบ ข "แก้เลย"): บันทึกแล้วลงสมุดบัญชีทันที (RPC wh_post_monthly → ใบ ME-YYMM วันสิ้นเดือน ใบเดียวต่อร้าน
    เหมือนปุ่ม "ปิดยอด" หน้าร้าน) · เพิ่ม ค่าโฆษณา (6340) · ค่า Subscribe (6350 = ผลรวมรายการย่อย fixed_subs) · คอลัมน์ "บ้าน"
    (home_fixed + Subscribe บ้าน — ไม่ลงบัญชีกิจการไหน) · เดือนที่หน้าร้านปิดยอดแล้ว (is_closed) แก้ไม่ได้ที่นี่ */
-const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่า POS"], ["6320", "ค่าเน็ต/โทรศัพท์"], ["6340", "ค่าโฆษณา"], ["6350", "ค่า Subscribe"], ["6360", "ค่าทำบัญชี"], ["6370", "ภาษีสรรพสามิต"], ["7010", "ภาษีบุคคลธรรมดา"]];
+const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ"], ["6130", "ค่าน้ำ"], ["6310", "ค่า POS"], ["6320", "ค่าเน็ต/โทรศัพท์"], ["6340", "ค่าโฆษณา"], ["6350", "ค่า Subscribe"], ["6360", "ค่าทำบัญชี"],
+  // 14 ธ.ค. 2569 (บอสหนึ่ง "แก้เลย"): หัวข้อ "ภาษี / ค่าธรรมเนียม" เริ่มที่ FIXED_TAX_FROM (sql/36_garbage_taxes.sql)
+  ["6370", "ภาษีสรรพสามิต"], ["6371", "ภาษีป้าย"], ["6372", "ภาษีที่ดินและสิ่งปลูกสร้าง"], ["6373", "ค่าต่อใบอนุญาต (อย. ฯลฯ)"], ["6374", "ค่าประกันสังคม"], ["6390", "ค่าปรับ"], ["7010", "ภาษีบุคคลธรรมดา"]];
+const FIXED_TAX_FROM = "6370", FIXED_TAX_TITLE = "ภาษี / ค่าธรรมเนียม";
 const SUB_BASE = "6350";
 const FIXED_ENTS = [["LS", "ร้านลาบ"], ["NS", "ก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
 const HOME = "HOME";
 const FIXED_COLS = [...FIXED_ENTS, [HOME, "บ้าน"]];
 const HOME_KIND = { 6110: "rent", 6120: "elec", 6130: "water", 6320: "net", 6360: "acct", 7010: "pit" };
 // 6 ธ.ค. 2569: ไม่ได้จ่ายทุกเดือน — ไม่บังคับ ✓ และไม่เติมจาก "ใช้ยอดเดือนก่อน" (ภาษีสรรพสามิต/บุคคลธรรมดา)
-const FIXED_OPTIONAL = new Set([SUB_BASE, "6340", "6360", "6370", "7010"]);
-const NO_COPY = new Set(["6370", "7010", "pit"]);
+const FIXED_OPTIONAL = new Set([SUB_BASE, "6340", "6360", "6370", "6371", "6372", "6373", "6374", "6390", "7010"]);
+const NO_COPY = new Set(["6370", "6371", "6372", "6373", "6390", "7010", "pit"]);   // ประกันสังคม (6374) เติมจากเดือนก่อนได้
 const prevPeriod = (p) => { const [y, m] = p.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 
 function FixedTab({ date, setMsg }) {
@@ -2399,6 +2406,7 @@ function FixedTab({ date, setMsg }) {
             <tbody>
               {FIXED_BASE.map(([b, label]) => (
                 <React.Fragment key={b}>
+                  {b === FIXED_TAX_FROM && <tr className="fxgrp"><th colSpan={FIXED_COLS.length + 1}>{FIXED_TAX_TITLE}</th></tr>}
                   <tr><th>{b === SUB_BASE ? subToggle(label) : label}</th>
                     {FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{cell(c, b)}</td>)}</tr>
                   {b === SUB_BASE && isSubOpen && <>
@@ -2423,6 +2431,7 @@ function FixedTab({ date, setMsg }) {
             <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(colTotal(ent), 2)}</b></span></div>
           {FIXED_BASE.filter(([b]) => avail(ent, b)).map(([b, label]) => (
             <React.Fragment key={b}>
+              {b === FIXED_TAX_FROM && <div className="fxgrp">{FIXED_TAX_TITLE}</div>}
               <div className="fxr"><span>{b === SUB_BASE ? subToggle(label) : label}</span>{cell(ent, b)}</div>
               {b === SUB_BASE && isSubOpen && <div className="fxsubm">{subList(ent)}{addForm(ent)}</div>}
             </React.Fragment>))}
