@@ -176,6 +176,17 @@ const Num = ({ value, onChange, ph, w }) => (
    ราคาว่าง = ใช้ราคาครั้งก่อน · ต่างจากครั้งก่อนเกิน 10% = เตือน */
 /* หัวข้อ/หมวด มาจากฐานข้อมูล (inv_cat_groups · inv_categories.group_id/sort_order) — บอสแก้เองที่เมนูสินค้า (19 พ.ย.) */
 const QLOC = [["main", "คลังกลาง"], ["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["home", "บ้าน"]];
+/* ปุ่มเลือกกิจการ (15 ธ.ค. 2569 บอสหนึ่ง "ข") — ใช้ร่วมหน้ารายจ่าย/สต๊อก · จำในเครื่อง (localStorage "wh-biz") */
+const BIZ_BUY = [["", "ทุกกิจการ"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"]];
+const BIZ_STOCK = [["", "ทุกกิจการ"], ["main", "คลังกลาง"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"]];
+function useBiz(list) {
+  const ok = (v) => (list.some(([k]) => k === v) ? v : "");
+  const [biz, setB] = useState(() => { try { return ok(localStorage.getItem("wh-biz") || ""); } catch { return ""; } });
+  return [biz, (k) => { setB(k); try { localStorage.setItem("wh-biz", k); } catch { /* เครื่องไม่ให้จำ */ } }];
+}
+const BizChips = ({ list, biz, setBiz }) => (
+  <div className="qmode biz" role="group" aria-label="เลือกกิจการ" style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "0 0 4px" }}>
+    {list.map(([k, t]) => <button key={k || "all"} type="button" className={"chip" + (biz === k ? " on" : "")} style={{ whiteSpace: "nowrap", margin: 0 }} aria-pressed={biz === k} onClick={() => setBiz(k)}>{t}</button>)}</div>);
 const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "เงินโอน"], ["credit", "เงินเชื่อ"], [IC, "เอาจากร้านอื่น"]];
 const dTH = (d) => { const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${+d.slice(8)} ${m[+d.slice(5, 7) - 1]}`; };
 const entFor = (loc, paid, ent) => (paid === IC ? icGiver(loc, ent) : noEnt(paid) ? null : LOC_ENT[loc] || ent || "LS");
@@ -211,6 +222,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   const [byVendor, setByVendor] = useState(() => { try { return localStorage.getItem("wh-buy-by-vendor") === "1"; } catch { return false; } });
   const setVendorMode = (on) => { setByVendor(on); try { localStorage.setItem("wh-buy-by-vendor", on ? "1" : "0"); } catch { /* ไม่เป็นไร */ } };   // item_id → true = กรอกเป็นหน่วยซื้อ (ลัง/แพ็ค/หิ้ว) · false = หน่วยเล็ก
   const items = data.items.filter((i) => i.is_active && !i.is_produced);
+  const [biz, setBiz] = useBiz(BIZ_BUY);
   const today = {};   // item_id → รายการวันนี้
   for (const p of data.purchases) (today[p.item_id] = today[p.item_id] || []).push(p);
   const single = (id) => { const l = today[id] || []; return l.length === 1 && !l[0].bill_id ? l[0] : null; };
@@ -231,10 +243,16 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   const val = (it) => {
     const p = single(it.id), d = draft[it.id] || {}, f = fac(it);
     const base = p ? { qty: String(n4(A(p.qty) / f)), price: p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price))), amt: String(p.amount ?? ""), am: Math.abs(A(p.qty) * A(p.unit_price) - A(p.amount)) > 0.005, loc: p.for_loc, paid: p.paid_from, ent: p.paid_entity, inv: p.has_tax_invoice, vendor: p.vendor_name || "", note: p.note || "" }
-      : { qty: "", price: "", amt: "", am: false, loc: it.def_for_loc || "main", paid: it.def_paid_from || "pool", ent: it.def_paid_entity, inv: !!it.def_tax_invoice, vendor: it.def_vendor_name || "", note: "" };
+      : { qty: "", price: "", amt: "", am: false, loc: bizLoc(it), paid: it.def_paid_from || "pool", ent: it.def_paid_entity, inv: !!it.def_tax_invoice, vendor: it.def_vendor_name || "", note: "" };
     return { ...base, ...d };
   };
   const last = (id) => data.lastBy[id];
+  // กิจการของแถว: ซื้อวันนี้แล้ว = คชจ.ของ ที่บันทึก · ยังไม่ซื้อ = ค่าปกติ (ค่าใช้จ่ายบ้าน = บ้าน)
+  const defLocOf = (it) => (homeOnlyCat(data, it.category) ? "home" : it.def_for_loc || "main");
+  const inBiz = (it) => { if (!biz) return true; const l = today[it.id] || []; return l.length ? l.some((p) => p.for_loc === biz) : defLocOf(it) === biz; };
+  // เลือกกิจการอยู่ → แถวที่ยังไม่ซื้อ ตั้ง คชจ.ของ เป็นกิจการนั้นให้ (ค่าใช้จ่ายบ้านเป็นบ้านเสมอ)
+  function bizLoc(it) { return biz && !homeOnlyCat(data, it.category) ? biz : it.def_for_loc || "main"; }
+  const inP = (p) => !biz || p.for_loc === biz;
   // กรอกยอดรวมเอง (v.am) → ราคาต่อหน่วย = รวม ÷ จำนวน (27 พ.ย. 2569 เหมือนหน้าร้านลาบ)
   const priceOf = (it, v) => (v.am ? (A(v.amt) > 0 && A(v.qty) > 0 ? Math.round((A(v.amt) / A(v.qty)) * 10000) / 10000 : null)
     : v.price !== "" ? A(v.price) : last(it.id) ? n4(A(last(it.id).unit_price) * fac(it)) : null);
@@ -274,7 +292,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   };
 
   const qs = q.trim();
-  const shown = (it) => !qs || it.name.includes(qs);
+  const shown = (it) => (qs ? it.name.includes(qs) : inBiz(it));   // ค้นหา = หาทุกรายการ ไม่สนกิจการที่เลือก
   const liveGroups = data.groups.filter((g) => g.is_active);
   const groups = liveGroups.map((g) => [g.name, g.note || "", data.cats.filter((c) => c.group_id === g.id).map((c) => c.name)]).filter((g) => g[2].length);
   const grouped = new Set(groups.flatMap((g) => g[2]));
@@ -413,7 +431,9 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
 
   return (
     <div className="card">
-      <div className="bar"><h2 style={{ margin: 0 }}>ซื้อของวันนี้</h2><span className="muted small" style={{ marginLeft: "auto" }}>{data.purchases.length} รายการ</span></div>
+      <div className="bar" style={{ alignItems: "center", flexWrap: "wrap" }}><BizChips list={BIZ_BUY} biz={biz} setBiz={setBiz} />
+        <span className="muted small" style={{ marginLeft: "auto" }}>{data.purchases.filter(inP).length} รายการ</span></div>
+      {biz && <p className="small muted" style={{ margin: "2px 0 6px" }}>แสดงเฉพาะของ{BIZ_BUY.find(([k]) => k === biz)[1]} · ลงรายการใหม่ คชจ.ของ เป็น{BIZ_BUY.find(([k]) => k === biz)[1]}ให้เอง · พิมพ์ค้นหา = หาทุกรายการ</p>}
       {diffs.length > 0 && <p className="qwarn">⚠ ราคาต่างจากครั้งก่อนเกิน 10% · <span className="nw">{diffs.length} รายการ</span></p>}
       <div className="qtools">
         <button className="ghost sm" onClick={restore}>คืนราคาครั้งก่อน</button>
@@ -423,13 +443,13 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
       </div>
       <div className="qmode" role="group" aria-label="การจัดเรียง">
         <button type="button" className={"chip" + (!byVendor ? " on" : "")} onClick={() => setVendorMode(false)}>เรียงตามหมวด</button>
-        <button type="button" className={"chip" + (byVendor ? " on" : "")} onClick={() => setVendorMode(true)}>แยกตามร้าน</button>
+        <button type="button" className={"chip" + (byVendor ? " on" : "")} onClick={() => setVendorMode(true)}>แยกตามร้านที่ซื้อ</button>
       </div>
       {err && <p className="red small">{err}</p>}
       {!items.length && <p className="muted">ยังไม่มีรายการของ — กด "+ เพิ่มของใหม่" ในหมวด หรือใช้ช่อง "ซื้อของใหม่ / ซื้อครั้งเดียว" ด้านล่าง</p>}
       {byVendor ? vendorGroups.map(([vn, list]) => {
         const key = "v:" + vn, isOpen = qs ? true : open[key] ?? false;
-        const sum = vn === NOVEND ? 0 : data.purchases.filter((p) => (p.vendor_name || "").trim() === vn).reduce((t, p) => t + A(p.amount), 0);
+        const sum = vn === NOVEND ? 0 : data.purchases.filter((p) => inP(p) && (p.vendor_name || "").trim() === vn).reduce((t, p) => t + A(p.amount), 0);
         return (
           <div key={key} className={"qc" + (isOpen ? " open" : "")}>
             <div className="qh" onClick={() => setOpen((o) => ({ ...o, [key]: !isOpen }))}>
@@ -438,13 +458,13 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
             {isOpen && <div className="qr">{list.map((it) => renderRow(it, true))}</div>}
           </div>);
       }) : <>
-      {groups.map(([g, sub, cats]) => (
+      {groups.filter(([, , cats]) => !(qs || biz) || cats.some((c) => items.some((i) => (i.category || "") === c && shown(i)))).map(([g, sub, cats]) => (
         <div key={g}>
           <div className="qg">{g}{sub && <small>{sub}</small>}</div>
           {cats.map((c) => {
             const list = items.filter((i) => (i.category || "") === c && shown(i));
-            if (qs && !list.length) return null;
-            const sum = data.purchases.filter((p) => (data.itemById[p.item_id]?.category || "") === c).reduce((t, p) => t + A(p.amount), 0);
+            if ((qs || biz) && !list.length) return null;
+            const sum = data.purchases.filter((p) => inP(p) && (data.itemById[p.item_id]?.category || "") === c).reduce((t, p) => t + A(p.amount), 0);
             const isOpen = qs ? true : open[c] ?? false;
             return (
               <div key={c || "-"} className={"qc" + (isOpen ? " open" : "")}>
@@ -1648,8 +1668,9 @@ function StockTab({ data, reload, setMsg }) {
   const SUB = ["ls", "ns", "factory", "gbs", "gbk", "home", "main"];
   const locOf = (it) => (SUB.includes(it.def_for_loc) ? it.def_for_loc : "main");
   const subName = (k) => (k === "main" ? "ใช้หลายร้าน" : QLOC.find(([x]) => x === k)[1]);
-  const [loc, setLoc] = useState("");
-  const shopsHere = SUB.filter((k) => rows.some(({ it }) => locOf(it) === k));
+  // 15 ธ.ค. 2569: ปุ่มกิจการ (ใช้ร่วมหน้ารายจ่าย) แทนปุ่มกรองเดิม · ร้าน = สต๊อกที่ร้านนั้น + ของในคลังกลางสำหรับร้านนั้น
+  const [biz, setBiz] = useBiz(BIZ_STOCK);
+  const loc = biz && biz !== "main" ? biz : "";
   const shownRows = loc ? rows.filter(({ it }) => locOf(it) === loc) : rows;
   const cats = [...new Set(shownRows.map(({ it }) => it.category || ""))];
   const totalVal = r2(rows.reduce((t, { s }) => t + A(s.value), 0));
@@ -1721,16 +1742,16 @@ function StockTab({ data, reload, setMsg }) {
 
   return (
     <>
+      <div className="card"><BizChips list={BIZ_STOCK} biz={biz} setBiz={setBiz} /></div>
+      {!biz && <LocStockTable data={data} />}
+      {loc && <ShopStock data={data} loc={loc} />}
       <div className="card">
-        <div className="bar"><h2 style={{ margin: 0 }}>สต๊อกคลังกลาง</h2>
-          <span className="muted small" style={{ marginLeft: "auto" }}>{rows.length} รายการ · มูลค่า {fmt(totalVal, 0)} บาท</span></div>
+        <div className="bar"><h2 style={{ margin: 0 }}>{loc ? `ของในคลังกลางสำหรับ${subName(loc)}` : "สต๊อกคลังกลาง"}</h2>
+          <span className="muted small" style={{ marginLeft: "auto" }}>{loc ? `${shownRows.length} รายการ` : `${rows.length} รายการ · มูลค่า ${fmt(totalVal, 0)} บาท`}</span></div>
         <div className="row" style={{ alignItems: "center" }}>
           <SearchBox placeholder="หาของ..." value={q} onChange={setQ} style={{ flex: "1 1 200px" }} />
           <label className="chk"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> แสดงที่หมดแล้ว</label>
         </div>
-        {shopsHere.length > 1 && <div className="qmode" role="group" aria-label="กรองตามร้าน">
-          <button type="button" className={"chip" + (!loc ? " on" : "")} onClick={() => setLoc("")}>ทั้งหมด</button>
-          {shopsHere.map((k) => <button key={k} type="button" className={"chip" + (loc === k ? " on" : "")} onClick={() => setLoc(loc === k ? "" : k)}>{subName(k)}</button>)}</div>}
         <p className="small muted">แตะชื่อสินค้า → เลือกร้าน ใส่จำนวน → กด "ย้าย" (ร้านนั้นใช้ไป เป็นต้นทุนของร้าน) หรือ "ของเสีย"</p>
         {editOnly && renderRow(editOnly, data.stockById[editOnly.id])}
         {!shownRows.length ? <p className="muted">{qs ? "ไม่พบ" : "ยังไม่มีของในคลังกลาง — ของที่ซื้อแบบ คชจ.ของ คลังกลาง จะมาอยู่ที่นี่"}</p> :
@@ -1760,8 +1781,7 @@ function StockTab({ data, reload, setMsg }) {
           </table></div>)}
       </div>
 
-      <StockTable data={data} all={all} setAll={setAll} />
-      <LocStockTable data={data} />
+      {!loc && <StockTable data={data} all={all} setAll={setAll} />}
     </>
   );
 }
@@ -1807,6 +1827,20 @@ function StockTable({ data, all, setAll }) {
       <p className="small muted">คงเหลือ/ราคาเฉลี่ย/มูลค่า ไม่รวม VAT ซื้อ · ช่อง "ออกไป" = ที่เบิกจากคลังกลางเดือนนี้ (มูลค่าแถวล่างรวม VAT ที่แบ่งให้ร้าน) — ของที่เบิกถือว่าร้านใช้ไปแล้ว สต๊อกหน้าร้าน/โรงงานดูที่หน้าของแต่ละร้าน</p>
     </div>
   );
+}
+
+/* ── สต๊อกที่ร้านเดียว ณ สิ้นวัน (inv_loc_stock) — 15 ธ.ค. 2569 ── */
+function ShopStock({ data, loc }) {
+  const name = LOC_NAME[loc], rows = locStockRows(data).filter(({ q }) => q[loc]);
+  const notClosed = data.gbClosed && loc in data.gbClosed && !data.gbClosed[loc];
+  return (
+    <div className="card">
+      <h2>สต๊อกที่{name} ณ สิ้นวันที่ {dm(data.date)}{notClosed && <span className="small red"> · ยังไม่ปิดยอด</span>}</h2>
+      {rows.length ? <div className="scroll"><table className="grid"><thead><tr><th>สินค้า</th><th>คงเหลือ</th></tr></thead>
+        <tbody>{rows.map(({ it, q }) => <tr key={it.id}><td>{it.name}</td><td className={"r" + (q[loc] < 0 ? " red b" : "")}>{fmt(q[loc])} <span className="small muted">{it.unit}</span></td></tr>)}</tbody></table></div>
+        : <p className="muted">{loc === "ls" || loc === "ns" ? `${name}ยังไม่ได้นับของเหลือ — ของที่ย้ายมาจากคลังกลางนับว่าใช้หมดแล้วตั้งแต่ตอนย้าย` : "ไม่มีของคงเหลือ"}</p>}
+      {(loc === "gbs" || loc === "gbk") && <p className="small muted">จากยอดนับตอนปิดร้าน + ของที่ย้ายหลังจากนั้น</p>}
+    </div>);
 }
 
 /* ── สต๊อกทุกที่ ณ สิ้นวันที่เลือก (inv_loc_stock) ── */
@@ -1936,7 +1970,7 @@ function OverviewTab({ data, setTab, setMsg }) {
       <div className="card">
         <h2>ลงงานวันนี้</h2>
         <div className="row">
-          <button onClick={() => setTab("buy")}>ซื้อของ</button>
+          <button onClick={() => setTab("buy")}>รายจ่าย (ซื้อของ)</button>
           <button onClick={() => setTab("stock")}>ย้ายของจากคลัง</button>
           <button onClick={() => { setTab("stock"); setMsg("แตะชื่อสินค้า แล้วกด \"ของเสีย\""); }}>ของเสีย</button>
           <button className="ghost" onClick={() => setTab("items")}>สินค้า</button>
@@ -2667,7 +2701,7 @@ function App() {
       <HomePage date={date} />
       <p className="muted small pad">ผู้ใช้: {session.user.email} · <button className="link" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
     </>);
-  const TABS = [["ov", "ภาพรวม"], ["buy", "ซื้อของ"], ["fixed", "คชจ.คงที่"], ["wage", "ค่าแรง"], ["stock", "สต๊อก"], ["ic", "หนี้ระหว่างร้าน"], ["items", "สินค้า"]];
+  const TABS = [["ov", "ภาพรวม"], ["buy", "รายจ่าย"], ["fixed", "คชจ.คงที่"], ["wage", "ค่าแรง"], ["stock", "สต๊อก"], ["ic", "หนี้ระหว่างร้าน"], ["items", "สินค้า"]];
   const p = { data, reload, setMsg, setTab, billId, setBillId, setDate };
   return (
     <>
