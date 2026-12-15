@@ -6,6 +6,7 @@ import "../shared/tokens.js";
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
 import SiteNav, { initialDate, initialParam } from "../shared/site-nav.jsx";
 import SearchBox from "../shared/search-box.jsx";
+import ShopCount from "../shared/shop-count.jsx";   // นับสิ้นเดือนที่ร้านลาบ/ก๋วยเตี๋ยว (15 ธ.ค. 2569)
 import React, { useEffect, useMemo, useState, useCallback, useRef, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
@@ -1744,7 +1745,7 @@ function StockTab({ data, reload, setMsg }) {
     <>
       <div className="card"><BizChips list={BIZ_STOCK} biz={biz} setBiz={setBiz} /></div>
       {!biz && <LocStockTable data={data} />}
-      {loc && <ShopStock data={data} loc={loc} />}
+      {loc && <ShopStock data={data} loc={loc} reload={reload} />}
       <div className="card">
         <div className="bar"><h2 style={{ margin: 0 }}>{loc ? `ของในคลังกลางสำหรับ${subName(loc)}` : "สต๊อกคลังกลาง"}</h2>
           <span className="muted small" style={{ marginLeft: "auto" }}>{loc ? `${shownRows.length} รายการ` : `${rows.length} รายการ · มูลค่า ${fmt(totalVal, 0)} บาท`}</span></div>
@@ -1830,17 +1831,22 @@ function StockTable({ data, all, setAll }) {
 }
 
 /* ── สต๊อกที่ร้านเดียว ณ สิ้นวัน (inv_loc_stock) — 15 ธ.ค. 2569 ── */
-function ShopStock({ data, loc }) {
+function ShopStock({ data, loc, reload }) {
   const name = LOC_NAME[loc], rows = locStockRows(data).filter(({ q }) => q[loc]);
   const notClosed = data.gbClosed && loc in data.gbClosed && !data.gbClosed[loc];
-  return (
+  return (<>
     <div className="card">
       <h2>สต๊อกที่{name} ณ สิ้นวันที่ {dm(data.date)}{notClosed && <span className="small red"> · ยังไม่ปิดยอด</span>}</h2>
       {rows.length ? <div className="scroll"><table className="grid"><thead><tr><th>สินค้า</th><th>คงเหลือ</th></tr></thead>
         <tbody>{rows.map(({ it, q }) => <tr key={it.id}><td>{it.name}</td><td className={"r" + (q[loc] < 0 ? " red b" : "")}>{fmt(q[loc])} <span className="small muted">{it.unit}</span></td></tr>)}</tbody></table></div>
         : <p className="muted">{loc === "ls" || loc === "ns" ? `${name}ยังไม่ได้นับของเหลือ — ของที่ย้ายมาจากคลังกลางนับว่าใช้หมดแล้วตั้งแต่ตอนย้าย` : "ไม่มีของคงเหลือ"}</p>}
       {(loc === "gbs" || loc === "gbk") && <p className="small muted">จากยอดนับตอนปิดร้าน + ของที่ย้ายหลังจากนั้น</p>}
-    </div>);
+      {(loc === "ls" || loc === "ns") && rows.length > 0 && <p className="small muted">ของที่เคยนับ = ยอดนับล่าสุด + ของเข้า/ออกหลังจากนั้น · ของที่ยังไม่เคยนับ ที่ย้ายจากคลังกลางนับว่าใช้หมดแล้ว</p>}
+    </div>
+    {/* นับสิ้นเดือน (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — ของที่ตั้ง "นับสิ้นเดือน" · ครั้งแรก 31 ธ.ค. 2569 */}
+    {(loc === "ls" || loc === "ns") && <ShopCount supabase={supabase} loc={loc} date={data.date} mode="monthly" onSaved={reload}
+      title={<h2>นับสิ้นเดือน — {name} วันที่ {dm(data.date)}{data.date !== monthEnd(data.date) && <span className="small muted"> · ยังไม่ใช่วันสิ้นเดือน ({dm(monthEnd(data.date))})</span>}</h2>} />}
+    </>);
 }
 
 /* ── สต๊อกทุกที่ ณ สิ้นวันที่เลือก (inv_loc_stock) ── */
@@ -2152,6 +2158,8 @@ function CatManager({ data, reload, setMsg }) {
   );
 }
 
+/* นับของเหลือที่ร้านลาบ/ก๋วยเตี๋ยว (inv_items.shop_count · 15 ธ.ค. 2569) */
+const SHOP_COUNT = [["none", "ไม่นับ"], ["daily", "ทุกวัน"], ["monthly", "สิ้นเดือน"]];
 function ItemsTab({ data, reload, setMsg }) {
   const [edits, setEdits] = useState({}), [q, setQ] = useState(""), [busy, setBusy] = useState(false);
   const [nw, setNw] = useState({ name: "", cat: "", unit: "", tier2: false }), [err, setErr] = useState("");
@@ -2171,7 +2179,7 @@ function ItemsTab({ data, reload, setMsg }) {
           if (data.items.some((x) => x.id !== id && x.name === nm)) throw new Error(`มีสินค้าชื่อ "${nm}" อยู่แล้ว`);
           e.name = nm;
         }
-        for (const k of ["name", "category", "unit", "buy_unit", "pack_qty", "start_price", "tier", "is_active"]) if (k in e && e[k] !== it[k]) row[k] = e[k];
+        for (const k of ["name", "category", "unit", "buy_unit", "pack_qty", "start_price", "tier", "shop_count", "is_active"]) if (k in e && e[k] !== it[k]) row[k] = e[k];
         if (Object.keys(row).length) chk(await supabase.from("inv_items").update({ ...row, updated_at: new Date().toISOString() }).eq("id", id));
       }
       setEdits({}); setMsg("บันทึกสินค้าแล้ว"); await reload();
@@ -2200,7 +2208,7 @@ function ItemsTab({ data, reload, setMsg }) {
         <div className="bar"><h2 style={{ margin: 0 }}>สินค้า ({data.items.length})</h2>
           <SearchBox placeholder="ค้นหา" value={q} onChange={setQ} style={{ marginLeft: "auto", width: "12em" }} /></div>
         <div className="scroll"><table className="grid">
-          <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>นับสิ้นเดือน</th><th>ใช้อยู่</th><th></th></tr></thead>
+          <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>นับสิ้นเดือน</th><th>นับที่ร้าน<br /><span className="small muted">ลาบ/ก๋วยเตี๋ยว</span></th><th>ใช้อยู่</th><th></th></tr></thead>
           <tbody>{list.map((it) => (
             <tr key={it.id} style={edits[it.id] ? { background: "var(--warn)" } : null}>
               <td><input value={val(it, "name") || ""} onChange={(e) => setE(it.id, "name", e.target.value)} style={{ minWidth: "10em", width: "100%" }} />{it.is_produced && <span className="tag">ผลิตเอง</span>}</td>
@@ -2214,6 +2222,8 @@ function ItemsTab({ data, reload, setMsg }) {
                 onChange={(e) => { const x = e.target.value.replace(/[^0-9.]/g, ""); setE(it.id, "start_price", x === "" ? null : x); }} style={{ width: "5em" }} />
                 {data.lastBy[it.id] && !data.lastBy[it.id].start && <div className="small muted">ซื้อล่าสุด {fmt(A(data.lastBy[it.id].unit_price), 2)}</div>}</td>
               <td className="r"><input type="checkbox" checked={val(it, "tier") === 2} onChange={(e) => setE(it.id, "tier", e.target.checked ? 2 : 1)} /></td>
+              <td><select aria-label={"นับที่ร้าน " + it.name} value={val(it, "shop_count") || "none"} onChange={(e) => setE(it.id, "shop_count", e.target.value)}>
+                {SHOP_COUNT.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
               <td className="r"><input type="checkbox" checked={!!val(it, "is_active")} onChange={(e) => setE(it.id, "is_active", e.target.checked)} /></td>
               <td><button className="link red" disabled={busy} onClick={() => delItem(it)}>ลบ</button></td>
             </tr>))}</tbody>
@@ -2222,6 +2232,7 @@ function ItemsTab({ data, reload, setMsg }) {
           <button className="ghost" onClick={() => setEdits({})}>ยกเลิก</button></div>}
         <p className="small muted">หน่วย = หน่วยเล็กที่ใช้ในคลังและตอนเบิก (เช่น ขวด, ถุง) · ซื้อเป็น = หน่วยตอนซื้อ + จำนวนหน่วยเล็กต่อ 1 หน่วยซื้อ (เช่น ลัง 24) — หน้าซื้อของกรอกเป็นลังได้ ระบบแปลงเป็นขวดให้</p>
         <p className="small muted">ราคาตั้งต้น = ราคาต่อ 1 หน่วยเล็ก ใช้ใส่ให้ในหน้าซื้อของเฉพาะสินค้าที่ยังไม่เคยซื้อ · ซื้อแล้วระบบใช้ราคาซื้อล่าสุดเอง</p>
+        <p className="small muted">นับที่ร้าน = นับของเหลือที่ร้านลาบ/ร้านก๋วยเตี๋ยว: ทุกวัน = การ์ด "นับของเหลือ" หน้าร้าน · สิ้นเดือน = หน้าสต๊อก ปุ่มร้านลาบ/ก๋วยเตี๋ยว · ไม่นับ = ย้ายไปร้านแล้วถือว่าใช้หมด</p>
         <p className="small muted">หมวดใช้เลือกบัญชีต้นทุนของแต่ละร้าน (หมวดที่ร้านนั้นไม่มีคู่บัญชี = ลงเบ็ดเตล็ด)</p>
       </div>
       <div className="card">

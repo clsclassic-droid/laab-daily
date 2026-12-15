@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # รันทดสอบทั้งหมดก่อน push:  bash test-harness/run_all.sh
-set -e
+set -e -o pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 [ -d /tmp/ft-work/node_modules ] || bash "$HERE/../ft-build/build.sh" live   # ต้องมี /tmp/ft-work สำหรับทดสอบการ์ดค่าแรง FT
 bash "$HERE/build.sh"

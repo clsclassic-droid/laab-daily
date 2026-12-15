@@ -68,7 +68,7 @@ class Q {
 }
 const session = { access_token: "x", user: { id: "u1", email: "test@example.com" } };
 export const createClient = () => ({
-  from: (t) => new Q(t), rpc: (n) => new Q(n, true),
+  from: (t) => new Q(t), rpc: (n, args) => { g.__log.push({ op: "rpc", table: "rpc:" + n, name: n, args: JSON.parse(JSON.stringify(args ?? null)) }); return new Q(n, true); },
   channel: () => { const ch = { on: () => ch, subscribe: () => ch, unsubscribe() {} }; return ch; }, removeChannel() {},
   auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
     signInWithPassword: async () => ({ error: null }), signOut: async () => ({}) },

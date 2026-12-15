@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
 import { supabase, ENTITY } from "./supabaseClient.js";
 import SiteNav, { initialDate } from "./shared/site-nav.jsx";
 import SearchBox from "./shared/search-box.jsx";
+import ShopCount from "./shared/shop-count.jsx";   // นับของเหลือที่ร้าน (15 ธ.ค. 2569)
 import { FONT } from "./shared/tokens.js";   // ชุดสีกลาง (บอสหนึ่งเลือก 1ก 13 พ.ย. 16:59)
 
 /* หน้านี้ใช้ได้ 2 ร้าน (13 พ.ย. 2569 บอสหนึ่งเลือก ก): ร้านลาบ LS (หน้าแรก) · ร้านก๋วยเตี๋ยว NS (ns/) — ENTITY มาจาก window.LAAB_ENTITY
@@ -348,7 +349,7 @@ async function fetchSavedDatesSummary() {
 }
 
 /* ใบสำคัญที่ลงวันที่เดียวกันได้ แต่ไม่ได้มาจากหน้าบันทึกรายวัน — ห้ามลบ/เขียนทับจากหน้ารายวัน */
-const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw)"; // wh_* = จากหน้าซื้อของ/คลังกลาง (ลบวันร้านลาบต้องไม่ลบ)
+const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count)"; // wh_* = จากหน้าซื้อของ/คลังกลาง (ลบวันร้านลาบต้องไม่ลบ) · shop_count = ใบปรับต้นทุนจากการนับของเหลือ (15 ธ.ค. 2569)
 /* ใบปรับยอดที่ลงมือ (เลขใบขึ้นต้น IC-) ห้ามหน้ารายวันลบ/เขียนทับ ไม่ว่า source_type อะไร */
 const MANUAL_VOUCHER = "IC-%";
 
@@ -908,7 +909,7 @@ async function fetchDashboardDaily(fromDate, toDate) {
   // รายจ่ายจากหน้าซื้อของ/คลังกลาง (ใบบัญชี wh_*) — บัญชีค่าใช้จ่ายเท่านั้น ดึงทีละ 1,000 แถว
   const whRows = await fetchAllRows(() => supabase.from("journal_lines")
     .select("id,debit,credit,accounts!inner(cost_group,account_type),journal_entries!inner(entry_date,entity,source_type)")
-    .eq("journal_entries.entity", ENTITY).in("journal_entries.source_type", ["wh_purchase", "wh_draw"])
+    .eq("journal_entries.entity", ENTITY).in("journal_entries.source_type", ["wh_purchase", "wh_draw", "shop_count"])   // + ปรับต้นทุนตามของเหลือที่นับ (15 ธ.ค. 2569)
     .eq("accounts.account_type", "expense")
     .gte("journal_entries.entry_date", fromDate).lte("journal_entries.entry_date", toDate).order("id"));
   whRows.forEach((r) => {
@@ -4902,6 +4903,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               <p className="foot" style={{ marginTop: 8 }}>ดูอย่างเดียว — แก้/ลบที่หน้าคลังกลาง · <a href={HOME + "wh/"}>ไปหน้าคลังกลาง</a></p>
             </div>
           )}
+
+          {/* นับของเหลือ (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — ของที่ตั้ง "นับทุกวัน" (เครื่องดื่ม) · นับก่อนกรอกเงินนับจริง (กรอกแล้ววันล็อก) */}
+          <ShopCount supabase={supabase} loc={IS_NS ? "ns" : "ls"} date={date} mode="daily" locked={closed}
+            title={<p className="eyebrow"><span>นับของเหลือ</span><span className="plain">นับก่อนกรอก "นับเงินได้จริง"</span></p>} />
 
           <div className="card">
             <p className="eyebrow"><span>ปิดร้าน — นับเงิน</span>{!closed && <span className="plain">กรอก "นับเงินได้จริง" แล้วระบบล็อกวันนี้ให้เอง</span>}</p>
