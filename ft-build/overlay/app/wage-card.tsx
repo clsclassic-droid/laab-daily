@@ -68,14 +68,29 @@ function Num({value,onChange,w}:{value:string;onChange:(v:string)=>void;w?:strin
  return <input inputMode="decimal" value={value} style={{width:w||'6em',textAlign:'right'}} onChange={e=>onChange(e.target.value.replace(/[^\d.,]/g,''))}/>;
 }
 function Bal({b}:{b:number}){
- return b>0.004?<b style={{color:GREEN}}>ฝาก {fmt(r2(b))}</b>:b<-0.004?<b style={{color:RED}}>ค้างเบิก {fmt(r2(-b))}</b>:<span style={{color:GRAY}}>คงเหลือ 0</span>;
+ return b>0.004?<b style={{color:GREEN}}>รวมฝาก {fmt(r2(b))}</b>:b<-0.004?<b style={{color:RED}}>ค้างเบิก {fmt(r2(-b))}</b>:<span style={{color:GRAY}}>คงเหลือ 0</span>;
 }
 export default function WageCard({today,readOnly}:{today:string;readOnly?:boolean}){
  const [date,setDate]=useState(today<START?START:today),[day,setDay]=useState<Day|null>(null),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
  const [draft,setDraft]=useState<Record<string,Dr>>({});
  const [mng,setMng]=useState(false),[nw,setNw]=useState({name:'',rate:''}),[rates,setRates]=useState<Record<string,string>>({});
  const [ordOv,setOrdOv]=useState<Record<string,number>>({});
- async function reload(d=date){setErr('');try{const x=await loadDay(d);setDay(x);
+ /* ☐ เหมือนเมื่อวาน (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — แบบเดียวกับหน้าร้านลาบ/ก๋วยเตี๋ยว/ซัน/เกด
+    วันเช็คชื่อล่าสุดก่อนวันนี้ (ย้อน ≤ 31 วัน) · มา/ไม่มา · พิเศษ · หัก · หมายเหตุ · จ่าย: ฝากหมด → 0 · จ่ายครบ → ค่าแรงวันนี้ · บางส่วน → ยอดเดิม
+    ไม่คัดลอก "รับเงิน" · ยังไม่บันทึก · เอาติ๊กออก = กลับเป็นค่าก่อนติ๊ก */
+ const [prev,setPrev]=useState<{date:string;att:any[];paid:Record<string,number>}|null>(null),[copy,setCopy]=useState<Record<string,Dr>|null>(null);
+ async function loadPrev(d:string){
+  const from=new Date(Date.parse(d+'T00:00:00Z')-31*864e5).toISOString().slice(0,10);
+  const r=await supabase.from('staff_attendance').select('work_date').eq('entity',ENT).lt('work_date',d).gte('work_date',from);if(r.error)throw r.error;
+  const pd=((r.data||[]) as any[]).reduce((m:string,x:any)=>x.work_date>m?x.work_date:m,'');if(!pd)return null;
+  const one=async(t:string,col:string,sel:string)=>{const q=await supabase.from(t).select(sel).eq('entity',ENT).eq(col,pd);if(q.error)throw q.error;return (q.data||[]) as any[];};
+  const [pa,pp,pv]=await Promise.all([one('staff_attendance','work_date','employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted'),
+   one('staff_wage_payments','pay_date','employee_id,amount,note,is_offset'),one('staff_advances','advance_date','employee_id,amount,note,is_offset')]);
+  const ck=(l:any[],id:string)=>l.filter(v=>v.employee_id===id&&isCk(v)&&!v.is_offset).reduce((t,v)=>t+A(v.amount),0),paid:Record<string,number>={};
+  for(const a of pa){const T=A(a.amount),ded=Math.min(A(a.advance_deducted),T);paid[a.employee_id]=a.deferred?r2(ck(pp,a.employee_id)):r2(T-ded+ck(pp,a.employee_id)+ck(pv,a.employee_id));}
+  return {date:pd,att:pa,paid};
+ }
+ async function reload(d=date){setErr('');setCopy(null);try{const [x,pv]=await Promise.all([loadDay(d),loadPrev(d).catch(()=>null)]);setDay(x);setPrev(pv);
   const dr:Record<string,Dr>={};
   for(const e of x.emps){const a=x.att.find(t=>t.employee_id===e.id);
    const mine=(l:any[])=>l.filter(v=>v.employee_id===e.id&&isCk(v)&&!v.is_offset).reduce((t,v)=>t+A(v.amount),0);
@@ -97,6 +112,18 @@ export default function WageCard({today,readOnly}:{today:string;readOnly?:boolea
  const upd=(id:string,patch:Partial<Dr>)=>setDraft(dr=>{const d={...dr[id],...patch,tc:true};
   if('x' in patch||'h' in patch)d.p=String(Math.max(0,r2(d.w+A(d.x)-A(d.h))));return {...dr,[id]:d};});
  const tick=(e:Emp,on:boolean)=>setDraft(dr=>({...dr,[e.id]:on?{on:true,w:dr[e.id]?.w||A(e.rate),x:'',h:'',p:String(dr[e.id]?.w||A(e.rate)),note:'',tc:true}:{...dr[e.id],on:false,x:'',h:'',p:'',tc:true}}));
+ const copyPrev=(on:boolean)=>{
+  if(!on){if(copy)setDraft(copy);setCopy(null);return;}
+  if(!prev)return;
+  setCopy(draft);const dr={...draft};
+  for(const e of shown){const a=prev.att.find(x=>x.employee_id===e.id),w=A(e.rate);
+   if(!a){dr[e.id]={on:false,w,x:'',h:'',p:'',note:'',tc:true};continue;}
+   const X=A(a.extra_amount),H=A(a.deduct_amount),T=Math.max(0,r2(w+X-H)),Ty=A(a.amount),Py=A(prev.paid[e.id]);
+   dr[e.id]={on:true,w,x:X?String(X):'',h:H?String(H):'',p:String(Py<=0.004?0:Py>=Ty-0.004?T:Py),note:a.note||'',tc:true};}
+  setDraft(dr);
+ };
+ const TH_MS=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+ const prevLabel=prev?`${+prev.date.slice(8)} ${TH_MS[+prev.date.slice(5,7)-1]}`:'';
  // ยอดก่อนเช็คชื่อวันนี้ (ไม่นับรายการที่เช็คชื่อวันนี้สร้าง รวมคู่หักลบ)
  const base=(id:string)=>{const a=att.find(x=>x.employee_id===id),ckP=pays.filter(p=>p.employee_id===id&&isCk(p)).reduce((t,p)=>t+A(p.amount),0),ckA=advs.filter(v=>v.employee_id===id&&isCk(v)).reduce((t,v)=>t+A(v.amount),0);
   const dep=r2(A(depOwed[id])-(a?.deferred?A(a.amount):0)+ckP),adv=r2(A(advOwed[id])-ckA+(a&&!a.deferred?Math.min(A(a.advance_deducted),A(a.amount)):0));
@@ -160,6 +187,9 @@ export default function WageCard({today,readOnly}:{today:string;readOnly?:boolea
   {/* จอกว้าง (iPad) = ค่าแรง · พิเศษ · หัก · จ่าย บรรทัดเดียว · มือถือ = 2 บรรทัด (13 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") */}
   <style>{`.wage-grid{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);column-gap:8px;row-gap:4px;align-items:center;margin-top:6px;max-width:520px}
 @media (min-width:640px){.wage-grid{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);max-width:760px}}`}</style>
+  {prev&&shown.length>0&&!readOnly&&!tooEarly&&<label className="wage-copy" style={{display:'flex',alignItems:'center',gap:8,fontSize:16,fontWeight:600,margin:'4px 0 8px',cursor:'pointer'}}>
+   <input type="checkbox" style={{width:'1.3em',height:'1.3em',margin:0}} checked={!!copy} disabled={busy} onChange={ev=>copyPrev(ev.target.checked)}/>
+   เหมือนเมื่อวาน <span style={{fontWeight:400,fontSize:14,color:GRAY}}>({prevLabel}){copy?' — ตรวจแล้วกด บันทึกเช็คชื่อ':''}</span></label>}
   {!shown.length?<p className="muted">ยังไม่มีรายชื่อพนักงาน กด "จัดการพนักงาน" ด้านล่างเพื่อเพิ่ม</p>:<div className="wage-cards">
    {shown.map(e=>{const d=draft[e.id]||{on:false,w:A(e.rate),x:'',h:'',p:'',note:'',tc:false},pl=draft[e.id]?plan(e.id):null;
     const isDep=d.on&&d.p.trim()!==''&&A(d.p)===0,Tn=Math.max(0,r2(d.w+A(d.x)-A(d.h)));

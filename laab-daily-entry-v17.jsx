@@ -709,7 +709,26 @@ async function fetchWageCardDay(date) {
   advAll.forEach((a) => add(advOwed, a.employee_id, A(a.amount)));
   dedAll.forEach((a) => add(advOwed, a.employee_id, -A(a.advance_deducted)));
   pmAll.forEach((a) => add(advOwed, a.employee_id, -A(a.advance_deducted)));
-  return { att, depOwed, advOwed, lastWash };
+  return { att, depOwed, advOwed, lastWash, prev: await fetchWagePrevDay(date) };
+}
+/* "เหมือนเมื่อวาน" (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — วันล่าสุดก่อนวันนี้ที่มีเช็คชื่อ (ย้อนไม่เกิน 31 วัน)
+   คืน { date, att, paid: { employee_id: ยอดที่จ่ายวันนั้น (แบบเดียวกับช่อง "จ่าย" ของการ์ด) } } หรือ null */
+async function fetchWagePrevDay(date) {
+  const from = new Date(Date.parse(date + "T00:00:00Z") - 31 * 864e5).toISOString().slice(0, 10);
+  const ds = await fetchAllCounted("staff_attendance", "id,work_date", (q) => q.eq("entity", ENTITY).lt("work_date", date).gte("work_date", from));
+  const d = ds.reduce((m, r) => (r.work_date > m ? r.work_date : m), "");
+  if (!d) return null;
+  const one = (t, col, sel) => supabase.from(t).select(sel).eq("entity", ENTITY).eq(col, d).then((r) => { if (r.error) throw r.error; return r.data || []; });
+  const [att, pays, advs] = await Promise.all([
+    one("staff_attendance", "work_date", "employee_id,amount,extra_amount,deduct_amount,wash_amount,note,deferred,advance_deducted"),
+    one("staff_wage_payments", "pay_date", "employee_id,amount,note,is_offset"),
+    one("staff_advances", "advance_date", "employee_id,amount,note,is_offset"),
+  ]);
+  const ck = (l, id) => l.filter((v) => v.employee_id === id && wIsCk(v) && !v.is_offset).reduce((t, v) => t + A(v.amount), 0);
+  const paid = {};
+  for (const a of att) { const T = A(a.amount), ded = Math.min(A(a.advance_deducted), T);
+    paid[a.employee_id] = a.deferred ? r2(ck(pays, a.employee_id)) : r2(T - ded + ck(pays, a.employee_id) + ck(advs, a.employee_id)); }
+  return { date: d, att, paid };
 }
 
 async function addAdvanceDB(date, employeeId, amount, method) {
@@ -2459,7 +2478,7 @@ function Dashboard() {
    มีทั้งยอดฝากและค้างเบิก → คู่หักลบ (is_offset: จ่าย +X / เบิก −X ไม่ใช่เงินสด → ใบ -Z Dr 2020 / Cr 1032)
    เงินออกจากลิ้นชักร้าน · ใบบัญชีรายวันลงอัตโนมัติจากตัวเลขบนหน้า (journals) */
 const WCK = "เช็คชื่อ", wIsCk = (x) => String((x && x.note) || "").startsWith(WCK);
-const WBal = ({ b }) => b > 0.004 ? <b className="wbal dep">ฝาก {dec(b)}</b>
+const WBal = ({ b }) => b > 0.004 ? <b className="wbal dep">รวมฝาก {dec(b)}</b>
   : b < -0.004 ? <b className="wbal adv">ค้างเบิก {dec(-b)}</b> : <span className="wbal zero">คงเหลือ 0</span>;
 const WInp = ({ value, onChange, label, ph, left, disabled }) => (
   <input className={`winp${left ? " left" : ""}`} inputMode={left ? undefined : "decimal"} aria-label={label} placeholder={ph}
@@ -2518,6 +2537,31 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
       return n;
     });
   };
+  /* ☐ เหมือนเมื่อวาน (15 ธ.ค. 2569): กรอกการ์ดตามวันเช็คชื่อล่าสุดก่อนหน้า — ยังไม่บันทึก · เอาติ๊กออก = กลับเป็นค่าก่อนติ๊ก
+     มา/ไม่มา · พิเศษ · หัก · หมายเหตุ · คนล้างถ้วย ตามวันนั้น · จ่าย: วันนั้นฝากหมด → 0 · จ่ายครบ → ค่าแรงวันนี้ · จ่ายบางส่วน → ยอดเดิม
+     ไม่คัดลอก "รับเงิน" ของคนที่ไม่มา */
+  const prev = wd && wd.prev;
+  const [copy, setCopy] = useState(null);   // { draft, washWho, washAmt } ก่อนติ๊ก
+  useEffect(() => { setCopy(null); }, [wd]);
+  const copyPrev = (on) => {
+    if (!on) { if (copy) { setDraft(copy.draft); setWashWho(copy.washWho); setWashAmt(copy.washAmt); } setCopy(null); return; }
+    if (!prev) return;
+    setCopy({ draft, washWho, washAmt });
+    const pw = washOn ? prev.att.find((a) => A(a.wash_amount) > 0) : null;
+    const who = pw && shown.some((e) => e.id === pw.employee_id) ? pw.employee_id : "", amt = pw ? String(A(pw.wash_amount)) : washAmt;
+    if (washOn) { setWashWho(who); setWashAmt(amt); }
+    const dr = { ...draft };
+    for (const e of shown) {
+      const a = prev.att.find((x) => x.employee_id === e.id), w = A(e.rate);
+      if (!a) { dr[e.id] = { on: false, w, x: "", h: "", p: "", note: "", tc: true }; continue; }
+      const X = A(a.extra_amount), H = A(a.deduct_amount), Wa = washOn && who === e.id ? A(amt) : 0;
+      const T = Math.max(0, r2(w + X - H + Wa)), Ty = A(a.amount), Py = A(prev.paid[e.id]);
+      const p = Py <= 0.004 ? 0 : Py >= Ty - 0.004 ? T : Py;
+      dr[e.id] = { on: true, w, x: X ? String(X) : "", h: H ? String(H) : "", p: String(p), note: a.note || "", tc: true };
+    }
+    setDraft(dr);
+  };
+  const prevLabel = prev ? (() => { const [, m, dd] = prev.date.split("-"); return `${+dd} ${THMON[+m - 1]}`; })() : "";
   /* ยอดก่อนเช็คชื่อวันนี้ (ไม่นับรายการที่การ์ดนี้สร้างวันนี้ รวมคู่หักลบ) */
   const base = (id) => {
     const a = att.find((x) => x.employee_id === id);
@@ -2606,6 +2650,10 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
   return (
     <div className="wcard">
       {!shown.length ? <p className="enote" style={{ marginTop: 0 }}>ยังไม่มีรายชื่อพนักงาน กด "จัดการพนักงาน" ด้านล่างเพื่อเพิ่ม</p> : <>
+        {prev && !closed && (
+          <label className="wcopy"><input type="checkbox" checked={!!copy} disabled={busy} onChange={(ev) => copyPrev(ev.target.checked)} />
+            เหมือนเมื่อวาน <span className="wk">({prevLabel}){copy ? " — ตรวจแล้วกด บันทึกเช็คชื่อ" : ""}</span></label>
+        )}
         {washOn && (
           <div className="wwash">
             <span>คนล้างถ้วยวันนี้</span>
@@ -4310,6 +4358,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .staffbox{border:1px solid var(--rule);border-radius:var(--r-card);padding:11px;margin-bottom:13px;background:var(--field)}
 /* การ์ดค่าแรง (14 ธ.ค. 2569) — แบบเดียวกับโรงลูกชิ้น/ซัน-เกด · จอ ≥640px ช่องบรรทัดเดียว มือถือ 2 บรรทัด */
 .wcard{padding-top:2px}
+.wcopy{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600;margin:0 0 8px;cursor:pointer}
+.wcopy input{width:20px;height:20px}
 .wwash{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;white-space:nowrap;padding:8px 10px;border-radius:10px;background:#E8F0FB;color:#0C447C;margin-bottom:8px;font-size:15px}
 .wwash select{height:34px;font-family:var(--font);font-size:15px;flex:1;min-width:0;border:1px solid var(--rule);border-radius:var(--r-input);background:#fff}
 .wwash .winp{width:56px;flex:none}
