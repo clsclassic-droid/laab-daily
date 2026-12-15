@@ -62,6 +62,8 @@ const monthEnd = (d) => { const [y, m] = d.split("-").map(Number); return new Da
 const ENT_ORDER = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ลูกชิ้นปิ้ง ซัน"], ["GBK", "ลูกชิ้นปิ้ง เกด"], ["NS", "ร้านก๋วยเตี๋ยว"]];
 
 /* ดึงทุกแถวทีละ 1,000 แล้วนับเทียบกับจำนวนจริง (ไม่ตรง = error) · q() สร้างคำค้นใหม่ทุกครั้ง */
+/* ลำดับพนักงาน (15 ธ.ค. 2569 บอสหนึ่ง) — sort_order ก่อน (ปุ่ม ▲▼) · ยังไม่มีลำดับ = ท้าย เรียงชื่อ */
+function empOrder(a, b) { const x = a.sort_order ?? 1e9, y = b.sort_order ?? 1e9; return x - y || String(a.name || "").localeCompare(String(b.name || ""), "th"); }
 async function fetchAll(table, cols, filter = (q) => q, order = "id") {
   const { count, error: ce } = await filter(supabase.from(table).select(cols, { count: "exact", head: true }));
   if (ce) throw ce;
@@ -1065,14 +1067,15 @@ const WG_CSS = `
 .wg-owed{border-radius:8px;padding:8px 10px;font-size:15px;margin:8px 0;background:#FFF0E0;color:#B8560B}.wg-owed.debt{background:#FCE8E6;color:var(--red)}
 .wg-hint{font-size:14px;color:var(--muted);margin:-4px 0 6px}
 .wg-acts{display:flex;gap:8px;margin-top:12px}.wg-acts button{flex:1;min-height:48px}
-.wg-emp{display:grid;grid-template-columns:minmax(0,1fr) 6.5em auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.wg-emp{display:grid;grid-template-columns:auto minmax(0,1fr) 6.5em auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .wg-emp .nm{font-weight:600}.wg-emp .nm small{display:block;font-weight:400;color:var(--muted);font-size:13px}.wg-emp.off .nm{color:var(--faint)}
 .wg-emp input{font-size:16px;min-height:44px;text-align:right;width:100%}
 .wg-btns{display:flex;gap:6px}.wg-btns button{min-height:44px;padding:0 12px;white-space:nowrap}
 .wg-btns .sure{background:var(--red);color:#fff;border-color:var(--red)}
 .wg-add{display:grid;grid-template-columns:minmax(0,1fr) 6.5em auto;gap:8px;margin-top:12px}.wg-add input{font-size:16px;min-height:44px;width:100%}
 .wg-warn{background:#FCE8E6;color:var(--red);border-radius:8px;padding:8px 10px;font-size:14px;margin:6px 0}
-@media(max-width:480px){.wg-emp{grid-template-columns:minmax(0,1fr) 6em}.wg-emp .wg-btns{grid-column:1/-1}}
+@media(max-width:480px){.wg-emp{grid-template-columns:auto minmax(0,1fr) 6em}.wg-emp .wg-btns{grid-column:1/-1}}
+.wg-mv{display:flex;gap:4px;min-width:72px}.wg-mv button{width:34px;height:34px;min-height:0;padding:0;font-size:13px;line-height:1}.wg-mv button:disabled{opacity:.3}
 `;
 /* การ์ดลากย้ายได้ · จำตำแหน่งในเครื่องนี้ · แตะแถบสองครั้ง = กลับที่เดิม */
 const WgNum = ({ value, onChange, onBlur, disabled, placeholder }) => (
@@ -1147,7 +1150,7 @@ function WageGrid({ date, setMsg }) {
     try {
       const E = (q) => q.eq("entity", ent);
       const [emps, att, pays, advs, cash, defB, payB, advB, dedB, used] = await Promise.all([
-        fetchAll("employees", "id,name,rate,pay_type,is_active", E),
+        fetchAll("employees", "id,name,rate,pay_type,is_active,sort_order", E),
         fetchAll("staff_attendance", "id,employee_id,work_date,amount,deferred,advance_deducted", (q) => E(q).gte("work_date", from).lte("work_date", to)),
         fetchAll("staff_wage_payments", "id,employee_id,pay_date,amount", (q) => E(q).gte("pay_date", from).lte("pay_date", to)),
         fetchAll("staff_advances", "id,employee_id,advance_date,amount,payment_method,settled_period", (q) => E(q).gte("advance_date", from).lte("advance_date", to)),
@@ -1221,7 +1224,7 @@ function WageGrid({ date, setMsg }) {
       {err ? <p className="red">โหลดไม่ได้: {err}</p> : <p className="muted">กำลังโหลด…</p>}
     </div>);
 
-  const cols = d.emps.filter((x) => x.is_active || hasMonth(x.id)).sort((a, b) => (b.is_active - a.is_active) || a.name.localeCompare(b.name, "th"));
+  const cols = d.emps.filter((x) => x.is_active || hasMonth(x.id)).sort((a, b) => (b.is_active - a.is_active) || empOrder(a, b)); // 15 ธ.ค. 2569: ลำดับตาม ▲▼
   const totals = cols.map((x) => { let days = 0, earn = 0; for (let i = 1; i <= nDays; i++) { const c = cell(x.id, dayOf(i)); if (c.s !== "no") { days++; earn += c.a; } } return { days, earn: r2(earn), owed: bal(x.id, nDays) }; });
   const E = r2(totals.reduce((t, x) => t + x.earn, 0)), O = r2(totals.filter((x) => x.owed > 0).reduce((t, x) => t + x.owed, 0)), X = r2(-totals.filter((x) => x.owed < 0).reduce((t, x) => t + x.owed, 0));
   return (
@@ -1316,7 +1319,17 @@ function WgCell({ emp, dt, c, before, shopName, lk, busy, onClose, onSave }) {
 /* จัดการพนักงาน: เพิ่ม · แก้ค่าจ้าง (มีผลวันที่ยังไม่เช็คชื่อ) · เลิกจ้าง/จ้างกลับ · ลบ (เฉพาะคนที่ไม่เคยมีประวัติ) */
 function WgEmps({ ent, shopName, d, hasMonth, bal, setMsg, reload, onClose }) {
   const [sure, setSure] = useState(null), [nw, setNw] = useState({ name: "", rate: "" }), [w, setW] = useState(""), [rates, setRates] = useState({});
-  const list = [...d.emps].sort((a, b) => (b.is_active - a.is_active) || a.name.localeCompare(b.name, "th"));
+  const list = [...d.emps].sort((a, b) => (b.is_active - a.is_active) || empOrder(a, b));
+  const act = list.filter((x) => x.is_active), [mv, setMv] = useState(false);
+  // ▲▼ ย้ายแถว (คนที่ทำงานอยู่): สลับแล้วเขียนลำดับใหม่ 10, 20, 30 … เฉพาะคนที่เปลี่ยน
+  const move = async (i, dir) => {
+    const j = i + dir; if (mv || j < 0 || j >= act.length) return;
+    const arr = [...act]; [arr[i], arr[j]] = [arr[j], arr[i]];
+    setMv(true);
+    try { for (let n = 0; n < arr.length; n++) if (arr[n].sort_order !== (n + 1) * 10) chk(await supabase.from("employees").update({ sort_order: (n + 1) * 10 }).eq("id", arr[n].id)); await reload(); }
+    catch (er) { setW(errText(er)); }
+    setMv(false);
+  };
   const run = async (fn) => { try { await fn(); setSure(null); setW(""); await reload(); } catch (er) { setW(errText(er)); } };
   const used = async (id) => {
     if (d.usedBefore.has(id) || hasMonth(id)) return true;
@@ -1349,7 +1362,10 @@ function WgEmps({ ent, shopName, d, hasMonth, bal, setMsg, reload, onClose }) {
       <div className="sub">แก้ค่าจ้างแล้วมีผลกับวันที่ยังไม่ได้เช็คชื่อ · วันที่ลงไปแล้วคงค่าแรงเดิม</div>
       {!list.length && <p className="muted">ยังไม่มีพนักงาน</p>}
       {list.map((x) => { const b = bal(x.id), s = b > 0 ? `ฝากค้าง ${fmt(b)}` : b < 0 ? `ติดร้าน ${fmt(-b)}` : "";
+        const ai = act.indexOf(x);
         return <div key={x.id} className={"wg-emp" + (x.is_active ? "" : " off")}>
+          <div className="wg-mv">{ai >= 0 && <><button className="ghost" aria-label={"เลื่อนขึ้น " + x.name} disabled={mv || ai === 0} onClick={() => move(ai, -1)}>▲</button>
+            <button className="ghost" aria-label={"เลื่อนลง " + x.name} disabled={mv || ai === act.length - 1} onClick={() => move(ai, 1)}>▼</button></>}</div>
           <div className="nm">{x.name}<small>{x.is_active ? "ทำงานอยู่" : "เลิกจ้างแล้ว"}{s ? " · " + s : ""}</small></div>
           <WgNum value={rates[x.id] ?? String(A(x.rate))} onChange={(v) => setRates({ ...rates, [x.id]: v })} onBlur={() => saveRate(x)} disabled={!x.is_active} />
           <div className="wg-btns">{x.is_active ? <button className={"ghost" + (sure === "off:" + x.id ? " sure" : "")} onClick={() => tap("off", x)}>{sure === "off:" + x.id ? "ยืนยันเลิกจ้าง" : "เลิกจ้าง"}</button>

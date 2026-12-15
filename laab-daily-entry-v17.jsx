@@ -512,9 +512,27 @@ async function setGrabPctDB(pct) {
    ═══════════════════════════════════════════════════════════ */
 async function fetchEmployees() {
   const { data, error } = await supabase.from("employees")
-    .select("id,name,pay_type,rate,is_active").eq("entity", ENTITY).order("name");
+    .select("id,name,pay_type,rate,is_active,sort_order").eq("entity", ENTITY).order("name");
   if (error) throw error;
-  return data || [];
+  return (data || []).sort(empOrder);
+}
+/* ลำดับพนักงาน (15 ธ.ค. 2569 บอสหนึ่ง) — sort_order ก่อน (ปุ่ม ▲▼ ในจัดการพนักงาน) · ยังไม่มีลำดับ = ท้าย เรียงชื่อ */
+function empOrder(a, b) {
+  const x = a.sort_order ?? 1e9, y = b.sort_order ?? 1e9;
+  return x - y || String(a.name || "").localeCompare(String(b.name || ""), "th");
+}
+// สลับคน i กับ i+dir แล้วเขียนลำดับใหม่ (10, 20, 30 …) เฉพาะคนที่เปลี่ยน · คืนรายชื่อเรียงใหม่
+async function moveEmployeeDB(list, i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= list.length) return list;
+  const arr = [...list]; [arr[i], arr[j]] = [arr[j], arr[i]];
+  const out = arr.map((e, k) => ({ ...e, sort_order: (k + 1) * 10 }));
+  const ch = out.filter((e, k) => arr[k].sort_order !== e.sort_order);
+  for (const e of ch) {
+    const { error } = await supabase.from("employees").update({ sort_order: e.sort_order }).eq("id", e.id);
+    if (error) throw error;
+  }
+  return out;
 }
 
 async function upsertEmployeeDB(e) {
@@ -2448,7 +2466,7 @@ const WInp = ({ value, onChange, label, ph, left, disabled }) => (
     value={value} disabled={disabled} onChange={(e) => onChange(left ? e.target.value : e.target.value.replace(/[^\d.]/g, ""))} />
 );
 
-function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onError, onEmployee, wash: washOn }) {
+function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onError, onEmployee, onReorder, wash: washOn }) {
   const att = (wd && wd.att) || [];
   const [draft, setDraft] = useState({});
   /* คนล้างถ้วยวันนี้ (14 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" — ร้านก๋วยเตี๋ยว) · ค่าเริ่มต้น = ที่บันทึกวันนี้ / คนล้างล่าสุด */
@@ -2458,6 +2476,7 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
   const [mng, setMng] = useState(false);
   const [nw, setNw] = useState({ name: "", rate: "" });
   const [rates, setRates] = useState({});
+  const empSig = employees.map((e) => `${e.id}:${A(e.rate)}:${e.is_active ? 1 : 0}`).sort().join("|");
   useEffect(() => {
     const dr = {};
     for (const e of employees) {
@@ -2477,7 +2496,7 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
       else { setWashWho(lw ? lw.employee_id : ""); setWashAmt(lw ? String(A(lw.wash_amount)) : "100"); }
     }
     setRates(Object.fromEntries(employees.map((e) => [e.id, String(A(e.rate) || "")])));
-  }, [wd, pays, advs, employees]); // eslint-disable-line
+  }, [wd, pays, advs, empSig]); // eslint-disable-line — empSig: ย้ายลำดับ (▲▼) ไม่ล้างที่กรอกค้างไว้
   const shown = employees.filter((e) => e.is_active || att.some((a) => a.employee_id === e.id));
   const washOf = (id, who = washWho, amt = washAmt) => (washOn && who && who === id ? A(amt) : 0);
   const upd = (id, patch) => setDraft((dr) => {
@@ -2527,6 +2546,13 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
   };
   const sumT = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d && d.on ? d.w + A(d.x) - A(d.h) + washOf(e.id) : 0); }, 0));
   const sumP = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d ? A(d.p) : 0); }, 0));
+  // ฝากวันนี้ (15 ธ.ค. 2569) = ค่าแรงวันนี้ที่ยังไม่ได้รับ (มา แต่จ่ายน้อยกว่าค่าแรง และไม่ได้หักเบิก)
+  const sumD = r2(shown.reduce((t, e) => { const d = draft[e.id]; if (!d || !d.on) return t; const pl = plan(e.id); return t + (!pl.err && pl.deferred ? r2(pl.T - pl.P) : 0); }, 0));
+  const [mvBusy, setMvBusy] = useState(false);
+  const move = async (i, dir) => {
+    if (mvBusy) return; setMvBusy(true);
+    try { onReorder(await moveEmployeeDB(employees, i, dir)); } catch (er) { onError(String(er.message || er)); } finally { setMvBusy(false); }
+  };
   const empName = (id) => (employees.find((e) => e.id === id) || {}).name || "?";
   /* รายการที่ลงจากหน้าอื่น (ตารางค่าแรงหน้าคลังกลาง / แบบเดิม) วันนี้ — โชว์ให้เห็น แก้ที่นี่ไม่ได้ */
   const others = [
@@ -2625,15 +2651,19 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
             </div>
           );
         })}
-        <p className="wsum">รวมค่าแรงวันนี้ <b>{dec(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{dec(sumP)}</b></p>
+        <p className="wsum">รวมค่าแรงวันนี้ <b>{dec(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{dec(sumP)}</b> · <span className="wsdep">ฝาก <b>{dec(sumD)}</b></span></p>
         {!closed && <button className="btn wsave" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกเช็คชื่อ"}</button>}
       </>}
       {others.length > 0 && <p className="enote">รายการจากหน้าคลังกลางวันนี้: {others.join(" · ")}</p>}
       <button className="newlink" onClick={() => setMng(!mng)}>{mng ? "ปิดจัดการพนักงาน" : "จัดการพนักงาน"}</button>
       {mng && (
         <div className="staffbox">
-          {employees.map((e) => (
+          {employees.map((e, i) => (
             <div className={`wemp${e.is_active ? "" : " off"}`} key={e.id}>
+              <span className="wmv">
+                <button type="button" aria-label={"เลื่อนขึ้น " + e.name} disabled={mvBusy || i === 0} onClick={() => move(i, -1)}>▲</button>
+                <button type="button" aria-label={"เลื่อนลง " + e.name} disabled={mvBusy || i === employees.length - 1} onClick={() => move(i, 1)}>▼</button>
+              </span>
               <span className="wemp-n">{e.name}</span>
               <input className="e-rate" inputMode="decimal" aria-label={"ค่าแรง/วัน " + e.name} value={rates[e.id] ?? ""}
                 onChange={(ev) => setRates({ ...rates, [e.id]: numStr(ev.target.value) })} />
@@ -2922,7 +2952,7 @@ function LaabEntryApp({ userEmail }) {
   const saveEmployee = async (e, patch) => {
     if (!e) {
       const id = await upsertEmployeeDB(patch);
-      setEmployeesState((p) => [...p, { ...patch, id }].sort((a, b) => a.name.localeCompare(b.name, "th")));
+      setEmployeesState((p) => [...p, { ...patch, id }].sort(empOrder));
       return;
     }
     const updated = { ...e, ...patch };
@@ -2938,7 +2968,7 @@ function LaabEntryApp({ userEmail }) {
     setEn(""); setEr("");
     track((async () => {
       const id = await upsertEmployeeDB(draft);
-      setEmployeesState((p) => [...p, { ...draft, id }].sort((a, b) => a.name.localeCompare(b.name, "th")));
+      setEmployeesState((p) => [...p, { ...draft, id }].sort(empOrder));
     })());
   };
   const patchEmployee = (id, patch) => {
@@ -4305,6 +4335,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .wline.short{max-width:300px}
 .werr{margin:4px 0 0;color:#b91c1c;font-size:14px}
 .wsum{margin:6px 2px;font-size:14.5px}
+.wsdep{color:#15803d}
+.wmv{display:inline-flex;gap:4px}
+.wmv button{width:34px;height:30px;padding:0;border:1px solid #CBD5C7;border-radius:7px;background:#fff;color:#374151;font-size:13px;line-height:1}
+.wmv button:disabled{opacity:.3}
 .wsave{margin:4px 0 8px}
 .wemp{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:5px 0;border-bottom:1px solid #EEF2EC}
 .wemp.off{opacity:.5}
@@ -4583,7 +4617,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                       {isOpen(c) && c === "wage" ? (
                         <div className="cbody">
                           <WageCardLaab date={date} employees={employees} wd={wcd} pays={wpayToday} advs={advToday} closed={closed}
-                            onSaved={reloadStaff} onError={setSaveError} onEmployee={saveEmployee} wash={IS_NS} />
+                            onSaved={reloadStaff} onError={setSaveError} onEmployee={saveEmployee} onReorder={setEmployeesState} wash={IS_NS} />
                         </div>
                       ) : isOpen(c) && (
                         <div className="cbody">

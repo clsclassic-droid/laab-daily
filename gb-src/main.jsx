@@ -72,7 +72,7 @@ async function loadDay(date) {
   // ค่าแรง (6 ธ.ค. 2569): เช็คชื่อวันนี้ · จ่ายที่ฝากวันนี้ · ยอดฝากสะสมถึงวันนี้ (ดึงทีละ 1,000 แถว + นับเทียบ)
   const GB = ["GBS", "GBK"];
   const [employees, att, wpay, defAll, payAll, adv, advAll, dedAll] = await Promise.all([
-    supabase.from("employees").select("id,entity,name,rate,is_active").in("entity", GB).order("name").then(chk),
+    supabase.from("employees").select("id,entity,name,rate,is_active,sort_order").in("entity", GB).order("name").then(chk),
     supabase.from("staff_attendance").select("id,entity,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted").in("entity", GB).eq("work_date", date).then(chk),
     supabase.from("staff_wage_payments").select("id,entity,employee_id,amount,note,is_offset,created_at").in("entity", GB).eq("pay_date", date).order("created_at").then(chk),
     fetchAll("staff_attendance", "id,employee_id,amount", (q) => q.in("entity", GB).eq("deferred", true).lte("work_date", date)),
@@ -763,9 +763,14 @@ const WG = "#15803d", WR = "#b91c1c", WGR = "#4b5563";
 const WInp = ({ value, onChange, label, ph, left }) => <input inputMode={left ? undefined : "decimal"} aria-label={label} placeholder={ph} value={value}
   style={{ ...WUL, textAlign: left ? "left" : "right" }} onChange={(e) => onChange(left ? e.target.value : e.target.value.replace(/[^\d.,]/g, ""))} />;
 const WBal = ({ b }) => b > 0.004 ? <b style={{ color: WG }}>ฝาก {fmt(r2(b))}</b> : b < -0.004 ? <b style={{ color: WR }}>ค้างเบิก {fmt(r2(-b))}</b> : <span style={{ color: WGR }}>คงเหลือ 0</span>;
+/* ลำดับพนักงาน (15 ธ.ค. 2569 บอสหนึ่ง) — sort_order ก่อน · ยังไม่มีลำดับ = ท้าย เรียงชื่อ */
+function empOrder(a, b) { const x = a.sort_order ?? 1e9, y = b.sort_order ?? 1e9; return x - y || String(a.name || "").localeCompare(String(b.name || ""), "th"); }
+const MV = { width: 34, height: 30, padding: 0, fontSize: 13, lineHeight: 1 };
 function WageCard({ day, ent, reload, setMsg }) {
   const date = day.date;
-  const emps = (day.employees || []).filter((e) => e.entity === ent);
+  // 15 ธ.ค. 2569: เรียงตามลำดับที่ตั้งด้วย ▲▼ · ordOv = ลำดับที่เพิ่งย้าย (ไม่โหลดวันใหม่ ที่กรอกค้างไว้ไม่หาย)
+  const [ordOv, setOrdOv] = useState({});
+  const emps = (day.employees || []).filter((e) => e.entity === ent).map((e) => (e.id in ordOv ? { ...e, sort_order: ordOv[e.id] } : e)).sort(empOrder);
   const att = (day.att || []).filter((a) => a.entity === ent);
   const pays = (day.wpay || []).filter((p) => p.entity === ent);
   const advs = (day.adv || []).filter((a) => a.entity === ent);
@@ -808,6 +813,8 @@ function WageCard({ day, ent, reload, setMsg }) {
     return { T, X, H, P, deferred, ded, pay, adv, off, after: r2(b.net + T - P) }; };
   const sumT = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d?.on ? d.w + A(d.x) - A(d.h) : 0); }, 0));
   const sumP = r2(shown.reduce((t, e) => { const d = draft[e.id]; return t + (d ? A(d.p) : 0); }, 0));
+  // ฝากวันนี้ (15 ธ.ค. 2569) = ค่าแรงวันนี้ที่ยังไม่ได้รับ (มา แต่จ่ายน้อยกว่าค่าแรง และไม่ได้หักเบิก)
+  const sumD = r2(shown.reduce((t, e) => { const d = draft[e.id]; if (!d?.on) return t; const pl = plan(e.id); return t + (!pl.err && pl.deferred ? r2(pl.T - pl.P) : 0); }, 0));
   const empName = (id) => emps.find((e) => e.id === id)?.name || "?";
   // รายการที่ลงจากหน้าอื่น (ตารางค่าแรงหน้าคลังกลาง / แบบเดิม) วันนี้ — โชว์ไว้ให้เห็น ไม่ให้แก้ที่นี่
   const others = [...pays.filter((p) => !isCk(p) && !p.is_offset).map((p) => `${empName(p.employee_id)} จ่ายที่ฝาก ${fmt(A(p.amount))}`),
@@ -845,6 +852,16 @@ function WageCard({ day, ent, reload, setMsg }) {
     try { chk(await supabase.from("employees").insert({ entity: ent, name: nw.name.trim(), pay_type: "daily", rate: A(nw.rate), is_active: true })); setNw({ name: "", rate: "" }); await reload(); } catch (er) { setMsg(er.message); }
   };
   const updEmp = async (e, patch) => { try { chk(await supabase.from("employees").update(patch).eq("id", e.id)); await reload(); } catch (er) { setMsg(er.message); } };
+  // ▲▼ ย้ายแถว: สลับแล้วเขียนลำดับใหม่ 10, 20, 30 … เฉพาะคนที่เปลี่ยน
+  const move = async (i, dir) => {
+    const j = i + dir; if (busy || j < 0 || j >= emps.length) return;
+    const arr = [...emps]; [arr[i], arr[j]] = [arr[j], arr[i]];
+    setBusy(true);
+    try { for (let n = 0; n < arr.length; n++) if (arr[n].sort_order !== (n + 1) * 10) chk(await supabase.from("employees").update({ sort_order: (n + 1) * 10 }).eq("id", arr[n].id));
+      setOrdOv(Object.fromEntries(arr.map((e, n) => [e.id, (n + 1) * 10]))); }
+    catch (er) { setMsg(er.message); }
+    setBusy(false);
+  };
   const k = { color: WGR, fontSize: 14, whiteSpace: "nowrap" };
   return (
     <div className="card wage-card">
@@ -875,15 +892,17 @@ function WageCard({ day, ent, reload, setMsg }) {
             {!d.on && <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, maxWidth: 300 }}><span style={k}>รับเงิน</span><WInp label="รับเงิน" ph="0" value={d.p} onChange={(v) => upd(e.id, { p: v })} /></div>}
             {pl?.err && <p className="err small" style={{ margin: "4px 0 0", color: WR }}>{pl.err}</p>}
           </div>; })}
-        <p style={{ margin: "6px 2px" }}>รวมค่าแรงวันนี้ <b>{fmt(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{fmt(sumP)}</b></p>
+        <p style={{ margin: "6px 2px" }}>รวมค่าแรงวันนี้ <b>{fmt(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{fmt(sumP)}</b> · <span style={{ color: "#15803d" }}>ฝาก <b>{fmt(sumD)}</b></span></p>
       </div>}
       {shown.length > 0 && <button className="save" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกเช็คชื่อ"}</button>}
       {others.length > 0 && <p className="muted small">รายการจากหน้าคลังกลางวันนี้: {others.join(" · ")}</p>}
       <button className="link" onClick={() => setMng(!mng)}>{mng ? "ปิด" : "จัดการพนักงาน"}</button>
       {mng && <>
-        <table className="grid"><thead><tr><th>ชื่อ</th><th>ค่าแรง/วัน</th><th></th></tr></thead><tbody>
-          {emps.map((e) => (
-            <tr key={e.id} className={e.is_active ? "" : "muted"}><td className="nw">{e.name}</td>
+        <table className="grid"><thead><tr><th>ลำดับ</th><th>ชื่อ</th><th>ค่าแรง/วัน</th><th></th></tr></thead><tbody>
+          {emps.map((e, i) => (
+            <tr key={e.id} className={e.is_active ? "" : "muted"}><td className="nw"><span style={{ display: "inline-flex", gap: 4 }}>
+              <button className="sm" aria-label={"เลื่อนขึ้น " + e.name} disabled={busy || i === 0} onClick={() => move(i, -1)} style={MV}>▲</button>
+              <button className="sm" aria-label={"เลื่อนลง " + e.name} disabled={busy || i === emps.length - 1} onClick={() => move(i, 1)} style={MV}>▼</button></span></td><td className="nw">{e.name}</td>
               <td className="r"><Num value={rates[e.id] ?? ""} onChange={(v) => setRates({ ...rates, [e.id]: v })} w="5em" /></td>
               <td className="nw">{A(rates[e.id]) !== A(e.rate) && <button className="sm" onClick={() => updEmp(e, { rate: A(rates[e.id]) })}>บันทึก</button>}
                 <button className="link" onClick={() => updEmp(e, { is_active: !e.is_active })}>{e.is_active ? "ซ่อน (ลาออก)" : "เอากลับมา"}</button></td></tr>))}
