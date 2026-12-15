@@ -215,7 +215,7 @@ async function deleteItem(it, reload, setMsg) {
   } catch (e) { window.alert(errText(e)); return false; }
 }
 
-function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
+function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
   const [draft, setDraft] = useState({}), [open, setOpen] = useState({}), [editCat, setEditCat] = useState(""), [q, setQ] = useState(""), [ex, setEx] = useState({});
   const [busy, setBusy] = useState({}), [err, setErr] = useState("");
   const [um, setUm] = useState({});
@@ -258,6 +258,52 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
   const priceOf = (it, v) => (v.am ? (A(v.amt) > 0 && A(v.qty) > 0 ? Math.round((A(v.amt) / A(v.qty)) * 10000) / 10000 : null)
     : v.price !== "" ? A(v.price) : last(it.id) ? n4(A(last(it.id).unit_price) * fac(it)) : null);
   const setD = (id, k, v) => setDraft((x) => ({ ...x, [id]: { ...x[id], [k]: v } }));
+  /* สินค้าที่วันนี้ซื้อหลายรายการ (15 ธ.ค. 2569 บอสหนึ่ง เลือก ข "แก้เลย"): โชว์ทุกรายการในแถว บรรทัดละรายการ
+     แก้จำนวน × ราคา ตรงบรรทัดได้ (ยอดรวม = จำนวน × ราคา) · ลบจำนวนออก = ลบรายการนั้น (ถามก่อน) · คชจ.ของ/ใช้เงิน/อื่นๆ แตะ "แก้อื่นๆ" ไปฟอร์มแก้
+     รายการในบิล แก้ตรงนี้ไม่ได้ (แก้ในบิล) */
+  const [md, setMd] = useState({});   // purchase id → { qty, price } ที่กำลังพิมพ์
+  const lineFac = (it, p) => (hasPack(it) && Math.abs(A(p.qty) / A(it.pack_qty) - Math.round(A(p.qty) / A(it.pack_qty))) < 1e-9 ? A(it.pack_qty) : 1);
+  const lineVal = (it, p) => { const f = lineFac(it, p), d = md[p.id] || {};
+    return { f, qty: d.qty ?? String(n4(A(p.qty) / f)), price: d.price ?? (p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price)))) }; };
+  const commitLine = async (it, p) => {
+    if (!md[p.id]) return;
+    const v = lineVal(it, p), qty = A(v.qty), price = A(v.price), drop = () => setMd((x) => { const n = { ...x }; delete n[p.id]; return n; });
+    setBusy((b) => ({ ...b, [it.id]: true })); setErr("");
+    try {
+      if (!(qty > 0)) {
+        if (!window.confirm(`ลบ "${it.name}" ${fmt(p.qty)} ${it.unit} (${LOC_NAME[p.for_loc]}) ${fmt(p.amount, 2)} บาท ?`)) { drop(); setBusy((b) => ({ ...b, [it.id]: false })); return; }
+        chk(await supabase.from("inv_purchases").delete().eq("id", p.id));
+      } else {
+        if (!(price > 0)) throw new Error("ใส่ราคาก่อน");
+        chk(await supabase.from("inv_purchases").update({ qty: n4(qty * v.f), unit_price: n4(price / v.f), amount: r2(qty * price), updated_at: new Date().toISOString() }).eq("id", p.id));
+      }
+      await reload(); drop();
+    } catch (e) { setErr(`${it.name}: ${errText(e)}`); }
+    setBusy((b) => ({ ...b, [it.id]: false }));
+  };
+  const multiLines = (it) => {
+    const list = (today[it.id] || []).slice().sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+    const sum = list.reduce((t, p) => t + A(p.amount), 0);
+    return (
+      <div className="qml">
+        {list.map((p) => { const v = lineVal(it, p), tot = A(v.qty) > 0 && A(v.price) > 0 ? r2(A(v.qty) * A(v.price)) : null, u = v.f > 1 ? it.buy_unit : it.unit;
+          return (
+            <div key={p.id} className="qline">
+              <span className="qmeta">{LOC_NAME[p.for_loc]} · {paidTxt(p)}{p.bill_id ? " · ในบิล" : ""}
+                {editP && <button type="button" className="link" onClick={() => editP(p)}>แก้อื่นๆ</button>}</span>
+              {p.bill_id ? <span className="qm">{fmt(v.qty)} {u} × {fmt(A(v.price), 2)} = <b>{fmt(p.amount, 2)}</b></span> :
+                <span className="qm">
+                  <input className="qx" inputMode="decimal" placeholder="—" aria-label={`จำนวน ${it.name} ${LOC_NAME[p.for_loc]}`} value={v.qty}
+                    onChange={(e) => setMd((x) => ({ ...x, [p.id]: { ...x[p.id], qty: e.target.value.replace(/[^0-9.]/g, "") } }))} onBlur={() => commitLine(it, p)} />
+                  <span className="qu">{u}</span>×
+                  <input className="qx" inputMode="decimal" placeholder="ราคา" aria-label={`ราคา ${it.name} ${LOC_NAME[p.for_loc]}`} value={v.price}
+                    onChange={(e) => setMd((x) => ({ ...x, [p.id]: { ...x[p.id], price: e.target.value.replace(/[^0-9.]/g, "") } }))} onBlur={() => commitLine(it, p)} />=
+                  <span className="qt b">{tot == null ? "—" : fmt(md[p.id] ? tot : A(p.amount), 2)}</span>
+                </span>}
+            </div>); })}
+        <div className="qline qlsum muted small">รวม {list.length} รายการ <b>{fmt(sum, 2)}</b></div>
+      </div>);
+  };
 
   // บันทึกแถว (ออกจากช่อง/เปลี่ยนตัวเลือก) — จำนวนว่าง = ลบรายการวันนี้
   const commit = async (it, patch = {}) => {
@@ -361,7 +407,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
     const showOpt = editing || !!ex[it.id];   // ค่าปกติซ่อนไว้ — แตะชื่อเพื่อกาง
     const onSel = (k, x) => (editing ? saveDef(it, { loc: "def_for_loc", paid: "def_paid_from" }[k], x) : (setD(it.id, k, x), commit(it, { [k]: x })));
     return (
-      <div key={it.id} className={"qi" + (pend ? " pend" : "") + (busy[it.id] ? " busy" : "") + (single(it.id) ? " has" : "") + (showOpt ? " open" : "")}>
+      <div key={it.id} className={"qi" + (pend ? " pend" : "") + (busy[it.id] ? " busy" : "") + ((today[it.id] || []).length ? " has" : "") + (showOpt ? " open" : "")}>
         <div className="qn" role="button" aria-expanded={showOpt} onClick={() => !editing && setEx((x) => ({ ...x, [it.id]: !x[it.id] }))}>
           {editing ? <input className="qrename" aria-label="ชื่อสินค้า" value={draft[it.id]?.nm ?? it.name}
               onClick={(e) => e.stopPropagation()} onChange={(e) => setD(it.id, "nm", e.target.value)}
@@ -375,8 +421,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
             {hasPack(it) && (f > 1 && qty > 0
               ? <> · {fmt(qty)} {it.buy_unit} = {fmt(n4(qty * f))} {it.unit}{price != null ? ` (${fmt(price / f, 2)}/${it.unit})` : ""}</>
               : <> · 1 {it.buy_unit} = {fmt(it.pack_qty)} {it.unit}</>)}</small>
-          {!editing && <span className="qmore">{showOpt ? "▴" : "⋯"}</span>}</div>
-        {showOpt && <div className="qopt">
+          {!editing && !lock && <span className="qmore">{showOpt ? "▴" : "⋯"}</span>}</div>
+        {showOpt && !lock && <div className="qopt">
         <label className={"qv" + ((editing ? it.def_tax_invoice : v.inv) ? " on" : "")}>
           <input type="checkbox" disabled={lock || (editing ? defPaid : v.paid) === IC} checked={editing ? !!it.def_tax_invoice : !!v.inv}
             onChange={(e) => (editing ? saveDef(it, "def_tax_invoice", e.target.checked) : (setD(it.id, "inv", e.target.checked), commit(it, { inv: e.target.checked })))} />VAT</label>
@@ -412,7 +458,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill }) {
               onBlur={(e) => { const x = e.target.value.trim() || null; if (x !== (it.buy_unit || null)) saveDef(it, "buy_unit", x); }} />
             ละ <input className="qpk" inputMode="decimal" aria-label="จำนวนต่อหน่วยซื้อ" placeholder="12" defaultValue={it.pack_qty ?? ""}
               onBlur={(e) => { const x = A(e.target.value) > 0 ? A(e.target.value) : null; if (x !== (it.pack_qty == null ? null : A(it.pack_qty))) saveDef(it, "pack_qty", x); }} /> {it.unit}</div> : lock ? (
-          <div className="qm muted small">มี {(today[it.id] || []).length} รายการวันนี้{(today[it.id] || []).some((p) => p.bill_id) ? " (ในบิล)" : ""} — แก้ในตารางด้านล่าง</div>) : (
+          multiLines(it)) : (
           <div className="qm">
             <input className="qx" inputMode="decimal" placeholder="—" value={v.qty}
               onChange={(e) => setD(it.id, "qty", e.target.value.replace(/[^0-9.]/g, ""))} onBlur={() => draft[it.id] && commit(it)} />
@@ -635,7 +681,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
   return (
     <>
       <BillCard data={data} reload={reload} setMsg={setMsg} startBill={startBill} activeId={f.billId} newReq={billReq} />
-      <QuickBuy data={data} reload={reload} setMsg={setMsg} openForm={openForm} newBill={() => setBillReq((n) => n + 1)} />
+      <QuickBuy data={data} reload={reload} setMsg={setMsg} openForm={openForm} newBill={() => setBillReq((n) => n + 1)} editP={edit} />
       <div ref={formRef} className="card" style={bill ? { outline: "2px solid var(--accent, #2563eb)" } : null}>
         {!(formOpen || f.id || bill) ? (
           <button className="link" style={{ padding: 0, fontWeight: 600 }} onClick={() => openForm("")}>▸ ซื้อของใหม่ / ซื้อครั้งเดียว <span className="muted small">(กรอกทีละรายการ)</span></button>
