@@ -27,7 +27,7 @@ const DRAW_TO = [...LOCS.filter(([k]) => k !== "main"), ["waste", "ของเ�
 // 30 พ.ย. 2569: ใบกำกับภาษีในนามร้าน (vat_entity) — VAT ซื้อลงร้านนั้นทันที ของเข้าคลังทุนไม่รวม VAT · 6 ธ.ค. 2569: ร้านลาบแยก VAT ซื้อแล้ว เลือกได้
 const VAT_ENTS = [["", "ร้านที่ได้ของ (เดิม)"], ["LS", "ร้านลาบ"], ["NS", "ร้านก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
 const VAT_ENT_NAME = Object.fromEntries(VAT_ENTS.filter(([k]) => k));
-const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"], ["waste", "เสีย"]];
+const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"], ["make", "ใช้ทำของ"], ["waste", "เสีย"]];
 const ENTS = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["NS", "ร้านก๋วยเตี๋ยว"]];
 const ENT_NAME = Object.fromEntries(ENTS);
 const PAY_FROM = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอน"]];
@@ -110,7 +110,7 @@ async function fetchLocStock(date) {
 }
 
 async function loadAll(date) {
-  const [items, cats, purchases, monthMoves, stock, credits, payments, bills, billLines, locStock, lastPrices, groups, stores, gbCounted] = await Promise.all([
+  const [items, cats, purchases, monthMoves, stock, credits, payments, bills, billLines, locStock, lastPrices, groups, stores, gbCounted, makes] = await Promise.all([
     fetchAll("inv_items", "*"),
     fetchAll("inv_categories", "*", (q) => q, "name"),
     fetchAll("inv_purchases", "*", (q) => q.eq("purchase_date", date)),
@@ -127,6 +127,7 @@ async function loadAll(date) {
     fetchAll("stores", "id,name", (q) => q, "name"),            // รายชื่อร้านที่ซื้อ ชุดเดียวกับหน้าร้านลาบ (27 พ.ย.)
     // ซัน/เกด ปิดยอดวันนี้แล้วหรือยัง (มียอดนับ close) — ตารางสต๊อกทุกที่ติดป้าย "ยังไม่ปิดยอด" (11 ธ.ค. 2569)
     fetchAll("inv_counts", "id,location", (q) => q.eq("count_date", date).eq("kind", "close").in("location", ["gbs", "gbk"])),
+    fetchAll("inv_makes", "*", (q) => q.eq("make_date", date), "created_at"),   // ทำของวันนี้ (16 ธ.ค. 2569)
   ]);
   const gbClosed = { gbs: gbCounted.some((c) => c.location === "gbs"), gbk: gbCounted.some((c) => c.location === "gbk") };
   const billSum = {};
@@ -139,7 +140,7 @@ async function loadAll(date) {
   const bySort = (a, c) => (a.sort_order ?? 0) - (c.sort_order ?? 0) || a.name.localeCompare(c.name, "th");
   const vendors = [...new Set([...stores.map((s) => s.name), ...items.map((i) => i.def_vendor_name), ...purchases.map((p) => p.vendor_name), ...credits.map((p) => p.vendor_name)]
     .filter((v) => v && v !== "—"))].sort((a, b) => a.localeCompare(b, "th"));
-  return { date, vendors, items, cats: cats.filter((c) => c.is_active).sort(bySort), allCats: [...cats].sort(bySort), groups: [...groups].sort(bySort), purchases, moves, monthMoves, stock, credits, payments, paidBy, bills, billSum, locStock, gbClosed,
+  return { date, vendors, items, cats: cats.filter((c) => c.is_active).sort(bySort), allCats: [...cats].sort(bySort), groups: [...groups].sort(bySort), purchases, moves, monthMoves, makes, stock, credits, payments, paidBy, bills, billSum, locStock, gbClosed,
     // ราคาครั้งก่อน = ราคาซื้อล่าสุด · ยังไม่เคยซื้อ → ราคาตั้งต้น (start_price, 30 พ.ย. 2569) แถวนี้ไม่มีวันที่
     lastBy: { ...Object.fromEntries(items.filter((i) => i.start_price != null && A(i.start_price) > 0).map((i) => [i.id, { item_id: i.id, purchase_date: null, unit_price: i.start_price, start: true }])),
       ...Object.fromEntries(lastPrices.map((x) => [x.item_id, x])) },
@@ -1643,7 +1644,7 @@ const MOVE_TO = [["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี�
 /* ── ประวัติสินค้า (8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 15:47) — ปุ่ม "ดูประวัติ" ในหน้าสต๊อก
    ทุกรายการของสินค้านี้ในเดือนที่เลือก เรียงวันที่: ซื้อ (ทุกที่ รวมซื้อให้ร้านตรง) · ย้าย · ของเสีย · ปรับยอด/นับ · ผลิต
    ยอดยกมาต้นเดือน + คงเหลือคลังกลางหลังแต่ละรายการ (คิดแบบเดียวกับ inv_main_stock) · ดึงทีละ 1,000 แถว + นับเทียบ (fetchAll) */
-const HIST_KIND = { draw: "ย้าย", return: "คืน", transfer: "ส่งต่อ", adjust: "ปรับยอด/นับ", produce: "ผลิต", waste: "ของเสีย" };
+const HIST_KIND = { draw: "ย้าย", return: "คืน", transfer: "ส่งต่อ", adjust: "ปรับยอด/นับ", produce: "ผลิต", waste: "ของเสีย", use: "ใช้ทำของ" };
 const locName = (k) => (k ? LOC_NAME[k] || (k === "s1" ? "ส.1" : k) : "");
 function ItemHistory({ item, date }) {
   const [mon, setMon] = useState(monthStart(date)), [h, setH] = useState(null), [err, setErr] = useState("");
@@ -1674,7 +1675,7 @@ function ItemHistory({ item, date }) {
   const what = (e) => {
     if (e.kind === "buy") { const p = e.p;
       return <>ซื้อ{p.vendor_name ? " จาก" + p.vendor_name : ""} · ให้{locName(p.for_loc)}<div className="small muted">{fmt(p.unit_price, 2)}/{item.unit} = {fmt(p.amount, 2)} บ.{p.note ? " · " + p.note : ""}</div></>; }
-    const x = e.m, k = HIST_KIND[x.kind] || x.kind;
+    const x = e.m, k = x.source === "make" && x.kind === "produce" ? "ทำเอง" : HIST_KIND[x.kind] || x.kind;
     const path = x.kind === "waste" ? `จาก${locName(x.from_loc)}` : x.from_loc && x.to_loc ? `${locName(x.from_loc)} → ${locName(x.to_loc)}` : x.to_loc ? `ที่${locName(x.to_loc)}` : `ที่${locName(x.from_loc)}`;
     return <>{x.kind === "waste" ? <span className="red">{k}</span> : k} {path}{x.note ? <div className="small muted">{x.note}</div> : null}</>;
   };
@@ -1701,6 +1702,136 @@ function ItemHistory({ item, date }) {
           </tbody>
         </table></div>)}
       <p className="small muted" style={{ margin: "4px 0" }}>ตัวเลขจาง = รายการที่ไม่ผ่านคลังกลาง (เช่น ซื้อให้ร้านตรง ย้ายระหว่างร้าน) ยอดคลังกลางไม่เปลี่ยน</p>
+    </div>);
+}
+
+/* ── ทำของ (16 ธ.ค. 2569 บอสหนึ่ง เลือก ข "แก้เลย") — เช่น แม่อ้อยทำโอเลี้ยง/เก๊กฮวย/กระเจี๊ยบ จากน้ำตาล เกลือ น้ำดื่มในคลังกลาง
+   ฐานข้อมูล wh_make_save: วัตถุดิบออกจากคลังกลาง (ไม่ลงบัญชี) → สินค้าที่ได้เข้าคลังกลาง ราคาทุน = มูลค่าวัตถุดิบ ÷ จำนวน
+   → เก็บไว้ที่ร้าน = ย้ายไปร้านทันที (ต้นทุนร้านตามราคาทุนของที่ทำครั้งนี้) · จำสูตร = วัตถุดิบชุดล่าสุดของสินค้านั้น */
+const MAKE_TO = [["ns", "ร้านก๋วยเตี๋ยว"], ["ls", "ร้านลาบ"], ["main", "คลังกลาง"]];
+function ItemPick({ data, value, onPick, exclude, ph }) {
+  const it = value ? data.itemById[value] : null;
+  const [q, setQ] = useState("");
+  if (it) return (
+    <span className="mkpick on"><b>{it.name}</b> <button type="button" className="link" onClick={() => { setQ(""); onPick(null); }}>เปลี่ยน</button></span>);
+  const qs = q.trim();
+  const hits = qs ? data.items.filter((i) => i.is_active !== false && i.name.includes(qs) && !(exclude || []).includes(i.id)).slice(0, 8) : [];
+  return (
+    <span className="mkpick">
+      <input placeholder={ph || "พิมพ์ชื่อสินค้า…"} value={q} onChange={(e) => setQ(e.target.value)} />
+      {hits.length > 0 && <span className="mkhits">{hits.map((i) => (
+        <button key={i.id} type="button" className="chip" onClick={() => { setQ(""); onPick(i.id); }}>{i.name}</button>))}</span>}
+      {qs && !hits.length && <span className="small muted"> ไม่พบ</span>}
+    </span>);
+}
+const emptyMake = () => ({ id: null, item: null, qty: "", to: "ns", maker: "", note: "", inputs: [{ item: null, qty: "" }] });
+function MakeCard({ data, reload, setMsg }) {
+  const [f, setF] = useState(null), [busy, setBusy] = useState(false), [err, setErr] = useState(""), [hint, setHint] = useState("");
+  const avg = (id) => A(data.stockById[id]?.avg_cost);
+  const have = (id) => A(data.stockById[id]?.qty);
+  const lines = f ? f.inputs.filter((x) => x.item && A(x.qty) > 0) : [];
+  const total = r2(lines.reduce((t, x) => t + A(x.qty) * avg(x.item), 0));
+  const per = f && A(f.qty) > 0 ? total / A(f.qty) : 0;
+  const setIn = (i, v) => setF((o) => ({ ...o, inputs: o.inputs.map((x, j) => (j === i ? { ...x, ...v } : x)) }));
+  // เลือกสินค้าที่ทำ → ใส่สูตรครั้งล่าสุด (วัตถุดิบ + ที่เก็บ + คนทำ) ให้ แก้ได้
+  const pickProduct = async (id) => {
+    setHint(""); setErr("");
+    setF((o) => ({ ...o, item: id }));
+    if (!id || f?.id) return;
+    try {
+      const last = chk(await supabase.from("inv_makes").select("id,make_date,qty,to_loc,maker").eq("item_id", id)
+        .order("make_date", { ascending: false }).order("created_at", { ascending: false }).limit(1));
+      if (!last.length) return setHint("ยังไม่เคยทำสินค้านี้ — ใส่วัตถุดิบครั้งแรก ครั้งหน้าระบบจะจำให้");
+      const L = last[0];
+      const ins = chk(await supabase.from("inv_moves").select("item_id,qty").eq("make_id", L.id).eq("kind", "use"));
+      setF((o) => (o && o.item === id ? { ...o, to: L.to_loc, maker: o.maker || L.maker || "",
+        inputs: ins.length ? [...ins.map((m) => ({ item: m.item_id, qty: String(A(m.qty)) })), { item: null, qty: "" }] : o.inputs } : o));
+      setHint(`ใส่วัตถุดิบตามครั้งล่าสุด (${dm(L.make_date)} ได้ ${fmt(L.qty)} ${data.itemById[id]?.unit || ""}) แก้จำนวนได้`);
+    } catch (e) { setErr(errText(e)); }
+  };
+  const openNew = () => { setErr(""); setHint(""); setF(f && !f.id ? null : emptyMake()); };
+  const openEdit = async (mk) => {
+    setErr(""); setHint("");
+    try {
+      const ins = chk(await supabase.from("inv_moves").select("item_id,qty").eq("make_id", mk.id).eq("kind", "use"));
+      setF({ id: mk.id, item: mk.item_id, qty: String(A(mk.qty)), to: mk.to_loc, maker: mk.maker || "", note: mk.note || "",
+        inputs: [...ins.map((m) => ({ item: m.item_id, qty: String(A(m.qty)) })), { item: null, qty: "" }] });
+    } catch (e) { setErr(errText(e)); }
+  };
+  const save = async () => {
+    setErr("");
+    if (!f.item) return setErr("เลือกสินค้าที่ทำ");
+    if (!(A(f.qty) > 0)) return setErr("ใส่จำนวนที่ทำได้");
+    if (f.inputs.some((x) => x.item && !(A(x.qty) > 0))) return setErr("ใส่จำนวนวัตถุดิบให้ครบ (หรือกด ✕ เอาแถวออก)");
+    if (!lines.length && !window.confirm("ไม่ได้ใส่วัตถุดิบ — ต้นทุนของที่ทำจะเป็น 0 บาท บันทึกเลยไหม?")) return;
+    setBusy(true);
+    try {
+      const it = data.itemById[f.item];
+      chk(await supabase.rpc("wh_make_save", { p: { id: f.id, date: data.date, item_id: f.item, qty: A(f.qty), to_loc: f.to, maker: f.maker, note: f.note,
+        inputs: lines.map((x) => ({ item_id: x.item, qty: A(x.qty) })) } }));
+      setMsg(`${f.id ? "แก้" : "บันทึก"}ทำ${it?.name} ${fmt(A(f.qty))} ${it?.unit || ""} แล้ว`);
+      setF(null); setHint(""); await reload();
+    } catch (e) { setErr(errText(e)); }
+    setBusy(false);
+  };
+  const del = async (mk) => {
+    const it = data.itemById[mk.item_id];
+    if (!window.confirm(`ลบรายการทำ${it?.name} ${fmt(mk.qty)} ${it?.unit || ""} ? (วัตถุดิบจะกลับเข้าคลังกลาง)`)) return;
+    try { chk(await supabase.rpc("wh_make_delete", { p_id: mk.id })); if (f?.id === mk.id) setF(null); setMsg("ลบแล้ว"); await reload(); }
+    catch (e) { window.alert(errText(e)); }
+  };
+  const mkCost = (mk) => { const p = data.moves.find((m) => m.make_id === mk.id && m.kind === "produce"); return p ? r2(A(p.qty) * (A(p.unit_cost) + A(p.unit_vat))) : null; };
+  const pu = f?.item ? data.itemById[f.item]?.unit || "" : "";
+  const makes = data.makes || [];
+  return (
+    <div className="card mkcard">
+      <div className="bar"><h2 style={{ margin: 0 }}>🥤 ทำของ{makes.length ? ` วันนี้ (${makes.length})` : ""}</h2>
+        <button type="button" className={f && !f.id ? "ghost" : ""} style={{ marginLeft: "auto" }} onClick={openNew}>{f && !f.id ? "ปิด" : "+ ทำของ"}</button></div>
+      {f && <div className="mkform">
+        {f.id && <p className="warn small" style={{ margin: "4px 0" }}>กำลังแก้รายการทำของวันนี้</p>}
+        <div className="mkrow"><span className="mkl">สินค้าที่ทำ</span><ItemPick data={data} value={f.item} onPick={pickProduct} exclude={f.inputs.map((x) => x.item)} ph="เช่น โอเลี้ยง" /></div>
+        <label className="mkrow"><span className="mkl">ได้</span><input className="num" inputMode="decimal" placeholder="—" value={f.qty}
+          onChange={(e) => setF({ ...f, qty: e.target.value.replace(/[^0-9.]/g, "") })} /> <span className="qu">{pu}</span></label>
+        <div className="mkrow"><span className="mkl">เก็บไว้ที่</span>{MAKE_TO.map(([k, t]) => (
+          <button key={k} type="button" className={"chip" + (f.to === k ? " on" : "")} onClick={() => setF({ ...f, to: k })}>{t}</button>))}</div>
+        <label className="mkrow"><span className="mkl">คนทำ</span><input value={f.maker} placeholder="เช่น แม่อ้อย" onChange={(e) => setF({ ...f, maker: e.target.value })} /></label>
+        {hint && <p className="small muted" style={{ margin: "2px 0" }}>{hint}</p>}
+        <div className="sthead" style={{ marginTop: 8 }}>วัตถุดิบ (ตัดจากคลังกลาง)</div>
+        {f.inputs.map((x, i) => {
+          const u = x.item ? data.itemById[x.item]?.unit || "" : "", c = x.item && A(x.qty) > 0 ? r2(A(x.qty) * avg(x.item)) : null;
+          return (
+            <div key={i} className="mkin">
+              <ItemPick data={data} value={x.item} onPick={(id) => setIn(i, { item: id })} exclude={[f.item, ...f.inputs.map((y) => y.item)]} ph="+ เพิ่มวัตถุดิบ…" />
+              {x.item && <>
+                <input className="num" inputMode="decimal" placeholder="—" value={x.qty} onChange={(e) => setIn(i, { qty: e.target.value.replace(/[^0-9.]/g, "") })} />
+                <span className="qu">{u}</span>
+                <span className="small muted">{c != null ? `≈ ${fmt(c, 2)} บ.` : ""} · มี {fmt(have(x.item))}</span>
+                {A(x.qty) > have(x.item) && <b className="red small">เกินที่มี</b>}
+                <button type="button" className="link red" onClick={() => setF((o) => ({ ...o, inputs: o.inputs.filter((_, j) => j !== i) }))}>✕</button>
+              </>}
+            </div>);
+        })}
+        {f.inputs.every((x) => x.item) && <button type="button" className="link" onClick={() => setF((o) => ({ ...o, inputs: [...o.inputs, { item: null, qty: "" }] }))}>+ เพิ่มวัตถุดิบ</button>}
+        <p style={{ margin: "8px 0 2px" }}>ต้นทุนรวม ≈ <b>{fmt(total, 2)}</b> บาท{A(f.qty) > 0 && <> · ต่อ{pu || "หน่วย"} ≈ <b>{fmt(per, 2)}</b> บาท</>}</p>
+        <p className="small muted" style={{ margin: 0 }}>ราคาวัตถุดิบ = ราคาเฉลี่ยคลังกลาง ไม่รวม VAT · {f.to === "main" ? "ของที่ทำเข้าคลังกลาง ยังไม่เป็นต้นทุนร้านไหน" : `ของที่ทำเป็นต้นทุนของ${LOC_NAME[f.to]}ทันที (เหมือนย้ายของ)`}</p>
+        <label className="mkrow"><span className="mkl">หมายเหตุ</span><input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
+        <div className="sta">
+          <button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : f.id ? "บันทึกที่แก้" : "บันทึก"}</button>
+          <button className="ghost" onClick={() => { setF(null); setErr(""); setHint(""); }}>ยกเลิก</button>
+        </div>
+      </div>}
+      {err && <p className="red">{err}</p>}
+      {makes.length > 0 && <div className="scroll"><table className="grid">
+        <thead><tr><th>ทำ</th><th>ได้</th><th>เก็บที่</th><th>ต้นทุน</th><th></th></tr></thead>
+        <tbody>{makes.map((mk) => { const it = data.itemById[mk.item_id] || {}, c = mkCost(mk);
+          return (<tr key={mk.id} style={f?.id === mk.id ? { background: "var(--warn)" } : null}>
+            <td>{it.name}{mk.maker || mk.note ? <div className="small muted">{[mk.maker && "โดย" + mk.maker, mk.note].filter(Boolean).join(" · ")}</div> : null}</td>
+            <td className="r nw">{fmt(mk.qty)} {it.unit}</td>
+            <td className="nw">{LOC_NAME[mk.to_loc] || mk.to_loc}</td>
+            <td className="r">{c != null ? fmt(c, 2) : ""}{c != null && A(mk.qty) ? <div className="small muted">{fmt(c / A(mk.qty), 2)}/{it.unit}</div> : null}</td>
+            <td className="nw"><button className="link" onClick={() => openEdit(mk)}>แก้</button><button className="link red" onClick={() => del(mk)}>ลบ</button></td>
+          </tr>); })}</tbody>
+      </table></div>}
     </div>);
 }
 
@@ -1745,7 +1876,7 @@ function StockTab({ data, reload, setMsg }) {
     try { chk(await supabase.from("inv_moves").delete().eq("id", m.id)); setMsg("ลบแล้ว"); await reload(); }
     catch (e) { window.alert(errText(e)); }
   };
-  const draws = [...data.moves].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const draws = data.moves.filter((m) => !m.make_id).sort((a, b) => a.created_at.localeCompare(b.created_at));   // ทำของ แสดงในการ์ด "ทำของ"
   // แถวที่กำลังแก้ แต่ของหมดแล้ว (ไม่อยู่ในรายการ) → แสดงไว้บนสุด
   const editOnly = op?.editId && !rows.some(({ it }) => it.id === op.id) ? data.itemById[op.id] : null;
 
@@ -1791,6 +1922,7 @@ function StockTab({ data, reload, setMsg }) {
   return (
     <>
       <div className="card"><BizChips list={BIZ_STOCK} biz={biz} setBiz={setBiz} /></div>
+      <MakeCard data={data} reload={reload} setMsg={setMsg} />
       {!biz && <LocStockTable data={data} />}
       {loc && <ShopStock data={data} loc={loc} reload={reload} />}
       <div className="card">
@@ -1840,7 +1972,7 @@ function monthFlow(data) {
   for (const m of data.monthMoves) {
     const q = A(m.qty), v = r2(q * (A(m.unit_cost) + A(m.unit_vat)));
     let col, sg;
-    if (m.from_loc === "main") { col = m.kind === "waste" ? "waste" : m.to_loc; sg = 1; }
+    if (m.from_loc === "main") { col = m.kind === "waste" ? "waste" : m.kind === "use" ? "make" : m.to_loc; sg = 1; }
     else if (m.to_loc === "main") { col = m.from_loc; sg = -1; }
     if (!col) continue;
     const x = (f[m.item_id] ||= {});
@@ -1929,7 +2061,7 @@ function downloadCsv(name, head, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 const LOC_ALL = { ...LOC_NAME, main: "คลังกลาง" };
-const KIND_NAME = { draw: "เบิก", waste: "ของเสีย", transfer: "ย้าย", return: "คืน", produce: "ผลิต", adjust: "ปรับยอดนับ", use: "ใช้", purchase: "ซื้อ" };
+const KIND_NAME = { draw: "เบิก", waste: "ของเสีย", transfer: "ย้าย", return: "คืน", produce: "ผลิต", adjust: "ปรับยอดนับ", use: "ใช้ทำของ", purchase: "ซื้อ" };
 async function exportCsv(kind, data) {
   const from = monthStart(data.date), to = monthEnd(data.date), ym = data.date.slice(0, 7);
   const it = (id) => data.itemById[id] || {};
