@@ -452,11 +452,12 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
                 {ENTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</span>
         </div></div>}
+        {/* 16 ธ.ค. 2569: ช่องโหมดแก้ค่าปกติใส่ key — เดิม React ใช้ช่องกรอกซื้อ (จำนวน/ราคา/รวม) ตัวเดิมต่อ ค่าเก่าค้างในช่อง แตะออกแล้วบันทึกทับ */}
         {editing ? <div className="qm muted small">กำลังแก้ค่าปกติ · แตะชื่อเพื่อเปลี่ยนชื่อ · หน่วยเล็ก
-            <input className="qpk" aria-label="หน่วยเล็ก" defaultValue={it.unit} onBlur={(e) => { const x = e.target.value.trim(); if (x && x !== it.unit) saveDef(it, "unit", x); }} />
-            · ซื้อเป็น <input className="qpk" aria-label="หน่วยซื้อ" placeholder="ลัง/แพ็ค" defaultValue={it.buy_unit || ""}
+            <input key={"eu-" + it.id} className="qpk" aria-label="หน่วยเล็ก" defaultValue={it.unit} onBlur={(e) => { const x = e.target.value.trim(); if (x && x !== it.unit) saveDef(it, "unit", x); }} />
+            · ซื้อเป็น <input key={"eb-" + it.id} className="qpk" aria-label="หน่วยซื้อ" placeholder="ลัง/แพ็ค" defaultValue={it.buy_unit || ""}
               onBlur={(e) => { const x = e.target.value.trim() || null; if (x !== (it.buy_unit || null)) saveDef(it, "buy_unit", x); }} />
-            ละ <input className="qpk" inputMode="decimal" aria-label="จำนวนต่อหน่วยซื้อ" placeholder="12" defaultValue={it.pack_qty ?? ""}
+            ละ <input key={"ep-" + it.id} className="qpk" inputMode="decimal" aria-label="จำนวนต่อหน่วยซื้อ" placeholder="12" defaultValue={it.pack_qty ?? ""}
               onBlur={(e) => { const x = A(e.target.value) > 0 ? A(e.target.value) : null; if (x !== (it.pack_qty == null ? null : A(it.pack_qty))) saveDef(it, "pack_qty", x); }} /> {it.unit}</div> : lock ? (
           multiLines(it)) : (
           <div className="qm">
