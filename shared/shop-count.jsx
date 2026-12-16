@@ -39,6 +39,37 @@ async function fetchRows(supabase, loc, date) {
   return out;
 }
 
+/* ดึงตารางทีละ 1,000 แถวจนหมด (mk = () => query ใหม่ทุกรอบ) */
+async function fetchAll(mk) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await mk().range(from, from + 999);
+    if (error) throw error;
+    out.push(...(data || []));
+    if ((data || []).length < 1000) break;
+  }
+  return out;
+}
+
+/* แก้ยอดนับวันนี้ → ใบ SC ของ "วันนับถัดไป" ของสินค้านั้นเปลี่ยนตาม (ยกมาเปลี่ยน)
+   คืนวันที่ล็อกแล้วที่จะเปลี่ยน [{date, names[]}] (16 ธ.ค. 2569 บอสหนึ่ง เลือก 2 "แก้เลย": เตือนก่อนบันทึก) */
+export async function lockedAffected(supabase, loc, date, items) {
+  if (!items.length) return [];
+  const ids = items.map((r) => r.item_id), nm = Object.fromEntries(items.map((r) => [r.item_id, r.name]));
+  const later = await fetchAll(() => supabase.from("shop_counts").select("item_id,count_date")
+    .eq("location", loc).gt("count_date", date).in("item_id", ids).order("count_date").order("item_id"));
+  const next = {};
+  for (const c of later) if (!next[c.item_id] || c.count_date < next[c.item_id]) next[c.item_id] = c.count_date;
+  const days = [...new Set(Object.values(next))];
+  if (!days.length) return [];
+  const ent = loc === "ns" ? "NS" : "LS";
+  const lk = await fetchAll(() => supabase.from("cash_counts").select("count_date,is_locked")
+    .eq("entity", ent).in("count_date", days).order("count_date"));
+  const locked = new Set(lk.filter((c) => c.is_locked).map((c) => c.count_date));
+  return days.filter((d) => locked.has(d)).sort()
+    .map((d) => ({ date: d, names: ids.filter((i) => next[i] === d).map((i) => nm[i]) }));
+}
+
 export default function ShopCount({ supabase, loc, date, mode = "daily", locked = false, title, onSaved, className = "card" }) {
   const [rows, setRows] = useState(null), [draft, setDraft] = useState({}), [err, setErr] = useState(""), [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false), [all, setAll] = useState(false);
@@ -63,6 +94,11 @@ export default function ShopCount({ supabase, loc, date, mode = "daily", locked 
     setBusy(true); setErr(""); setMsg("");
     try {
       const p = changed.map((r) => ({ item_id: r.item_id, qty: draft[r.item_id] === "" ? null : A(draft[r.item_id]) }));
+      const hit = await lockedAffected(supabase, loc, date, changed);
+      if (hit.length && !window.confirm("แก้ยอดนับนี้แล้ว วันที่ล็อกแล้วต่อไปนี้จะเปลี่ยนตาม (ยกมา/ใช้ไป ต้นทุน กำไร):\n\n"
+        + hit.map((h) => `• ${dShort(h.date)} — ${h.names.join(", ")}`).join("\n") + "\n\nบันทึกต่อไหม?")) {
+        setMsg("ยังไม่ได้บันทึก"); setBusy(false); return;
+      }
       const { error } = await supabase.rpc("shop_count_save", { p_loc: loc, p_date: date, p_rows: p });
       if (error) throw error;
       setMsg(`บันทึกยอดนับ ${p.length} รายการแล้ว`); await load(); onSaved && onSaved();
