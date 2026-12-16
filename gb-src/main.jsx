@@ -397,13 +397,18 @@ function MovesTab({ day, ent, reload, setMsg }) {
   const lockMsg = (names) => `${names.join(" และ ")}ปิดยอดวันนี้แล้ว — ไปที่เมนูขาย กด "ปลดล็อก" ก่อน แล้วปิดยอดใหม่หลังแก้เสร็จ`;
   const gLocked = (g) => closedLocs(g.m.from_loc, g.m.to_loc);
   // 8 ธ.ค. 2569: ไม้ปิ้งทุกตัว (หน่วย "ไม้") อยู่ในเมนูนี้เสมอ แม้ย้ายไปหมวดซื้อของ (เช่น โคขุนย่าง → หมวดค่าแคปหมู ถั่ว ขนม ของหวาน โคขุนย่าง)
-  const items = day.items.filter((i) => i.is_active && (i.unit === "ไม้" || ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category)));
+  // 16 ธ.ค. 2569 (บอสหนึ่ง "แก้เลย"): + น้ำดื่ม (ขายให้ลูกค้าที่ซัน/เกด) — ย้ายได้เฉพาะ คลังกลาง ↔ ซัน/เกด
+  const MAIN_EXTRA = ["น้ำดื่ม"];
+  const isExtra = (i) => MAIN_EXTRA.includes(i.name) && !(i.unit === "ไม้" || ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category));
+  const items = day.items.filter((i) => i.is_active && (i.unit === "ไม้" || ["ลูกชิ้นปิ้ง", "ลูกชิ้นแพ็ค", "น้ำจิ้ม"].includes(i.category) || isExtra(i)));
   const isNew = from === "new";
   useEffect(() => { if ((to === "use" && from !== "ns") || sameShop(from, to)) setTo("factory"); }, [from]);
   const s1Mode = from === "s1" || to === "s1";
   const mainMode = from === "main" || to === "main", facMode = from === "factory" || to === "factory" || isNew;
   // ส.1 = ลูกชิ้นแพ็ค/น้ำจิ้ม · คลังกลาง = ของซื้อมาเท่านั้น · โรงงาน/เข้าใหม่ = ของที่โรงงานผลิต (โคขุนย่างเบิกจากคลังกลาง)
-  const formItems = s1Mode ? items.filter((i) => i.ft_product_id) : mainMode ? items.filter((i) => !i.is_produced) : facMode ? items.filter((i) => i.is_produced) : items;
+  const extraOk = mainMode && ["gbs", "gbk"].includes(from === "main" ? to : from);   // น้ำดื่ม: คลังกลาง ↔ ซัน/เกด เท่านั้น
+  const formItems = (s1Mode ? items.filter((i) => i.ft_product_id) : mainMode ? items.filter((i) => !i.is_produced) : facMode ? items.filter((i) => i.is_produced) : items)
+    .filter((i) => !isExtra(i) || extraOk);
   const sameDay = !editG && !isNew && from !== to && day.moves.some((m) => m.from_loc === from && m.to_loc === to);
   const save = async () => {
     const lk = closedLocs(from, to, ...(editG ? [editG.m.from_loc, editG.m.to_loc] : []));
