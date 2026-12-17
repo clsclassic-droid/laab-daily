@@ -9,6 +9,8 @@ npx esbuild gb-src/main.jsx --bundle --format=iife --jsx=automatic --define:proc
   --alias:@supabase/supabase-js="$HERE/fake-supabase.js" --outfile="$OUT/gb.js" --log-level=error
 npx esbuild entry.jsx --bundle --format=iife --jsx=automatic --define:process.env.NODE_ENV='"development"' \
   --alias:@supabase/supabase-js="$HERE/fake-supabase.js" --outfile="$OUT/laab.js" --log-level=error
+npx esbuild backup-src/main.js --bundle --format=iife \
+  --alias:@supabase/supabase-js="$HERE/fake-supabase.js" --outfile="$OUT/backup.js" --log-level=error
 if [ -d /tmp/ft-work/node_modules ]; then
   cp "$ROOT/ft-build/overlay/app/wage-card.tsx" /tmp/ft-work/app/wage-card.tsx
   cp "$HERE/wage-entry.tsx" /tmp/ft-work/wage-entry.tsx

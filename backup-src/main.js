@@ -2,9 +2,9 @@
 // ดึงทีละ 1,000 แถว (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน) แล้วนับเทียบกับจำนวนแถวจริงทุกตาราง
 import { supabase } from "../supabaseClient.js";
 
-// ตารางทั้งหมดใน public + คอลัมน์ที่ใช้เรียงลำดับ (primary key)
-// ⚠️ เพิ่มตารางใหม่ (เช่น NS / GB) ต้องเพิ่มชื่อที่นี่ด้วย
-const TABLES = [
+// 17 ธ.ค. 2569: รายชื่อตารางมาจาก rpc backup_table_list() (sql 42) — ตารางใหม่ติดมาเองอัตโนมัติ
+// รายชื่อด้านล่าง = สำรองไว้ใช้เมื่อ rpc ใช้ไม่ได้เท่านั้น (ขึ้นเตือน "อาจไม่ครบ")
+const FALLBACK = [
   ["accounts", "code"], ["settings", "entity"], ["profiles", "id"], ["stores", "id"], ["items", "id"],
   ["employees", "id"], ["journal_entries", "id"], ["journal_lines", "id"],
   ["daily_sales", "id"], ["daily_purchases", "id"], ["cash_counts", "id"],
@@ -20,8 +20,33 @@ const TABLES = [
   ["inv_moves", "id"], ["inv_counts", "id"],
   ["inv_categories", "name"], ["inv_category_accounts", "category,entity"], ["inv_entity_accounts", "entity"],
   ["inv_bills", "id"], ["inv_purchases", "id"], ["inv_purchase_payments", "id"], ["inv_edit_log", "id"],
+  ["fixed_subs", "id"], ["fixed_sub_amounts", "id"], ["home_fixed", "id"], ["vat_payments", "id"],
+  ["inv_cat_groups", "id"], ["inv_ic_accounts", "entity,counterparty"], ["inv_ic_payments", "id"],
+  ["inv_makes", "id"], ["shop_counts", "id"],
 ];
 const PAGE = 1000;
+let TABLES = FALLBACK, AUTO = false;
+
+// ถามรายชื่อตารางจากฐานข้อมูล (ดึงทีละ 1,000 แถวจนหมด) · ใช้ไม่ได้ = ใช้ FALLBACK + เตือน
+async function loadTables() {
+  try {
+    const list = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase.rpc("backup_table_list").range(from, from + PAGE - 1);
+      if (error) throw error;
+      list.push(...(data || []));
+      if ((data || []).length < PAGE) break;
+    }
+    if (!list.length || list.some((t) => !t.name || !t.pk)) throw new Error("รายชื่อตารางว่าง");
+    TABLES = list.map((t) => [t.name, t.pk]); AUTO = true;
+  } catch (e) {
+    TABLES = FALLBACK; AUTO = false;
+    console.warn("backup_table_list:", e);
+  }
+  $("#mode").innerHTML = AUTO
+    ? `<span class="muted">พบ ${TABLES.length} ตารางในระบบ (หาอัตโนมัติ — ตารางใหม่ติดมาเอง)</span>`
+    : `<span class="red">⚠️ หารายชื่อตารางอัตโนมัติไม่ได้ — ใช้รายชื่อที่ฝังไว้ ${TABLES.length} ตาราง อาจไม่ครบ แจ้งคลอส</span>`;
+}
 
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => Number(n).toLocaleString("th-TH");
@@ -65,6 +90,7 @@ async function runBackup() {
   const btn = $("#go");
   btn.disabled = true;
   $("#result").innerHTML = "";
+  await loadTables();
   const state = TABLES.map(([name, pk]) => ({ name, pk, status: "", count: null, got: null, err: "" }));
   renderRows(state);
   const parts = [];
@@ -109,7 +135,7 @@ async function runBackup() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = name; a.textContent = "แตะที่นี่ถ้าไฟล์ไม่ดาวน์โหลดเอง";
-  $("#result").innerHTML = `<p class="green">✅ ครบทุกตาราง ${TABLES.length} ตาราง รวม ${fmt(total)} แถว · ขนาด ${(blob.size / 1048576).toFixed(1)} MB</p><p>ไฟล์: <b>${esc(name)}</b></p>`;
+  $("#result").innerHTML = `<p class="green">✅ ครบทุกตาราง ${TABLES.length} ตาราง${AUTO ? "" : " (รายชื่อที่ฝังไว้ — อาจไม่ครบ)"} รวม ${fmt(total)} แถว · ขนาด ${(blob.size / 1048576).toFixed(1)} MB</p><p>ไฟล์: <b>${esc(name)}</b></p>`;
   $("#result").appendChild(a);
   $("#result").insertAdjacentHTML("beforeend", `<p class="muted">บน iPad ไฟล์จะอยู่ในแอป Files → ดาวน์โหลด แนะนำให้ย้ายไปเก็บใน iCloud Drive</p>`);
   a.click();
@@ -137,6 +163,7 @@ async function init() {
   }
   $("#who").textContent = data.session.user.email || "";
   $("#go").addEventListener("click", runBackup);
+  await loadTables();
   renderRows(TABLES.map(([name]) => ({ name, status: "", count: null })));
   showNightly();
 }
