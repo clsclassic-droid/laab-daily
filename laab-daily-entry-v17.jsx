@@ -3501,6 +3501,11 @@ function LaabEntryApp({ userEmail }) {
   const flagged = catalog.filter(priceFlag).length;
   const isOpen = (c) => (open[c] === undefined ? flaggedCats.has(c) : open[c]);
   const toggle = (c) => setOpen((p) => ({ ...p, [c]: !isOpen(c) }));
+  /* 17 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": ตั้งแต่ 1 ธ.ค. ยุบ 2 การ์ด (ซื้อของ + จากคลังกลาง) เหลือการ์ดเดียว
+     บน = หมวดที่ยังกรอกที่ร้าน · ล่าง = รายการจากคลังกลาง ยุบเป็นหมวด แตะเพื่อกาง · วันก่อน 1 ธ.ค. หน้าตาเดิม */
+  const newLayout = date >= WH_ONLY_FROM;
+  const [whOpen, setWhOpen] = useState({});
+  const toggleWh = (k) => setWhOpen((p) => ({ ...p, [k]: !p[k] }));
 
   const found = q.trim() ? catalog.filter((it) => it.name.includes(q.trim())).slice(0, 8) : [];
   const goTo = (it) => { setOpen((p) => ({ ...p, [it.cat]: true })); setQ(""); setHi(it.id); };
@@ -4611,8 +4616,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 
           <div className="card">
             <p className="eyebrow">
-              <span>ซื้อของและรายจ่ายวันนี้</span>
-              <span className="plain">{active.length} รายการ</span>
+              <span>{newLayout ? "รายจ่ายวันนี้" : "ซื้อของและรายจ่ายวันนี้"}</span>
+              <span className="plain">{newLayout ? money(totalOut) : `${active.length} รายการ`}</span>
             </p>
 
             {conflicts.length > 0 && (
@@ -4627,16 +4632,16 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               <div className="alertbar red">⚠ ราคาต่างจากครั้งก่อนเกิน 10% — {flagged} รายการ</div>
             )}
 
-            <div className="toolbar">
+            {!newLayout && <div className="toolbar">
               <button className="tbtn" onClick={resetRates} disabled={closed}>คืนราคาครั้งก่อน</button>
               <button className="tbtn ghost" onClick={clearQty} disabled={closed}>ล้างจำนวน</button>
               <SearchBox inputClassName="search" placeholder="หาของ… พิมพ์ 2-3 ตัวอักษร"
                 value={q} onChange={setQ} style={{ flex: "1 1 150px" }} />
-            </div>
+            </div>}
 
-            {resetNote && <div className="alertbar info">{resetNote}</div>}
+            {!newLayout && resetNote && <div className="alertbar info">{resetNote}</div>}
 
-            {found.length > 0 && (
+            {!newLayout && found.length > 0 && (
               <div className="qbox">
                 {found.map((it) => (
                   <button className="qres" key={it.id} onClick={() => goTo(it)}>
@@ -4647,11 +4652,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               </div>
             )}
 
-            {BOXES.map((b) => (
+            {(newLayout ? [{ key: "shop", title: "กรอกที่ร้าน", hint: "ค่าแรง ข้าวพนักงาน แก๊ส น้ำมัน ฯลฯ" }] : BOXES).map((b) => (
               <div key={b.key}>
                 <div className="boxhead"><b>{b.title}</b><em>{b.hint}</em></div>
-                {catsIn(b.key).map((c) => {
-                  const cnt = catCount(c), whT = c === "wage" ? 0 : whCatTotal(c), tot = r2(catTotal(c) + whT);
+                {(newLayout ? BOXES.flatMap((x) => catsIn(x.key)).filter((c) => !isWhOnlyCat(c, date)) : catsIn(b.key)).map((c) => {
+                  const cnt = catCount(c), whT = c === "wage" || newLayout ? 0 : whCatTotal(c), tot = r2(catTotal(c) + whT);
                   const lock = isWhOnlyCat(c, date) || closed;
                   return (
                     <div className="cgroup" key={c}>
@@ -4707,7 +4712,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                             </div>
                           ) : (
                             <span className="linkrow">
-                              {whInCat(c).map((w) => (
+                              {!newLayout && whInCat(c).map((w) => (
                                 <span className="whrow" key={w.id}>
                                   <span>{w.title.replace(/^เบิกจากคลังกลาง\s*/, "")} <em>· จากคลังกลาง (แก้ที่หน้าคลังกลาง)</em></span>
                                   <span className="v">{money(w.codes[CATS[c].code])}</span>
@@ -4725,6 +4730,36 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                 })}
               </div>
             ))}
+
+            {newLayout && whToday.length > 0 && (
+              <div>
+                <div className="boxhead"><b>จากคลังกลาง</b><em>ดูอย่างเดียว · แตะเพื่อดูรายการ</em></div>
+                {whGroups(whToday).map((g) => (
+                  <div className="cgroup" key={g.key}>
+                    <button className="chead" onClick={() => toggleWh(g.key)} aria-expanded={!!whOpen[g.key]}>
+                      <span className="ch-l">
+                        <span className="chev" aria-hidden="true">{whOpen[g.key] ? "▾" : "▸"}</span>
+                        <span className="cname">{g.label}</span>
+                        <span className="cmeta">{g.rows.length} รายการ</span>
+                      </span>
+                      <span className="ctot">{money(g.sum)}</span>
+                    </button>
+                    {whOpen[g.key] && (
+                      <div className="cbody">
+                        {g.rows.map((w) => (
+                          <span className="whrow" key={w.id}>
+                            <span>{w.title}<em>{w.type === "wh_pay" || w.ic ? "" : w.cash ? " · จ่ายสด" : w.bank ? " · โอน" : " · กองกลาง/คลัง"}</em></span>
+                            <span className="v">{money(whAmt(w))}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {whCash !== 0 && <div className="cashline" style={{ fontSize: 13.5, color: "var(--soft)", marginTop: 8 }}><span>เงินสดออกจากลิ้นชัก (รวมในยอดจ่ายเงินสดแล้ว)</span><span className="v">{money(whCash)}</span></div>}
+                <p className="foot" style={{ marginTop: 8 }}>แก้/ลบที่หน้าคลังกลาง · <a href={HOME + "wh/"}>ไปหน้าคลังกลาง</a></p>
+              </div>
+            )}
 
             <div className="grand"><span>รวมจ่าย</span><span className="v">{money(totalOut)}</span></div>
           </div>
@@ -4882,7 +4917,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
             )}
           </div>
 
-          {whToday.length > 0 && (
+          {!newLayout && whToday.length > 0 && (
             <div className="card">
               <p className="eyebrow"><span>จากหน้าซื้อของ / คลังกลาง</span></p>
               {whGroups(whToday).map((g) => (
