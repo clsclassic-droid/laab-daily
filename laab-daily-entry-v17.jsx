@@ -111,7 +111,8 @@ const catsIn = (box) => Object.keys(CATS).filter((c) => CATS[c].box === box);
 const WH_ONLY_FROM = "2026-12-01";
 const WH_ONLY_BOXES = ["food", "bev", "pack"];
 /* 18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": ตั้งแต่ 1 ธ.ค. น้ำมัน/แก๊ส/เช่าอุปกรณ์/เบ็ดเตล็ด ก็ลงที่หน้ารายจ่ายคลังกลางที่เดียว (ไม่มีใครกรอกที่ร้านเลย) */
-const WH_ONLY_DAILY = ["fuel", "gas", "rentEq", "misc"];
+/* 18 ธ.ค. 2569 เย็น "แก้เลย": ค่าข้าวพนักงานก็ย้ายไปหมวดใหม่หน้ารายจ่ายคลังกลาง (wh-src/sql/44) */
+const WH_ONLY_DAILY = ["meal", "fuel", "gas", "rentEq", "misc"];
 const isWhOnlyCat = (c, d) => d >= WH_ONLY_FROM && c !== "gbk" && (WH_ONLY_BOXES.includes(CATS[c].box) || WH_ONLY_DAILY.includes(c));
 
 const ACC = {
@@ -4654,7 +4655,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               </div>
             )}
 
-            {(newLayout ? [{ key: "shop", title: "กรอกที่ร้าน", hint: IS_NS ? "ค่าแรง ข้าวพนักงาน ลูกชิ้น Grab" : "ค่าแรง ข้าวพนักงาน" }] : BOXES).map((b) => (
+            {(newLayout ? [{ key: "shop", title: "กรอกที่ร้าน", hint: IS_NS ? "ค่าแรง ลูกชิ้น Grab" : "ค่าแรง" }] : BOXES).map((b) => (
               <div key={b.key}>
                 <div className="boxhead"><b>{b.title}</b><em>{b.hint}</em></div>
                 {(newLayout ? BOXES.flatMap((x) => catsIn(x.key)).filter((c) => !isWhOnlyCat(c, date)) : catsIn(b.key)).map((c) => {
