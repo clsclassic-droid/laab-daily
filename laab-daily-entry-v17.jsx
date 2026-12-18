@@ -5050,8 +5050,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               )}
             </div>
             </fieldset>
-            {bankStart === null && <p className="foot" style={{ marginTop: 8, color: "var(--warn, #A15C00)" }}>ยังไม่มียอดตั้งต้น — วันแรกที่ใช้ ให้กรอก "ยอดธนาคารตั้งต้น" (ยอดในบัญชีก่อนเปิดร้านวันนี้) ครั้งเดียว</p>}
-            {bankGap && <p className="foot" style={{ marginTop: 8, color: "var(--warn, #A15C00)" }}>⚠ ไม่ได้จดยอดธนาคารหลังวันที่ {thDate(bankGap)} — ยอดโอนวันนี้จะรวมของวันที่ขาดไปด้วย ถ้าไม่ใช่ ให้กรอก "ยอดธนาคารตั้งต้น" ของวันนี้เอง</p>}
+            {bankStart === null && <p className="foot" style={{ marginTop: 8, color: "var(--red)" }}>ยังไม่มียอดตั้งต้น — วันแรกที่ใช้ ให้กรอก "ยอดธนาคารตั้งต้น" (ยอดในบัญชีก่อนเปิดร้านวันนี้) ครั้งเดียว</p>}
+            {bankGap && <p className="foot" style={{ marginTop: 8, color: "var(--red)" }}>⚠ ไม่ได้จดยอดธนาคารหลังวันที่ {thDate(bankGap)} — ยอดโอนวันนี้จะรวมของวันที่ขาดไปด้วย ถ้าไม่ใช่ ให้กรอก "ยอดธนาคารตั้งต้น" ของวันนี้เอง</p>}
             {bankTr !== null && (
               <div style={{ marginTop: 12 }}>
                 <div className="cashline"><span>ยอดธนาคารตอนปิดร้าน</span><span className="v">{money(A(day.bankClose))}</span></div>
