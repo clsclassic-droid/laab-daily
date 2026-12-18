@@ -178,6 +178,8 @@ const Num = ({ value, onChange, ph, w }) => (
 /* หัวข้อ/หมวด มาจากฐานข้อมูล (inv_cat_groups · inv_categories.group_id/sort_order) — บอสแก้เองที่เมนูสินค้า (19 พ.ย.) */
 const QLOC = [["main", "คลังกลาง"], ["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["home", "บ้าน"]];
 /* ปุ่มเลือกกิจการ (15 ธ.ค. 2569 บอสหนึ่ง "ข") — ใช้ร่วมหน้ารายจ่าย/สต๊อก · จำในเครื่อง (localStorage "wh-biz") */
+/* ?find=<รายการซื้อ> (19 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): มาจากปุ่ม "แก้" ในการ์ดยอดโอนหน้าร้าน → เปิดหมวด/แถวของรายการนั้น เลื่อนไปให้ แล้วไฮไลต์ */
+const FIND_ID = (() => { try { const v = new URLSearchParams(window.location.search).get("find"); return /^[0-9a-f-]{36}$/i.test(v || "") ? v : null; } catch { return null; } })();
 const BIZ_BUY = [["", "ทุกกิจการ"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"]];
 const BIZ_STOCK = [["", "ทุกกิจการ"], ["main", "คลังกลาง"], ["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"]];
 function useBiz(list) {
@@ -358,6 +360,24 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
       .map(([vn, list]) => [vn, list.sort((x, y) => (x.category || "").localeCompare(y.category || "", "th") || x.name.localeCompare(y.name, "th"))]);
   })();
 
+  const findDone = useRef(false);
+  const [flash, setFlash] = useState(null);
+  useEffect(() => {
+    if (!FIND_ID || findDone.current) return;
+    const p = data.purchases.find((x) => x.id === FIND_ID); if (!p) return;
+    const it = data.itemById[p.item_id]; if (!it) return;
+    findDone.current = true;
+    if (biz && p.for_loc !== biz) setBiz("");
+    setQ("");
+    if (byVendor) setOpen((o) => ({ ...o, ["v:" + ((val(it).vendor || "").trim() || NOVEND)]: true }));
+    else setOpen((o) => ({ ...o, [it.category || ""]: true }));
+    setEx((x) => ({ ...x, [it.id]: true }));
+    setFlash(it.id);
+    setTimeout(() => { document.getElementById("qi-" + it.id)?.scrollIntoView({ behavior: "smooth", block: "center" }); }, 120);
+    setTimeout(() => setFlash(null), 4000);
+    try { const u = new URL(window.location.href); u.searchParams.delete("find"); window.history.replaceState(window.history.state, "", u.toString()); } catch { /* ไม่เป็นไร */ }
+  }, [data]);
+
   /* กลุ่มย่อยในหมวด ตาม "คชจ.ของ" ค่าปกติ (30 พ.ย. 2569 บอสหนึ่ง "แก้เลย" 19:56) — ร้านเดียว → กลุ่มร้านนั้น · คลังกลาง = ใช้หลายร้าน
      มีกลุ่มเดียวไม่ต้องมีหัวข้อ */
   const SUB_ORDER = ["ls", "ns", "factory", "gbs", "gbk", "home", "main"];
@@ -407,7 +427,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
     const showOpt = editing || !!ex[it.id];   // ค่าปกติซ่อนไว้ — แตะชื่อเพื่อกาง
     const onSel = (k, x) => (editing ? saveDef(it, { loc: "def_for_loc", paid: "def_paid_from" }[k], x) : (setD(it.id, k, x), commit(it, { [k]: x })));
     return (
-      <div key={it.id} className={"qi" + (pend ? " pend" : "") + (busy[it.id] ? " busy" : "") + ((today[it.id] || []).length ? " has" : "") + (showOpt ? " open" : "")}>
+      <div key={it.id} id={"qi-" + it.id} style={flash === it.id ? { background: "var(--warn, #FFF3C4)", transition: "background .4s" } : undefined} className={"qi" + (pend ? " pend" : "") + (busy[it.id] ? " busy" : "") + ((today[it.id] || []).length ? " has" : "") + (showOpt ? " open" : "")}>
         <div className="qn" role="button" aria-expanded={showOpt} onClick={() => !editing && setEx((x) => ({ ...x, [it.id]: !x[it.id] }))}>
           {editing ? <input className="qrename" aria-label="ชื่อสินค้า" value={draft[it.id]?.nm ?? it.name}
               onClick={(e) => e.stopPropagation()} onChange={(e) => setD(it.id, "nm", e.target.value)}

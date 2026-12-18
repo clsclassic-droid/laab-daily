@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { supabase, ENTITY } from "./supabaseClient.js";
-import SiteNav, { initialDate } from "./shared/site-nav.jsx";
+import SiteNav, { initialDate, siteLink } from "./shared/site-nav.jsx";
 import SearchBox from "./shared/search-box.jsx";
-import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines } from "./shared/bank-calc.js";   // 19 ธ.ค. 2569
+import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "./shared/bank-calc.js";   // 19 ธ.ค. 2569
 import ShopCount from "./shared/shop-count.jsx";   // นับของเหลือที่ร้าน (15 ธ.ค. 2569)
 import { FONT } from "./shared/tokens.js";   // ชุดสีกลาง (บอสหนึ่งเลือก 1ก 13 พ.ย. 16:59)
 
@@ -1270,7 +1270,7 @@ function whSplit(entries) {
     const codes = {};   // ต้นทุนแยกตามรหัสบัญชี → ใช้โชว์ในหัวหมวดของหน้าร้าน (27 พ.ย. 2569)
     for (const l of costLines) codes[l.account_code] = r2((codes[l.account_code] || 0) + A(l.debit) - A(l.credit));
     const ic = L.some((l) => /^(114\d|210\d)-/.test(l.account_code));   // เอาของข้ามร้าน/หนี้ระหว่างร้าน (บัญชี 114x ลูกหนี้ · 210x เจ้าหนี้ — 3 ธ.ค. 2569)
-    return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, cost, grp, cash, bank, codes, itemCat: e.itemCat || null, ic };
+    return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, sid: e.source_id || null, cost, grp, cash, bank, codes, itemCat: e.itemCat || null, ic };
   });
 }
 
@@ -2809,6 +2809,7 @@ function LaabEntryApp({ userEmail }) {
   const [advBal, setAdvBal] = useState({});       // ยอดค้างเบิกจริงต่อคน (หลังหักรายวัน/ปิดเดือน) — 12 ธ.ค. 2569
   const applyAdv = (st) => { setOpenAdv(st.open); setAdvBal(st.bal); };
   const [apToday, setApToday] = useState([]);     // จ่ายชำระเจ้าหนี้ในวันที่เลือก (บันทึกจากหน้าเจ้าหนี้)
+  const [bpOpen, setBpOpen] = useState({});   // แถวโอนจ่ายที่กางดูรายการ (19 ธ.ค. 2569)
   const [whToday, setWhToday] = useState([]);     // รายการจากหน้าซื้อของ/คลังกลาง (ดูอย่างเดียว)
   const [view, setView] = useState("daily"); // "daily" | "dashboard" | "payables"
   const [showStaff, setShowStaff] = useState(false);
@@ -3607,7 +3608,7 @@ function LaabEntryApp({ userEmail }) {
      ยอดตั้งต้น = กรอกเอง (bank_open) ถ้ามี ไม่งั้น = ยอดปิดครั้งล่าสุดก่อนวันนี้ */
   const bankPaidShop = r2(active.filter((l) => payOf(l) === "transfer").reduce((s, l) => s + A(l.amt), 0));
   const whBank = r2(whToday.reduce((s, w) => s + A(w.bank), 0));
-  const bankBills = groupBankBills(whToday.map((w) => ({ title: w.title, bank: w.bank })));
+  const bankBills = groupBankBills(whToday.map((w) => ({ title: w.title, bank: w.bank, sid: w.sid, type: w.type })));
   const bAdj = bankAdj(bankBills, day.bankPays, day.bankItems);   // โอนจริง · ดอกเบี้ย · ค่าธรรมเนียม · อื่นๆ
   const apBank = r2(apToday.filter((p) => p.payment_method !== "cash").reduce((s, p) => s + A(p.amount), 0));
   const depositIn = cashOutTo === "bank" ? cashOut : 0;
@@ -5061,8 +5062,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               <div style={{ marginTop: 14 }} id="bank-pays">
                 <p className="eyebrow"><span>โอนจ่ายจากบัญชีนี้วันนี้</span><span className="plain">ได้ส่วนลด ใส่ยอดที่โอนจริง</span></p>
                 {bAdj.rows.map((b, i) => (
-                  <div className="cashline" key={b.key} style={{ alignItems: "center", gap: 10 }}>
-                    <span>{b.key}{b.n > 1 ? ` (${b.n} รายการ)` : ""}<br /><em style={{ fontStyle: "normal", color: "var(--soft)", fontSize: 13 }}>ยอดบิล {money(b.bill)}
+                  <React.Fragment key={b.key}>
+                  <div className="cashline" style={{ alignItems: "center", gap: 10 }}>
+                    <span role="button" className="bp-toggle" aria-expanded={!!bpOpen[b.key]} style={{ cursor: "pointer" }}
+                      onClick={() => setBpOpen((o) => ({ ...o, [b.key]: !o[b.key] }))}>
+                      <span style={{ color: "var(--soft)", display: "inline-block", width: 16 }}>{bpOpen[b.key] ? "▾" : "▸"}</span>{b.key}{b.n > 1 ? ` (${b.n} รายการ)` : ""}<br /><em style={{ fontStyle: "normal", color: "var(--soft)", fontSize: 13 }}>ยอดบิล {money(b.bill)}
                       {b.diff > 0 && <span style={{ color: "var(--ok)" }}> · ส่วนลด {money(b.diff)}</span>}{b.diff < 0 && <span style={{ color: "var(--red)" }}> · จ่ายเกิน {money(-b.diff)}</span>}</em></span>
                     <input className="bankpay" inputMode="decimal" placeholder={dec(b.bill)} aria-label={"โอนจริง " + b.key}
                       style={{ width: 130, minHeight: 40, fontSize: 16, textAlign: "right", borderRadius: 8, border: "1px solid var(--line, #D9D4C7)", padding: "0 8px", fontFamily: "inherit" }}
@@ -5070,6 +5074,19 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                       onFocus={() => setFocusKey("bp:" + i)} onBlur={() => setFocusKey((x) => (x === "bp:" + i ? null : x))}
                       onChange={(e) => { setBankPay(b.key, numStr(e.target.value)); dirty(); }} />
                   </div>
+                  {bpOpen[b.key] && (
+                    <div className="bp-list" style={{ margin: "-4px 0 8px 16px", padding: "4px 10px", borderLeft: "2px solid var(--line, #D9D4C7)" }}>
+                      {b.list.map((x, j) => (
+                        <div key={j} style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 40, fontSize: 15 }}>
+                          <span style={{ flex: 1 }}>{billLabel(x.title)}</span>
+                          <span style={{ fontVariantNumeric: "tabular-nums" }}>{money(x.amt)}</span>
+                          <a className="bp-edit" href={siteLink(whFindPath(x), date)} style={{ minWidth: 44, minHeight: 40, display: "inline-flex", alignItems: "center", justifyContent: "flex-end", color: "var(--ink, #1E2A24)", textDecoration: "underline" }}>แก้</a>
+                        </div>
+                      ))}
+                      <p className="foot" style={{ margin: "2px 0 4px" }}>แตะ "แก้" = เปิดหน้าคลังกลาง → รายจ่าย วันนี้ ที่รายการนั้น (ใส่ชื่อร้านที่ซื้อ / แก้ยอด ได้ที่นั่น)</p>
+                    </div>
+                  )}
+                  </React.Fragment>
                 ))}
               </div>
             )}

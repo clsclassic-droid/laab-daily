@@ -13,13 +13,20 @@ export const vendorOf = (title) => {
   return m ? m[1].trim() : "ไม่ระบุร้านค้า";
 };
 
-/* rows: [{ title, bank }] (bank = ยอดที่ออกจากบัญชีธนาคารนี้) → [{ key, n, bill }] เรียงตามชื่อ */
+/* ชื่อรายการสั้นๆ จากคำอธิบายใบ เช่น "ซื้อ เส้นบะหมี่ 35 กก. (ตลาดสด)" → "เส้นบะหมี่ 35 กก." (19 ธ.ค. 2569) */
+export const billLabel = (title) => String(title || "").replace(/\s*\([^()]+\)\s*$/, "").replace(/^ซื้อ\s+/, "").trim() || "รายการ";
+/* ลิงก์ (ไม่รวมโฟลเดอร์หลัก) ไปหน้าคลังกลาง → รายจ่าย แล้วเลื่อนไปที่รายการซื้อนั้น (?find=) — ใช้กับ siteLink(path, วันที่) */
+export const whFindPath = (r) => "wh/?tab=buy" + (r && r.sid && r.type === "wh_purchase" ? "&find=" + r.sid : "");
+
+/* rows: [{ title, bank, sid?, type? }] (bank = ยอดที่ออกจากบัญชีธนาคารนี้) → [{ key, n, bill, list }] เรียงตามชื่อ
+   list = รายการในกลุ่ม [{ title, amt, sid, type }] ไว้กางดูว่ายอดมาจากรายการไหน (19 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") */
 export function groupBankBills(rows) {
   const g = {};
   for (const r of rows || []) {
     const b = R2(N(r.bank)); if (!b) continue;
     const k = vendorOf(r.title);
-    (g[k] ||= { key: k, n: 0, bill: 0 }); g[k].n += 1; g[k].bill = R2(g[k].bill + b);
+    (g[k] ||= { key: k, n: 0, bill: 0, list: [] }); g[k].n += 1; g[k].bill = R2(g[k].bill + b);
+    g[k].list.push({ title: r.title, amt: b, sid: r.sid || null, type: r.type || null });
   }
   return Object.values(g).sort((a, b) => a.key.localeCompare(b.key, "th"));
 }

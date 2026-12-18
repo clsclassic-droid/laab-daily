@@ -2,11 +2,11 @@ import "../shared/tokens.js";
 // หน้า "ลูกชิ้นปิ้ง" (ซัน = GBS, เกด = GBK) — 5 เมนู: ย้ายของ · ขาย · รายจ่าย · สรุป · สินค้า
 // ข้อมูลอยู่ใน Supabase: inv_* (สินค้า/ย้ายของ/นับของ) · daily_sales · cash_counts · items+daily_purchases · journal_*
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
-import SiteNav, { initialDate, initialParam } from "../shared/site-nav.jsx";
+import SiteNav, { initialDate, initialParam, siteLink } from "../shared/site-nav.jsx";
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
-import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines } from "../shared/bank-calc.js";   // 19 ธ.ค. 2569
+import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "../shared/bank-calc.js";   // 19 ธ.ค. 2569
 
 const SHOPS = { GBS: { name: "ซัน", loc: "gbs", bank: true }, GBK: { name: "เกด", loc: "gbk", bank: true } }; // 18 ธ.ค. 2569: ซันมีบัญชีธนาคารแล้ว (1020-GBS)
 const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay"];
@@ -65,7 +65,7 @@ async function loadDay(date) {
       .eq("sale_date", date).eq("is_voided", false).in("ft_customers.name", Object.values(LOC_CUST)).then(chk),
     supabase.from("ft_products").select("id,legacy_key,name").then(chk),
     // รายการจากหน้าซื้อของ/คลังกลาง (ลงบัญชีที่หน้าคลังแล้ว) — ดูอย่างเดียว
-    supabase.from("journal_entries").select("id,entity,voucher_no,description,source_type,journal_lines(account_code,debit,credit)")
+    supabase.from("journal_entries").select("id,entity,voucher_no,description,source_type,source_id,journal_lines(account_code,debit,credit)")
       .in("entity", ["GBS", "GBK"]).eq("entry_date", date).in("source_type", WH_SOURCES).order("voucher_no").then(chk),
     // ใบซื้อคลังกลางที่ตั้ง "คชจ.ของ" เป็นซัน/เกด = ของเข้าสต๊อกร้านนั้นเลย (อ่านอย่างเดียว ไม่สร้างรายการย้าย ไม่นับต้นทุนซ้ำ)
     supabase.from("inv_purchases").select("item_id,qty,for_loc").eq("purchase_date", date).in("for_loc", ["gbs", "gbk"]).then(chk),
@@ -142,7 +142,7 @@ function whRows(day, ent) {
   const net = (L, f) => r2(L.filter(f).reduce((t, l) => t + A(l.debit) - A(l.credit), 0));
   return (day.wh || []).filter((e) => e.entity === ent).map((e) => {
     const L = e.journal_lines || [];
-    return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type,
+    return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, sid: e.source_id || null,
       cost: e.source_type === "wh_pay" ? 0 : net(L, (l) => /^[56]/.test(l.account_code)),
       vat: net(L, (l) => l.account_code === "1150-" + ent),
       cash: -net(L, (l) => l.account_code === "1010-" + ent), bank: -net(L, (l) => l.account_code === "1020-" + ent) };
@@ -581,6 +581,7 @@ function SellTab({ day, ent, reload, setMsg }) {
   // ยอดโอนคิดจากยอดธนาคาร (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59): ตั้งต้น · ปิดร้าน · อื่นๆ ± · หมายเหตุ · ถอนออก
   // 19 ธ.ค. 2569: pays = โอนจริงต่อร้านค้า · items = รายการธนาคารอื่นๆ (แทนช่องอื่นๆ เดิม)
   const [bk, setBk] = useState({ open: "", close: "", out: "", pays: {}, items: [] });
+  const [bpOpen, setBpOpen] = useState({});   // แถวโอนจ่ายที่กางดูรายการ (19 ธ.ค. 2569)
   const bkSaved = () => ({ open: cc && cc.bank_open != null ? String(A(cc.bank_open)) : "", close: cc && cc.bank_close != null ? String(A(cc.bank_close)) : "",
     out: cc && A(cc.bank_out) ? String(A(cc.bank_out)) : "",
     pays: Object.fromEntries(Object.entries((cc && cc.bank_pays) || {}).map(([k, v]) => [k, String(v)])),
@@ -721,9 +722,16 @@ function SellTab({ day, ent, reload, setMsg }) {
             <tr><td>ถอนเงินธนาคารออก (เข้ากองกลาง/ใช้ส่วนตัว)</td><td className="r">{closed ? fmt(bkOut) : <Num value={bk.out} onChange={(v) => setBk({ ...bk, out: v })} ph="0" />}</td></tr>
             {bkAdj.rows.length > 0 && <tr><td colSpan={2} className="b">โอนจ่ายจากบัญชีนี้วันนี้ <span className="muted small">· ได้ส่วนลด ใส่ยอดที่โอนจริง</span></td></tr>}
             {bkAdj.rows.map((b) => (
-              <tr key={"bp" + b.key} className="bankpay-row"><td>{b.key}{b.n > 1 ? ` (${b.n} รายการ)` : ""} <span className="muted small">ยอดบิล {fmt(b.bill)}</span>
+              <React.Fragment key={"bp" + b.key}>
+              <tr className="bankpay-row"><td><span role="button" className="bp-toggle" aria-expanded={!!bpOpen[b.key]} style={{ cursor: "pointer" }}
+                  onClick={() => setBpOpen((o) => ({ ...o, [b.key]: !o[b.key] }))}><span className="muted">{bpOpen[b.key] ? "▾ " : "▸ "}</span>{b.key}{b.n > 1 ? ` (${b.n} รายการ)` : ""}</span> <span className="muted small">ยอดบิล {fmt(b.bill)}</span>
                 {b.diff > 0 && <span className="green small"> · ส่วนลด {fmt(b.diff)}</span>}{b.diff < 0 && <span className="red small"> · จ่ายเกิน {fmt(-b.diff)}</span>}</td>
                 <td className="r">{closed ? fmt(b.paid) : <Num value={(bk.pays || {})[b.key] ?? ""} onChange={(v) => setBk({ ...bk, pays: { ...(bk.pays || {}), [b.key]: v } })} ph={fmt(b.bill)} />}</td></tr>
+              {bpOpen[b.key] && b.list.map((x, j) => (
+                <tr key={"bpl" + b.key + j} className="bp-list"><td style={{ paddingLeft: 24 }}>{billLabel(x.title)}{" "}
+                  <a className="bp-edit link" href={siteLink(whFindPath(x), day.date)}>แก้</a></td><td className="r">{fmt(x.amt)}</td></tr>
+              ))}
+              </React.Fragment>
             ))}
             <tr><td colSpan={2} className="b">รายการธนาคารอื่นๆ <span className="muted small">· ดอกเบี้ย · ค่าธรรมเนียม · อื่นๆ</span></td></tr>
             {(bk.items || []).map((it, i) => (
