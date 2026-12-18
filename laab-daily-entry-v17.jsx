@@ -110,7 +110,9 @@ const catsIn = (box) => Object.keys(CATS).filter((c) => CATS[c].box === box);
    (ค่าแรง/ข้าวพนักงาน/น้ำมัน/แก๊ส/เช่าอุปกรณ์/เบ็ดเตล็ด และ "ลูกชิ้น Grab จ่ายเกด" ยังกรอกได้ · วันก่อน 1 ธ.ค. ไม่เปลี่ยน) */
 const WH_ONLY_FROM = "2026-12-01";
 const WH_ONLY_BOXES = ["food", "bev", "pack"];
-const isWhOnlyCat = (c, d) => d >= WH_ONLY_FROM && WH_ONLY_BOXES.includes(CATS[c].box) && c !== "gbk";
+/* 18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": ตั้งแต่ 1 ธ.ค. น้ำมัน/แก๊ส/เช่าอุปกรณ์/เบ็ดเตล็ด ก็ลงที่หน้ารายจ่ายคลังกลางที่เดียว (ไม่มีใครกรอกที่ร้านเลย) */
+const WH_ONLY_DAILY = ["fuel", "gas", "rentEq", "misc"];
+const isWhOnlyCat = (c, d) => d >= WH_ONLY_FROM && c !== "gbk" && (WH_ONLY_BOXES.includes(CATS[c].box) || WH_ONLY_DAILY.includes(c));
 
 const ACC = {
   [`1010${SFX}`]: "เงินสดในร้าน",
@@ -4491,7 +4493,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
             <button className="navb" onClick={() => { setView("daily"); loadDay(date, catalog); }}>← กลับไปบันทึกประจำวัน</button>
           )}
           <button className={`navb${view === "dashboard" ? " active" : ""}`} onClick={() => setView("dashboard")}>แดชบอร์ด</button>
-          <button className={`navb${view === "payables" ? " active" : ""}`} onClick={() => setView("payables")}>เจ้าหนี้</button>
+          {/* 18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": เอาปุ่มเจ้าหนี้ออก — หนี้ก่อน 1 ธ.ค. จ่ายคืนแล้ว (IC-691130-PAY) · หลัง 1 ธ.ค. ใช้หน้าหนี้ระหว่างร้าน */}
           {view === "daily" && (
             <React.Fragment>
               <button className="navb" onClick={() => shiftDay(-1)} aria-label="วันก่อนหน้า">‹</button>
@@ -4652,7 +4654,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               </div>
             )}
 
-            {(newLayout ? [{ key: "shop", title: "กรอกที่ร้าน", hint: "ค่าแรง ข้าวพนักงาน แก๊ส น้ำมัน ฯลฯ" }] : BOXES).map((b) => (
+            {(newLayout ? [{ key: "shop", title: "กรอกที่ร้าน", hint: IS_NS ? "ค่าแรง ข้าวพนักงาน ลูกชิ้น Grab" : "ค่าแรง ข้าวพนักงาน" }] : BOXES).map((b) => (
               <div key={b.key}>
                 <div className="boxhead"><b>{b.title}</b><em>{b.hint}</em></div>
                 {(newLayout ? BOXES.flatMap((x) => catsIn(x.key)).filter((c) => !isWhOnlyCat(c, date)) : catsIn(b.key)).map((c) => {
