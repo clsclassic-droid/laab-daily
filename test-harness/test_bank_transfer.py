@@ -43,6 +43,21 @@ with sync_playwright() as p:
     ra = [e for e in db["journal_entries"] if e.get("description") == "บันทึกรายได้ประจำวัน"]
     rl = [l for l in db["journal_lines"] if ra and l.get("entry_id") == ra[0]["id"] and l["account_code"] == "1020-LS"]
     check("ใบรายได้ Dr 1020-LS 6800", rl and rl[0]["debit"] == 6800, rl)
+    # 19 ธ.ค.: Grab/ไทยช่วยไทยเข้าบัญชีอื่น → ไม่หักในการ์ด · ใบ H/J ลง 1021/1022 · ถอนออกจากบัญชี Grab ไม่นับในการ์ด
+    fill(pg, "#bank-close", "15000"); fill(pg, "#bank-other", ""); fill(pg, "#c-grabin", "800"); fill(pg, "#c-thaiin", "100")
+    check("Grab/ไทยช่วยไทยโอนเข้า ไม่หักยอดโอน (ยังเป็น 7,300)", "7,300" in card.locator(".cashsum").inner_text(), card.inner_text())
+    pg.locator("#bank-out-from").select_option("grab"); pg.wait_for_timeout(300)
+    check("ถอนออกจากบัญชี Grab → การ์ดไม่นับ (5,300)", "5,300" in card.locator(".cashsum").inner_text(), card.inner_text())
+    pg.wait_for_timeout(2800)
+    db = pg.evaluate("window.__db")
+    def jl(desc):
+        e = [x for x in db["journal_entries"] if desc in (x.get("description") or "")]
+        return sorted((l["account_code"], l["debit"], l["credit"]) for l in db["journal_lines"] if e and l.get("entry_id") == e[0]["id"])
+    check("ใบ Grab โอนเข้า Dr 1021-LS", jl("Grab โอนเงินเข้า") == [("1021-LS", 800, 0), ("1030-LS", 0, 800)], jl("Grab โอนเงินเข้า"))
+    check("ใบไทยช่วยไทย Dr 1022-LS", jl("ไทยช่วยไทยโอนเงินเข้า") == [("1022-LS", 100, 0), ("1031-LS", 0, 100)], jl("ไทยช่วยไทยโอนเงินเข้า"))
+    check("ใบถอนออกจากบัญชี Grab Cr 1021-LS", jl("ถอนเงินธนาคารออก") == [("1021-LS", 0, 2000), ("3020-LS", 2000, 0)], jl("ถอนเงินธนาคารออก"))
+    cc = [c for c in db["cash_counts"] if c["count_date"] == D]
+    check("บันทึก bank_out_from = grab", cc and cc[0].get("bank_out_from") == "grab", cc)
     fill(pg, "#bank-close", "7000")
     check("ติดลบ → เตือน + ช่องเงินโอนพิมพ์เองได้", "ยอดติดลบ" in card.inner_text() and pg.locator("#r-transfer").get_attribute("readonly") is None)
     real = [e for e in errs if "Warning:" not in e]; check("ไม่มี error (ร้านลาบ)", not real, real[:5]); b.close()
@@ -57,7 +72,7 @@ with sync_playwright() as p:
     pg.wait_for_selector("#bank-card", timeout=15000); pg.wait_for_timeout(600)
     check("ไม่มียอดตั้งต้น → บอกให้กรอก", "ยังไม่มียอดตั้งต้น" in pg.locator("#bank-card").inner_text())
     fill(pg, "#bank-open", "1000"); fill(pg, "#bank-close", "1250")
-    check("วันแรก ตั้งต้น 1000 ปิด 1250 → 250 (−300 จ่ายโอน = 550)", pg.locator("#r-transfer").input_value() == "550", pg.locator("#r-transfer").input_value())
+    check("วันแรก ตั้งต้น 1000 ปิด 1250 → 250 (+300 จ่ายโอน = 550)", pg.locator("#r-transfer").input_value() == "550", pg.locator("#r-transfer").input_value())
     real = [e for e in errs if "Warning:" not in e]; check("ไม่มี error (วันแรก)", not real, real[:5]); b.close()
 
     # ── ซัน ──

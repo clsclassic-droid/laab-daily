@@ -109,6 +109,11 @@ const catsIn = (box) => Object.keys(CATS).filter((c) => CATS[c].box === box);
 /* ตั้งแต่ 1 ธ.ค. 2569 ซื้อของกรอกที่หน้าคลังกลางที่เดียว → หมวดซื้อของหน้าร้านดูอย่างเดียว
    (ค่าแรง/ข้าวพนักงาน/น้ำมัน/แก๊ส/เช่าอุปกรณ์/เบ็ดเตล็ด และ "ลูกชิ้น Grab จ่ายเกด" ยังกรอกได้ · วันก่อน 1 ธ.ค. ไม่เปลี่ยน) */
 const WH_ONLY_FROM = "2026-12-01";
+/* 19 ธ.ค. 2569 (บอสหนึ่ง ก2 ข1 "แก้เลย"): ร้านลาบ/ก๋วยเตี๋ยว มี 3 บัญชีธนาคาร — ลูกค้าโอน 1020 · Grab 1021 · ไทยช่วยไทย 1022
+   Grab/ไทยช่วยไทยโอนเข้า ลงบัญชีของตัวเองตั้งแต่ 1 ธ.ค. 2569 (ก่อนหน้านั้นคง 1020) · ถอนเข้าลิ้นชัก/ถอนออก เลือกบัญชีได้ */
+const BANK_SPLIT_FROM = "2026-12-01";
+const BANK_ACCS = [["main", "บัญชีลูกค้าโอน", "1020"], ["grab", "บัญชี Grab", "1021"], ["thai", "บัญชีไทยช่วยไทย", "1022"]];
+const bankAcc = (from) => (BANK_ACCS.find((b) => b[0] === from) || BANK_ACCS[0])[2];
 const WH_ONLY_BOXES = ["food", "bev", "pack"];
 /* 18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": ตั้งแต่ 1 ธ.ค. น้ำมัน/แก๊ส/เช่าอุปกรณ์/เบ็ดเตล็ด ก็ลงที่หน้ารายจ่ายคลังกลางที่เดียว (ไม่มีใครกรอกที่ร้านเลย) */
 /* 18 ธ.ค. 2569 เย็น "แก้เลย": ค่าข้าวพนักงานก็ย้ายไปหมวดใหม่หน้ารายจ่ายคลังกลาง (wh-src/sql/44) */
@@ -194,7 +199,7 @@ const shiftMonth = (period, n) => {
 
 const TKEY = { qty: "tq", rate: "tr", amt: "ta" };
 const blankRow = (vendor) => ({ qty: "", rate: "", amt: "", tq: false, tr: false, ta: false, vendor, pay: "" });
-const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", bankOpen: "", bankClose: "", bankOther: "", bankNote: "", bankOut: "", closed: false, locked: false });
+const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", bankOpen: "", bankClose: "", bankOther: "", bankNote: "", bankOut: "", bankWdFrom: "main", bankOutFrom: "main", closed: false, locked: false });
 
 /* หัวใจของ v15 — ระบบแก้ได้เฉพาะช่องที่ตัวเองเป็นเจ้าของ (เหมือนเดิม ไม่เปลี่ยน) */
 const recalc = (r) => {
@@ -256,7 +261,7 @@ async function fetchDay(date) {
       .select("item_id,qty,unit_price,amount,qty_manual,price_manual,amount_manual,vendor_name,payment_method_override")
       .eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").select("channel,amount").eq("entity", ENTITY).eq("sale_date", date),
-    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw,bank_open,bank_close,bank_other,bank_other_note,bank_out")
+    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw,bank_open,bank_close,bank_other,bank_other_note,bank_out,bank_withdraw_from,bank_out_from")
       .eq("entity", ENTITY).eq("count_date", date).maybeSingle(),
   ]);
   if (pr.error) throw pr.error;
@@ -295,6 +300,8 @@ async function fetchDay(date) {
     bankOther: cash && A(cash.bank_other) ? String(cash.bank_other) : "",
     bankNote: (cash && cash.bank_other_note) || "",
     bankOut: cash && A(cash.bank_out) ? String(cash.bank_out) : "",
+    bankWdFrom: (cash && cash.bank_withdraw_from) || "main",   // 19 ธ.ค. 2569 DB 46: ถอนจากบัญชีไหน
+    bankOutFrom: (cash && cash.bank_out_from) || "main",
     closed: !!(cash && cash.is_closed),
     locked: !!(cash && cash.is_locked),   // 6 ธ.ค. 2569: ล็อกวัน (กรอกเงินนับจริงแล้ว)
   };
@@ -2934,6 +2941,8 @@ function LaabEntryApp({ userEmail }) {
   const setBankClose = (v) => { setDayState((d) => ({ ...d, bankClose: v })); track(saveCashDB(date, { bank_close: has(v) ? A(v) : null })); };
   const setBankOther = (v) => { setDayState((d) => ({ ...d, bankOther: v })); track(saveCashDB(date, { bank_other: has(v) ? A(v) : 0 })); };
   const setBankNote = (v) => { setDayState((d) => ({ ...d, bankNote: v })); track(saveCashDB(date, { bank_other_note: v || null })); };
+  const setBankWdFrom = (v) => { setDayState((d) => ({ ...d, bankWdFrom: v })); track(saveCashDB(date, { bank_withdraw_from: v })); };
+  const setBankOutFrom = (v) => { setDayState((d) => ({ ...d, bankOutFrom: v })); track(saveCashDB(date, { bank_out_from: v })); };
   const setBankOut = (v) => { setDayState((d) => ({ ...d, bankOut: v })); track(saveCashDB(date, { bank_out: has(v) ? A(v) : 0 })); };
 
   const setGrabPct = (v) => { setGrabPctState(v); track(setGrabPctDB(v)); };
@@ -3591,8 +3600,11 @@ function LaabEntryApp({ userEmail }) {
   const bankStart = has(day.bankOpen) ? A(day.bankOpen) : (prevBank ? prevBank.v : null);
   const bankGap = !has(day.bankOpen) && prevBank && prevBank.when < addDaysStr(date, -1) ? prevBank.when : null;
   const bankOther = r2(A(day.bankOther));
-  const bankOutflow = r2(bankWd + bankOut + bankPaidShop + whBank + apBank + advBank);
-  const bankInflow = r2(grabIn + thaiIn + depositIn + bankOther);
+  // 19 ธ.ค. 2569: การ์ดนี้คิดเฉพาะบัญชีลูกค้าโอน — Grab/ไทยช่วยไทยเข้าบัญชีอื่น ไม่หัก · ถอนจากบัญชีอื่นไม่นับ
+  const bankWdMain = day.bankWdFrom === "grab" || day.bankWdFrom === "thai" ? 0 : bankWd;
+  const bankOutMain = day.bankOutFrom === "grab" || day.bankOutFrom === "thai" ? 0 : bankOut;
+  const bankOutflow = r2(bankWdMain + bankOutMain + bankPaidShop + whBank + apBank + advBank);
+  const bankInflow = r2(depositIn + bankOther);
   const bankTr = bankStart !== null && has(day.bankClose) ? r2(A(day.bankClose) - bankStart - bankInflow + bankOutflow) : null;
   const bankAuto = bankTr !== null && bankTr >= 0;
   useEffect(() => {
@@ -3666,25 +3678,25 @@ function LaabEntryApp({ userEmail }) {
     /* Grab โอนเงินเข้าธนาคาร — ล้างลูกหนี้ Grab (ไม่ใช่รายได้ใหม่) */
     if (grabIn) {
       out.push({ no: no + "-H", title: "Grab โอนเงินเข้าธนาคาร",
-        lines: [{ code: `1020${SFX}`, dr: grabIn, cr: 0 }, { code: `1030${SFX}`, dr: 0, cr: grabIn }] });
+        lines: [{ code: `${date >= BANK_SPLIT_FROM ? "1021" : "1020"}${SFX}`, dr: grabIn, cr: 0 }, { code: `1030${SFX}`, dr: 0, cr: grabIn }] });
     }
     /* ไทยช่วยไทยโอนเงินเข้าธนาคาร — ล้างลูกหนี้ไทยช่วยไทย */
     if (thaiIn) {
       out.push({ no: no + "-J", title: "ไทยช่วยไทยโอนเงินเข้าธนาคาร",
-        lines: [{ code: `1020${SFX}`, dr: thaiIn, cr: 0 }, { code: `1031${SFX}`, dr: 0, cr: thaiIn }] });
+        lines: [{ code: `${date >= BANK_SPLIT_FROM ? "1022" : "1020"}${SFX}`, dr: thaiIn, cr: 0 }, { code: `1031${SFX}`, dr: 0, cr: thaiIn }] });
     }
     /* ถอนเงินธนาคารออก — เข้ากองกลาง/ใช้ส่วนตัว (18 ธ.ค. 2569) */
     if (bankOut) {
       out.push({ no: no + "-N", title: "ถอนเงินธนาคารออก — เข้ากองกลาง/ใช้ส่วนตัว",
-        lines: [{ code: `3020${SFX}`, dr: bankOut, cr: 0 }, { code: `1020${SFX}`, dr: 0, cr: bankOut }] });
+        lines: [{ code: `3020${SFX}`, dr: bankOut, cr: 0 }, { code: `${bankAcc(day.bankOutFrom)}${SFX}`, dr: 0, cr: bankOut }] });
     }
     /* ถอนเงินธนาคารมาใส่ลิ้นชัก */
     if (bankWd) {
       out.push({ no: no + "-I", title: "ถอนเงินธนาคารเข้าลิ้นชัก",
-        lines: [{ code: `1010${SFX}`, dr: bankWd, cr: 0 }, { code: `1020${SFX}`, dr: 0, cr: bankWd }] });
+        lines: [{ code: `1010${SFX}`, dr: bankWd, cr: 0 }, { code: `${bankAcc(day.bankWdFrom)}${SFX}`, dr: 0, cr: bankWd }] });
     }
     return out;
-  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, wageDef, wageDed, wagePaidNow, wagePayout, wageOffset, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd, bankOut]);
+  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, wageDef, wageDed, wagePaidNow, wagePayout, wageOffset, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd, bankOut, day.bankWdFrom, day.bankOutFrom]);
 
   const sumDr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.dr, 0), 0));
   const sumCr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.cr, 0), 0));
@@ -5004,7 +5016,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 
           {/* ยอดโอนวันนี้ คิดจากยอดธนาคาร (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59) — กรอกยอดธนาคารตอนปิดร้านครั้งเดียว */}
           <div className="card" id="bank-card">
-            <p className="eyebrow"><span>ยอดโอนวันนี้ — คิดจากยอดธนาคาร</span><span className="plain">ดูยอดในแอปธนาคารตอนปิดร้าน</span></p>
+            <p className="eyebrow"><span>ยอดโอนวันนี้ — คิดจากยอดธนาคาร</span><span className="plain">บัญชีที่ลูกค้าโอนจ่าย · ดูยอดในแอปธนาคารตอนปิดร้าน</span></p>
             <fieldset className="lockfs" disabled={closed}>
             <div className="cashgrid">
               {[["b:open", "bank-open", <>ยอดธนาคารตั้งต้น{!has(day.bankOpen) && prevBank && <em style={{ fontStyle: "normal", color: "var(--ok)" }}> · ยกมาจาก {thDate(prevBank.when)}</em>}</>, day.bankOpen, setBankOpen, prevBank ? dec(prevBank.v) : "วันแรกกรอกเอง"],
@@ -5020,6 +5032,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                     onChange={(e) => { set(numStr(e.target.value)); dirty(); }} />
                 </div>
               ))}
+              {bankOut !== 0 && (
+                <div className="revcell">
+                  <label htmlFor="bank-out-from">ถอนออกจากบัญชี</label>
+                  <select id="bank-out-from" value={day.bankOutFrom} onChange={(e) => { setBankOutFrom(e.target.value); dirty(); }}
+                  style={{ width: "100%", minHeight: 44, fontSize: 16, fontFamily: "inherit", borderRadius: 8, border: "1px solid var(--line, #D9D4C7)", background: "#fff", padding: "0 8px" }}>
+                  {BANK_ACCS.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}
+                </select>
+                </div>
+              )}
               {bankOther !== 0 && (
                 <div className="revcell" style={{ gridColumn: "1 / -1" }}>
                   <label htmlFor="bank-note">หมายเหตุ อื่นๆ</label>
@@ -5035,12 +5056,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               <div style={{ marginTop: 12 }}>
                 <div className="cashline"><span>ยอดธนาคารตอนปิดร้าน</span><span className="v">{money(A(day.bankClose))}</span></div>
                 <div className="cashline"><span>− ยอดตั้งต้น</span><span className="v">{money(bankStart)}</span></div>
-                {grabIn !== 0 && <div className="cashline"><span>− Grab โอนเข้า</span><span className="v">{money(grabIn)}</span></div>}
-                {thaiIn !== 0 && <div className="cashline"><span>− ไทยช่วยไทยโอนเข้า</span><span className="v">{money(thaiIn)}</span></div>}
                 {depositIn !== 0 && <div className="cashline"><span>− ฝากเงินสดเข้าบัญชี</span><span className="v">{money(depositIn)}</span></div>}
                 {bankOther !== 0 && <div className="cashline"><span>{bankOther > 0 ? "− เงินเข้าอื่นๆ" : "+ เงินออกอื่นๆ"}{day.bankNote ? ` (${day.bankNote})` : ""}</span><span className="v">{money(Math.abs(bankOther))}</span></div>}
-                {bankWd !== 0 && <div className="cashline"><span>+ ถอนเข้าลิ้นชัก</span><span className="v">{money(bankWd)}</span></div>}
-                {bankOut !== 0 && <div className="cashline"><span>+ ถอนออก (กองกลาง/ส่วนตัว)</span><span className="v">{money(bankOut)}</span></div>}
+                {bankWdMain !== 0 && <div className="cashline"><span>+ ถอนเข้าลิ้นชัก</span><span className="v">{money(bankWdMain)}</span></div>}
+                {bankOutMain !== 0 && <div className="cashline"><span>+ ถอนออก (กองกลาง/ส่วนตัว)</span><span className="v">{money(bankOutMain)}</span></div>}
                 {r2(bankPaidShop + whBank + apBank) !== 0 && <div className="cashline"><span>+ จ่ายค่าของด้วยเงินโอนจากบัญชีร้าน</span><span className="v">{money(r2(bankPaidShop + whBank + apBank))}</span></div>}
                 {advBank !== 0 && <div className="cashline"><span>+ เบิกค่าแรงโอน</span><span className="v">{money(advBank)}</span></div>}
                 <div className="cashsum"><span>ยอดโอนวันนี้</span><span className="v">{money(bankTr)}</span></div>
@@ -5049,7 +5068,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                   : <div className="cashres bad">⚠ ยอดติดลบ — ตรวจรายการเงินออก/ช่องอื่นๆ (ยังไม่เติมช่องเงินโอน)</div>}
               </div>
             )}
-            <p className="foot" style={{ marginTop: 8 }}>ไม่ได้จดยอดธนาคาร ก็พิมพ์เงินโอนเองที่การ์ด "รับเงินวันนี้" ได้เหมือนเดิม (เว้นช่องยอดปิดร้านว่างไว้) · ค่าใช้จ่ายรายเดือนที่โอนจ่ายจากบัญชีร้าน ใส่ในช่องอื่นๆ เป็นลบ</p>
+            <p className="foot" style={{ marginTop: 8 }}>ไม่ได้จดยอดธนาคาร ก็พิมพ์เงินโอนเองที่การ์ด "รับเงินวันนี้" ได้เหมือนเดิม (เว้นช่องยอดปิดร้านว่างไว้) · ค่าใช้จ่ายรายเดือนที่โอนจ่ายจากบัญชีนี้ ใส่ในช่องอื่นๆ เป็นลบ · หน้าคลังกลางจ่ายโอนถือว่าจ่ายจากบัญชีนี้ ถ้าวันไหนจ่ายจากบัญชี Grab/ไทยช่วยไทย ใส่ช่องอื่นๆ เป็นบวกเท่ายอดนั้น</p>
           </div>
 
           <div className="card">
@@ -5094,7 +5113,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
             <fieldset className="lockfs" disabled={closed}>
             <div className="cashgrid">
               <div className="revcell">
-                <label htmlFor="c-grabin">Grab โอนเข้าธนาคาร{grabDue !== null && <em style={{ fontStyle: "normal", color: "var(--soft)" }}> · ค้างรับ {money(grabDue)}</em>}</label>
+                <label htmlFor="c-grabin">Grab โอนเข้าบัญชี Grab{grabDue !== null && <em style={{ fontStyle: "normal", color: "var(--soft)" }}> · ค้างรับ {money(grabDue)}</em>}</label>
                 <input id="c-grabin" inputMode="decimal" placeholder="0"
                   value={focusKey === "c:grabin" ? day.grabIn : (day.grabIn === "" ? "" : dec(A(day.grabIn)))}
                   onFocus={() => setFocusKey("c:grabin")}
@@ -5102,7 +5121,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                   onChange={(e) => { setGrabIn(numStr(e.target.value)); dirty(); }} />
               </div>
               <div className="revcell">
-                <label htmlFor="c-thaiin">ไทยช่วยไทยโอนเข้าธนาคาร{thaiDue !== null && <em style={{ fontStyle: "normal", color: "var(--soft)" }}> · ค้างรับ {money(thaiDue)}</em>}</label>
+                <label htmlFor="c-thaiin">ไทยช่วยไทยโอนเข้าบัญชีไทยช่วยไทย{thaiDue !== null && <em style={{ fontStyle: "normal", color: "var(--soft)" }}> · ค้างรับ {money(thaiDue)}</em>}</label>
                 <input id="c-thaiin" inputMode="decimal" placeholder="0"
                   value={focusKey === "c:thaiin" ? day.thaiIn : (day.thaiIn === "" ? "" : dec(A(day.thaiIn)))}
                   onFocus={() => setFocusKey("c:thaiin")}
@@ -5117,6 +5136,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                   onBlur={() => setFocusKey((x) => (x === "c:bankwd" ? null : x))}
                   onChange={(e) => { setBankWd(numStr(e.target.value)); dirty(); }} />
               </div>
+              {bankWd !== 0 && (
+                <div className="revcell">
+                  <label htmlFor="c-bankwd-from">ถอนจากบัญชี</label>
+                  <select id="c-bankwd-from" value={day.bankWdFrom} onChange={(e) => { setBankWdFrom(e.target.value); dirty(); }}
+                  style={{ width: "100%", minHeight: 44, fontSize: 16, fontFamily: "inherit", borderRadius: 8, border: "1px solid var(--line, #D9D4C7)", background: "#fff", padding: "0 8px" }}>
+                  {BANK_ACCS.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}
+                </select>
+                </div>
+              )}
             </div>
             </fieldset>
             <div style={{ marginTop: 12 }}>
