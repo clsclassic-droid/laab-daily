@@ -1,0 +1,94 @@
+# ทดสอบ (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59): ยอดโอนคิดจากยอดธนาคาร + ถอนเงินธนาคารออก
+#  · ร้านลาบ: ยอดตั้งต้น = ยอดปิดวันก่อน · ยอดโอน = ปิด − ตั้งต้น − เงินเข้าอื่น + เงินออก (ถอนออก/จ่ายโอนคลังกลาง) · เติมช่องเงินโอน (อ่านอย่างเดียว)
+#    ถอนออก → ใบ -N Dr 3020 / Cr 1020 · ติดลบ = ไม่เติม · ขาดวันจด = เตือน · ไม่มียอดตั้งต้น = บอกให้กรอก
+#  · ซัน: มีช่องเงินโอน (เข้าบัญชีซัน) + การ์ดยอดธนาคาร · ปิดยอดแล้วบันทึกยอดธนาคาร/ยอดโอน/ใบถอนออก
+from playwright.sync_api import sync_playwright
+from common import *
+fails = []
+def check(name, ok, info=""):
+    print(("PASS " if ok else "FAIL ") + name + (" " + str(info) if not ok else ""))
+    if not ok: fails.append(name)
+D = "2026-12-18"
+def je(i, d, st, desc, lines): return {"id": i, "entity": "LS", "entry_date": d, "voucher_no": "V" + i, "description": desc, "source_type": st, "source_id": None,
+                                       "journal_lines": [{"account_code": a, "debit": dr, "credit": cr} for a, dr, cr in lines]}
+def lseed(prev):
+    return {"staff_attendance": [], "staff_wage_payments": [], "staff_advances": [], "journal_lines": [], "employees": [], "payroll_months": [],
+            "cash_counts": prev, "daily_sales": [], "daily_purchases": [], "items": [], "vendors": [], "settings": [{"entity": "LS", "grab_commission_pct": 30}],
+            "journal_entries": [je("1", D, "wh_purchase", "ซื้อ น้ำแข็ง โอนจ่าย", [("5070-LS", 300, 0), ("1020-LS", 0, 300)])]}
+def fill(pg, sel, v):
+    el = pg.locator(sel); el.click(); el.fill(v); pg.locator("body").click(position={"x": 5, "y": 5}); pg.wait_for_timeout(250)
+with sync_playwright() as p:
+    b, pg, errs = open_page(p, lseed([{"id": "c0", "entity": "LS", "count_date": "2026-12-17", "bank_close": 10000, "counted_cash": 1000}]), {},
+                            "/test-harness/laab.html?d=" + D, "/tmp/th/laab.js", "**/__laab.js*")
+    pg.wait_for_selector("#bank-card", timeout=15000); pg.wait_for_timeout(600)
+    card = pg.locator("#bank-card")
+    check("การ์ดยอดโอน + ยกมาจาก 17 ธ.ค.", "ยกมาจาก" in card.inner_text(), card.inner_text()[:200])
+    fill(pg, "#bank-close", "15000"); fill(pg, "#bank-out", "2000")
+    t = card.inner_text()
+    check("ยอดโอน = 15000−10000+2000+300 = 7,300", "7,300" in card.locator(".cashsum").inner_text(), t)
+    check("ช่องเงินโอน = 7,300 อ่านอย่างเดียว", pg.locator("#r-transfer").input_value() == "7,300" and pg.locator("#r-transfer").get_attribute("readonly") is not None,
+          pg.locator("#r-transfer").input_value())
+    db = pg.evaluate("window.__db")
+    cc = [c for c in db["cash_counts"] if c["count_date"] == D]
+    check("บันทึก bank_close 15000 · bank_out 2000", cc and cc[0].get("bank_close") == 15000 and cc[0].get("bank_out") == 2000, cc)
+    ds = [s for s in db["daily_sales"] if s["sale_date"] == D and s["channel"] == "transfer"]
+    check("daily_sales เงินโอน 7300", ds and ds[0]["amount"] == 7300, ds)
+    fill(pg, "#bank-other", "500")
+    check("อื่นๆ +500 → 6,800 + ช่องหมายเหตุโผล่", "6,800" in card.locator(".cashsum").inner_text() and pg.locator("#bank-note").count() == 1, card.inner_text())
+    pg.wait_for_timeout(2800)
+    db = pg.evaluate("window.__db")
+    nj = [e for e in db["journal_entries"] if "ถอนเงินธนาคารออก" in (e.get("description") or "")]
+    lines = [l for l in db["journal_lines"] if nj and l.get("entry_id") == nj[0]["id"]]
+    check("ใบถอนออก Dr 3020-LS 2000 / Cr 1020-LS 2000", nj and sorted((l["account_code"], l["debit"], l["credit"]) for l in lines) == [("1020-LS", 0, 2000), ("3020-LS", 2000, 0)], (nj, lines))
+    ra = [e for e in db["journal_entries"] if e.get("description") == "บันทึกรายได้ประจำวัน"]
+    rl = [l for l in db["journal_lines"] if ra and l.get("entry_id") == ra[0]["id"] and l["account_code"] == "1020-LS"]
+    check("ใบรายได้ Dr 1020-LS 6800", rl and rl[0]["debit"] == 6800, rl)
+    fill(pg, "#bank-close", "7000")
+    check("ติดลบ → เตือน + ช่องเงินโอนพิมพ์เองได้", "ยอดติดลบ" in card.inner_text() and pg.locator("#r-transfer").get_attribute("readonly") is None)
+    real = [e for e in errs if "Warning:" not in e]; check("ไม่มี error (ร้านลาบ)", not real, real[:5]); b.close()
+    # ขาดวันจด
+    b, pg, errs = open_page(p, lseed([{"id": "c0", "entity": "LS", "count_date": "2026-12-15", "bank_close": 10000}]), {},
+                            "/test-harness/laab.html?d=" + D, "/tmp/th/laab.js", "**/__laab.js*")
+    pg.wait_for_selector("#bank-card", timeout=15000); pg.wait_for_timeout(600)
+    check("ขาดวันจด → เตือน", "ไม่ได้จดยอดธนาคารหลังวันที่" in pg.locator("#bank-card").inner_text())
+    b.close()
+    # วันแรก
+    b, pg, errs = open_page(p, lseed([]), {}, "/test-harness/laab.html?d=" + D, "/tmp/th/laab.js", "**/__laab.js*")
+    pg.wait_for_selector("#bank-card", timeout=15000); pg.wait_for_timeout(600)
+    check("ไม่มียอดตั้งต้น → บอกให้กรอก", "ยังไม่มียอดตั้งต้น" in pg.locator("#bank-card").inner_text())
+    fill(pg, "#bank-open", "1000"); fill(pg, "#bank-close", "1250")
+    check("วันแรก ตั้งต้น 1000 ปิด 1250 → 250 (−300 จ่ายโอน = 550)", pg.locator("#r-transfer").input_value() == "550", pg.locator("#r-transfer").input_value())
+    real = [e for e in errs if "Warning:" not in e]; check("ไม่มี error (วันแรก)", not real, real[:5]); b.close()
+
+    # ── ซัน ──
+    def it(i, n, cat, unit, prod=False): return {"id": i, "name": n, "category": cat, "unit": unit, "is_produced": prod, "is_active": True, "tier": 1, "sort_order": 1, "ft_product_id": None, "carries_over": True}
+    gseed = {"inv_items": [it("s1", "ลูกชิ้นเนื้อปิ้ง", "ลูกชิ้นปิ้ง", "ไม้", True)],
+             "inv_sale_items": [{"id": "si1", "entity": "GBS", "item_id": "s1", "price": 10, "var_cost": 0, "is_active": True, "sort_order": 1}],
+             "inv_moves": [{"id": "m1", "move_date": D, "kind": "draw", "item_id": "s1", "qty": 100, "from_loc": "factory", "to_loc": "gbs", "created_at": D + "T01:00:00Z"}],
+             "inv_counts": [], "daily_sales": [], "cash_counts": [{"id": "g0", "entity": "GBS", "count_date": "2026-12-17", "bank_close": 1000, "is_closed": True}],
+             "items": [], "daily_purchases": [], "profiles": [], "ft_sales": [], "ft_products": [], "journal_entries": [], "journal_lines": [], "inv_purchases": [],
+             "employees": [], "staff_attendance": [], "staff_wage_payments": [], "staff_advances": []}
+    b, pg, errs = open_page(p, gseed, {}, "/gb/index.html?d=" + D + "&ent=GBS", "/tmp/th/gb.js", "**/gb/app.js*")
+    pg.wait_for_selector("text=บันทึกการย้ายของ"); pg.wait_for_timeout(300)
+    pg.get_by_role("button", name="ขาย", exact=True).first.click(); pg.wait_for_selector("#bank-card"); pg.wait_for_timeout(300)
+    card = pg.locator("#bank-card")
+    check("ซัน: มีการ์ดยอดธนาคาร + ช่องเงินโอนเข้าบัญชีซัน", "ยกมาจาก" in card.inner_text() and pg.locator("text=เงินโอน (เข้าบัญชีซัน)").count() == 1)
+    rows = card.locator("tr")
+    rows.nth(1).locator("input").fill("1500"); rows.nth(2).locator("input").fill("200"); pg.wait_for_timeout(200)
+    check("ซัน ยอดโอน = 1500−1000+200 = 700", "700" in card.locator("tr", has_text="ยอดโอนวันนี้").inner_text(), card.inner_text())
+    kv = pg.locator(".card", has_text="รับเงิน และปิดลิ้นชัก")
+    check("ซัน ขายเงินสด = 1000−700 = 300", "300" in kv.locator("tr", has_text="ขายเงินสด").inner_text(), kv.inner_text())
+    cnt = kv.locator("tr", has_text="เงินสดที่นับได้").locator("input"); cnt.fill("300"); cnt.blur(); pg.wait_for_timeout(1500)
+    db = pg.evaluate("window.__db")
+    cc = [c for c in db["cash_counts"] if c["entity"] == "GBS" and c["count_date"] == D]
+    check("ซัน ปิดยอด → บันทึก bank_close 1500 · bank_out 200", cc and cc[0].get("bank_close") == 1500 and cc[0].get("bank_out") == 200 and cc[0].get("is_closed"), cc)
+    ds = sorted((s["channel"], s["amount"]) for s in db["daily_sales"] if s["entity"] == "GBS" and s["sale_date"] == D)
+    check("ซัน daily_sales เงินสด 300 · โอน 700", ds == [("cash", 300), ("transfer", 700)], ds)
+    nj = [e for e in db["journal_entries"] if e.get("voucher_no") == "GBS-261218-N"]
+    lines = [l for l in db["journal_lines"] if nj and l.get("entry_id") == nj[0]["id"]]
+    check("ซัน ใบ N Dr 3020-GBS / Cr 1020-GBS 200", nj and sorted((l["account_code"], l["debit"], l["credit"]) for l in lines) == [("1020-GBS", 0, 200), ("3020-GBS", 200, 0)], (nj, lines))
+    aj = [e for e in db["journal_entries"] if e.get("voucher_no") == "GBS-261218-A"]
+    al = [l for l in db["journal_lines"] if aj and l.get("entry_id") == aj[0]["id"] and l["account_code"] == "1020-GBS"]
+    check("ซัน ใบขาย Dr 1020-GBS 700", al and al[0]["debit"] == 700, al)
+    real = [e for e in errs if "Warning:" not in e]; check("ไม่มี error (ซัน)", not real, real[:5]); b.close()
+print("\nสรุป:", "ผ่านทั้งหมด" if not fails else "ไม่ผ่าน: " + ", ".join(fails)); raise SystemExit(1 if fails else 0)

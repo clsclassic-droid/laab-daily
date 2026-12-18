@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
 
-const SHOPS = { GBS: { name: "ซัน", loc: "gbs", bank: false }, GBK: { name: "เกด", loc: "gbk", bank: true } };
+const SHOPS = { GBS: { name: "ซัน", loc: "gbs", bank: true }, GBK: { name: "เกด", loc: "gbk", bank: true } }; // 18 ธ.ค. 2569: ซันมีบัญชีธนาคารแล้ว (1020-GBS)
 const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay"];
 const WH_LINK = "../wh/"; // หน้าซื้อของ/คลังกลาง
 const LOC_NAME = { factory: "โรงงาน", gbs: "ซัน", gbk: "เกด", main: "คลังกลาง", ns: "ร้านก๋วยเตี๋ยว", ls: "ร้านลาบ", s1: "ส.1" };
@@ -71,6 +71,11 @@ async function loadDay(date) {
   ]);
   // ค่าแรง (6 ธ.ค. 2569): เช็คชื่อวันนี้ · จ่ายที่ฝากวันนี้ · ยอดฝากสะสมถึงวันนี้ (ดึงทีละ 1,000 แถว + นับเทียบ)
   const GB = ["GBS", "GBK"];
+  // ยอดธนาคารปิดร้านครั้งล่าสุดก่อนวันนี้ (18 ธ.ค. 2569 DB 45) — ยอดตั้งต้นของการ์ดยอดโอน
+  const prevBank = {};
+  await Promise.all(GB.map((ent) => supabase.from("cash_counts").select("bank_close,count_date").eq("entity", ent).lt("count_date", date)
+    .not("bank_close", "is", null).order("count_date", { ascending: false }).limit(1).then(chk)
+    .then((r) => { if (r && r[0]) prevBank[ent] = { v: A(r[0].bank_close), when: r[0].count_date }; })));
   const [employees, att, wpay, defAll, payAll, adv, advAll, dedAll] = await Promise.all([
     supabase.from("employees").select("id,entity,name,rate,is_active,sort_order").in("entity", GB).order("name").then(chk),
     supabase.from("staff_attendance").select("id,entity,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted,paid_by_pool").in("entity", GB).eq("work_date", date).then(chk),
@@ -127,7 +132,7 @@ async function loadDay(date) {
   const prev = {};
   for (const c of prevCounts) { const k = c.location + "|" + c.item_id; if (!(k in prev)) prev[k] = A(c.qty); }
   const who = Object.fromEntries(profiles.map((p) => [p.id, p.display_name]));
-  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })), employees, att, wpay, owed, depOwed, advOwed, adv };
+  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })), employees, att, wpay, owed, depOwed, advOwed, adv, prevBank };
 }
 
 /* ── รายการคลังกลางของร้านหนึ่ง: ต้นทุน (บัญชี 5/6) · VAT ซื้อ (1150) · เงินสดที่ออกจากลิ้นชัก (1010) · โอน (1020)
@@ -206,6 +211,10 @@ async function postDay(day, ent) {
     if (v) J.push({ no: no("E"), title: v < 0 ? "เงินสดขาด" : "เงินสดเกิน", type: "gb_cash_diff",
       lines: v < 0 ? [{ code: "6800" + sfx, dr: -v, cr: 0 }, { code: "1010" + sfx, dr: 0, cr: -v }]
         : [{ code: "1010" + sfx, dr: v, cr: 0 }, { code: "6800" + sfx, dr: 0, cr: v }] });
+    // ถอนเงินธนาคารออก เข้ากองกลาง/ใช้ส่วนตัว (18 ธ.ค. 2569)
+    const bOut = A(closed.bank_out);
+    if (bOut) J.push({ no: no("N"), title: "ถอนเงินธนาคารออก — เข้ากองกลาง/ใช้ส่วนตัว", type: "gb_bank_out",
+      lines: [{ code: "3020" + sfx, dr: bOut, cr: 0 }, { code: "1020" + sfx, dr: 0, cr: bOut }] });
     const varCost = computeSell(day, ent).varCost;
     if (varCost > 0) J.push({ no: no("D"), title: "ค่าผันแปร น้ำจิ้ม ไม้เสียบ ถุงใส่ของ (คิดจากไม้ที่ขาย)", type: "gb_variable",
       lines: [{ code: "6210" + sfx, dr: varCost, cr: 0 }, { code: "3010" + sfx, dr: 0, cr: varCost }] });
@@ -565,6 +574,10 @@ function SellTab({ day, ent, reload, setMsg }) {
   const saleRow = (ch) => day.sales.find((s) => s.entity === ent && s.channel === ch);
   const cc = day.cash.find((c) => c.entity === ent);
   const [tr, setTr] = useState(""), [open, setOpen] = useState(""), [counted, setCounted] = useState(""), [busy, setBusy] = useState(false);
+  // ยอดโอนคิดจากยอดธนาคาร (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59): ตั้งต้น · ปิดร้าน · อื่นๆ ± · หมายเหตุ · ถอนออก
+  const [bk, setBk] = useState({ open: "", close: "", other: "", note: "", out: "" });
+  const bkSaved = () => ({ open: cc && cc.bank_open != null ? String(A(cc.bank_open)) : "", close: cc && cc.bank_close != null ? String(A(cc.bank_close)) : "",
+    other: cc && A(cc.bank_other) ? String(A(cc.bank_other)) : "", note: (cc && cc.bank_other_note) || "", out: cc && A(cc.bank_out) ? String(A(cc.bank_out)) : "" });
   // 7 ธ.ค. 2569: ตัวเลขที่พิมพ์ค้าง (ยังไม่ปิดยอด) จำไว้ในเครื่องแยกตามร้าน+วัน — สลับเมนู/ร้าน/วัน/รีเฟรช ไม่หาย · ปิดยอดแล้ว = ใช้ค่าที่บันทึกจริงและล้างที่จำไว้
   const dkey = `gb-sell-draft:${ent}:${day.date}`;
   const [draftFor, setDraftFor] = useState(null); // ค่าในช่องตอนนี้เป็นของร้าน+วันไหน (กันเขียนค่าร้านเก่าทับร้านใหม่ตอนสลับ)
@@ -575,6 +588,7 @@ function SellTab({ day, ent, reload, setMsg }) {
     setTr(d && d.tr != null ? d.tr : saleRow("transfer") ? String(A(saleRow("transfer").amount)) : "");
     setOpen(d && d.open != null ? d.open : cc ? String(A(cc.opening_cash)) : "");
     setCounted(d && d.counted != null ? d.counted : cc && cc.counted_cash != null ? String(A(cc.counted_cash)) : "");
+    setBk(d && d.bk ? d.bk : bkSaved());
     if (draftFor !== dkey) { setLeft((d && d.left) || {}); setDest((d && d.dest) || {}); setDraftFor(dkey); } // โหลดใหม่หลังย้ายของ ยอดเหลือที่พิมพ์ค้างไม่หาย
   }, [day, ent]);
   useEffect(() => {
@@ -583,12 +597,21 @@ function SellTab({ day, ent, reload, setMsg }) {
       const empty = !Object.keys(left).length && !Object.keys(dest).length;
       const savedTr = saleRow("transfer") ? String(A(saleRow("transfer").amount)) : "", savedOpen = cc ? String(A(cc.opening_cash)) : "",
         savedCnt = cc && cc.counted_cash != null ? String(A(cc.counted_cash)) : "";
-      if (empty && tr === savedTr && open === savedOpen && counted === savedCnt) localStorage.removeItem(dkey);
-      else localStorage.setItem(dkey, JSON.stringify({ left, dest, tr, open, counted, at: Date.now() }));
+      if (empty && tr === savedTr && open === savedOpen && counted === savedCnt && JSON.stringify(bk) === JSON.stringify(bkSaved())) localStorage.removeItem(dkey);
+      else localStorage.setItem(dkey, JSON.stringify({ left, dest, tr, open, counted, bk, at: Date.now() }));
     } catch { /* เครื่องไม่ให้จำ ก็ทำงานต่อได้ */ }
-  }, [left, dest, tr, open, counted, draftFor, closedNow]);
+  }, [left, dest, tr, open, counted, bk, draftFor, closedNow]);
   const sell = computeSell(day, ent, left);
-  const trAmt = SHOPS[ent].bank ? A(tr) : 0;
+  // ยอดโอน = ยอดปิด − ยอดตั้งต้น − เงินเข้าอื่นๆ + เงินออก (ถอนออก · จ่ายโอนที่หน้าคลังกลาง · เบิกค่าแรงโอน)
+  const pb = (day.prevBank || {})[ent] || null;
+  const bkStart = bk.open !== "" ? A(bk.open) : pb ? pb.v : null;
+  const bkGap = bk.open === "" && pb && pb.when < addDays(day.date, -1) ? pb.when : null;
+  const bkWh = r2(whRows(day, ent).reduce((t, w) => t + w.bank, 0));
+  const bkAdv = r2((day.adv || []).filter((a) => a.entity === ent && !a.is_offset && a.payment_method === "transfer").reduce((t, a) => t + A(a.amount), 0));
+  const bkOut = A(bk.out), bkOther = A(bk.other);
+  const bankTr = bkStart !== null && bk.close !== "" ? r2(A(bk.close) - bkStart - bkOther + bkOut + bkWh + bkAdv) : null;
+  const bankAuto = SHOPS[ent].bank && bankTr !== null && bankTr >= 0;
+  const trAmt = SHOPS[ent].bank ? (bankAuto ? bankTr : A(tr)) : 0;
   const cashSales = r2(sell.total - trAmt);
   const whOut = whCash(day, ent); // จ่ายจากลิ้นชักที่หน้าซื้อของ
   const wg = wageDay(day, ent); // ค่าแรงจ่ายสด + จ่ายที่ฝาก ออกจากลิ้นชัก
@@ -616,7 +639,8 @@ function SellTab({ day, ent, reload, setMsg }) {
       const sales = [{ entity: ent, sale_date: day.date, channel: "cash", amount: cashSales }];
       if (trAmt) sales.push({ entity: ent, sale_date: day.date, channel: "transfer", amount: trAmt });
       chk(await supabase.from("daily_sales").insert(sales));
-      chk(await supabase.from("cash_counts").upsert({ entity: ent, count_date: day.date, opening_cash: A(open), counted_cash: A(counted), expected_cash: expected, variance, is_closed: true }, { onConflict: "entity,count_date" }));
+      chk(await supabase.from("cash_counts").upsert({ entity: ent, count_date: day.date, opening_cash: A(open), counted_cash: A(counted), expected_cash: expected, variance, is_closed: true,
+        bank_open: bk.open !== "" ? A(bk.open) : null, bank_close: bk.close !== "" ? A(bk.close) : null, bank_other: bkOther, bank_other_note: bk.note || null, bank_out: bkOut }, { onConflict: "entity,count_date" }));
       const fresh = await loadDay(day.date);
       await postDay(fresh, ent);
       setMsg(`ปิดยอด ${SHOPS[ent].name} แล้ว`); await reload();
@@ -677,11 +701,33 @@ function SellTab({ day, ent, reload, setMsg }) {
         {!closed && toMove.length > 0 && <button disabled={busy} onClick={moveLeft}>ย้ายของที่เหลือ ({toMove.length} รายการ)</button>}
         <p className="muted small">ขายได้ = ต้นงวด + รับเข้า − ส่งออก − เหลือ · ใส่ "เหลือ" แล้วเลือก "ส่งไป" ต่อท้ายแถว → กดปุ่มย้ายของที่เหลือ ระบบลงเมนูย้ายของให้และเปลี่ยนช่องเหลือเป็น 0 เอง · "เก็บไว้ที่ร้าน" = ไม่ย้าย ของที่เหลือยกไปเป็นต้นงวดพรุ่งนี้ · ของอย่างเดียวกันแบ่งไปสองที่ ให้ลงที่เมนูย้ายของ</p>
       </div>
+      {SHOPS[ent].bank && (
+        <div className="card" id="bank-card">
+          <h2>ยอดโอนวันนี้ — คิดจากยอดธนาคาร</h2>
+          <p className="muted small">ดูยอดในแอปธนาคาร{SHOPS[ent].name}ตอนปิดร้าน กรอกครั้งเดียว · ไม่ได้จดก็เว้นว่าง แล้วพิมพ์เงินโอนเองได้เหมือนเดิม</p>
+          <table className="grid kv"><tbody>
+            <tr><td>ยอดธนาคารตั้งต้น{bk.open === "" && pb && <span className="green small"> · ยกมาจาก {pb.when}</span>}</td><td className="r">{closed ? fmt(bkStart) : <Num value={bk.open} onChange={(v) => setBk({ ...bk, open: v })} ph={pb ? fmt(pb.v) : "วันแรกกรอกเอง"} />}</td></tr>
+            <tr><td>ยอดธนาคารตอนปิดร้าน</td><td className="r">{closed ? fmt(A(bk.close)) : <Num value={bk.close} onChange={(v) => setBk({ ...bk, close: v })} ph="0" />}</td></tr>
+            <tr><td>ถอนเงินธนาคารออก (เข้ากองกลาง/ใช้ส่วนตัว)</td><td className="r">{closed ? fmt(bkOut) : <Num value={bk.out} onChange={(v) => setBk({ ...bk, out: v })} ph="0" />}</td></tr>
+            <tr><td>อื่นๆ (เงินเข้าใส่บวก · เงินออกใส่ลบ)</td><td className="r">{closed ? fmt(bkOther) : <Num value={bk.other} onChange={(v) => setBk({ ...bk, other: v })} ph="0" />}</td></tr>
+            {(bkOther !== 0 || bk.note) && <tr><td>หมายเหตุ อื่นๆ</td><td className="r">{closed ? bk.note : <input value={bk.note} placeholder="เช่น โอนคืนลูกค้า" onChange={(e) => setBk({ ...bk, note: e.target.value })} />}</td></tr>}
+            {bankTr !== null && <>
+              {bkWh !== 0 && <tr><td>+ จ่ายค่าของด้วยเงินโอน (หน้าคลังกลาง)</td><td className="r">{fmt(bkWh)}</td></tr>}
+              {bkAdv !== 0 && <tr><td>+ เบิกค่าแรงโอน</td><td className="r">{fmt(bkAdv)}</td></tr>}
+              <tr><td className="b">ยอดโอนวันนี้ (ปิด − ตั้งต้น{bkOther ? (bkOther > 0 ? " − อื่นๆ" : " + อื่นๆ") : ""}{bkOut ? " + ถอนออก" : ""}{bkWh || bkAdv ? " + จ่ายโอน" : ""})</td><td className={"r b " + (bankTr < 0 ? "red" : "")}>{fmt(bankTr)}</td></tr>
+            </>}
+          </tbody></table>
+          {bkStart === null && <p className="red small">ยังไม่มียอดตั้งต้น — วันแรกที่ใช้ ให้กรอก "ยอดธนาคารตั้งต้น" (ยอดในบัญชีก่อนเปิดร้านวันนี้) ครั้งเดียว</p>}
+          {bkGap && <p className="red small">⚠ ไม่ได้จดยอดธนาคารหลังวันที่ {bkGap} — ยอดโอนวันนี้จะรวมของวันที่ขาดไปด้วย ถ้าไม่ใช่ ให้กรอก "ยอดธนาคารตั้งต้น" ของวันนี้เอง</p>}
+          {bankTr !== null && bankTr < 0 && <p className="red small">⚠ ยอดติดลบ — ตรวจช่องถอนออก/อื่นๆ (ยังไม่ใช้ยอดนี้ ใช้เงินโอนที่พิมพ์เอง)</p>}
+          {bankAuto && <p className="green small">✓ ใช้เป็น "เงินโอน" ในการ์ดรับเงินแล้ว</p>}
+        </div>
+      )}
       <div className="card">
         <h2>รับเงิน และปิดลิ้นชัก</h2>
         <table className="grid kv"><tbody>
           <tr><td>ยอดขายรวม</td><td className="r">{fmt(sell.total)}</td></tr>
-          {SHOPS[ent].bank && <tr><td>เงินโอน (เข้าบัญชีเกด)</td><td className="r">{closed ? fmt(trAmt) : <Num value={tr} onChange={setTr} ph="0" />}</td></tr>}
+          {SHOPS[ent].bank && <tr><td>เงินโอน (เข้าบัญชี{SHOPS[ent].name}){bankAuto && <span className="green small"> · คิดจากยอดธนาคาร</span>}</td><td className="r">{closed || bankAuto ? fmt(trAmt) : <Num value={tr} onChange={setTr} ph="0" />}</td></tr>}
           <tr><td>ขายเงินสด</td><td className="r">{fmt(cashSales)}</td></tr>
           <tr><td>เงินทอนต้นวัน</td><td className="r">{closed ? fmt(A(open)) : <Num value={open} onChange={setOpen} ph="0" />}</td></tr>
           <tr><td>จ่ายจากลิ้นชัก (เมนูรายจ่าย{wg.drawer ? " + ค่าแรง " + fmt(wg.drawer) : ""}{whOut ? " + หน้าซื้อของ " + fmt(whOut) : ""})</td><td className="r">{drawerOut ? "−" + fmt(drawerOut) : "0"}</td></tr>

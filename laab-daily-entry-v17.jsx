@@ -155,6 +155,7 @@ const numStr = (s) => {
 const THMON = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const parts = (d) => { const [y, m, dd] = String(d).split("-").map(Number); return { y: y + 543, m, d: dd }; };
 const thDate = (d) => { const p = parts(d); return `${p.d} ${THMON[p.m - 1]} ${p.y}`; };
+const addDaysStr = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);   // 18 ธ.ค. 2569
 const jeNo = (d) => { const p = parts(d); return `RJ-${String(p.y).slice(2)}${String(p.m).padStart(2, "0")}${String(p.d).padStart(2, "0")}`; };
 const todayISO = () => {
   const t = new Date();
@@ -193,7 +194,7 @@ const shiftMonth = (period, n) => {
 
 const TKEY = { qty: "tq", rate: "tr", amt: "ta" };
 const blankRow = (vendor) => ({ qty: "", rate: "", amt: "", tq: false, tr: false, ta: false, vendor, pay: "" });
-const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", closed: false, locked: false });
+const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", bankOpen: "", bankClose: "", bankOther: "", bankNote: "", bankOut: "", closed: false, locked: false });
 
 /* หัวใจของ v15 — ระบบแก้ได้เฉพาะช่องที่ตัวเองเป็นเจ้าของ (เหมือนเดิม ไม่เปลี่ยน) */
 const recalc = (r) => {
@@ -255,7 +256,7 @@ async function fetchDay(date) {
       .select("item_id,qty,unit_price,amount,qty_manual,price_manual,amount_manual,vendor_name,payment_method_override")
       .eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").select("channel,amount").eq("entity", ENTITY).eq("sale_date", date),
-    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw")
+    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw,bank_open,bank_close,bank_other,bank_other_note,bank_out")
       .eq("entity", ENTITY).eq("count_date", date).maybeSingle(),
   ]);
   if (pr.error) throw pr.error;
@@ -288,6 +289,12 @@ async function fetchDay(date) {
     grabIn: cash && A(cash.grab_in) ? String(cash.grab_in) : "",
     thaiIn: cash && A(cash.thai_in) ? String(cash.thai_in) : "",
     bankWd: cash && A(cash.bank_withdraw) ? String(cash.bank_withdraw) : "",
+    /* ยอดโอนคิดจากยอดธนาคาร (18 ธ.ค. 2569 DB 45) */
+    bankOpen: cash && cash.bank_open != null ? String(cash.bank_open) : "",
+    bankClose: cash && cash.bank_close != null ? String(cash.bank_close) : "",
+    bankOther: cash && A(cash.bank_other) ? String(cash.bank_other) : "",
+    bankNote: (cash && cash.bank_other_note) || "",
+    bankOut: cash && A(cash.bank_out) ? String(cash.bank_out) : "",
     closed: !!(cash && cash.is_closed),
     locked: !!(cash && cash.is_locked),   // 6 ธ.ค. 2569: ล็อกวัน (กรอกเงินนับจริงแล้ว)
   };
@@ -333,6 +340,15 @@ async function fetchPrevCash(date) {
     .order("count_date", { ascending: false }).limit(1).maybeSingle();
   if (error) throw error;
   return data ? { v: String(data.counted_cash), when: data.count_date } : null;
+}
+
+/* ยอดธนาคารตอนปิดร้านครั้งล่าสุดก่อนวันนี้ (18 ธ.ค. 2569) — ใช้เป็นยอดตั้งต้นของวันนี้ */
+async function fetchPrevBank(date) {
+  const { data, error } = await supabase.from("cash_counts").select("bank_close,count_date")
+    .eq("entity", ENTITY).lt("count_date", date).not("bank_close", "is", null)
+    .order("count_date", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw error;
+  return data ? { v: A(data.bank_close), when: data.count_date } : null;
 }
 
 async function fetchSavedDatesSummary() {
@@ -2767,6 +2783,7 @@ function LaabEntryApp({ userEmail }) {
   const [day, setDayState] = useState(freshDay());
   const [prevOf, setPrevOf] = useState({});
   const [prevCash, setPrevCash] = useState(null);
+  const [prevBank, setPrevBank] = useState(null);   // ยอดธนาคารปิดร้านครั้งล่าสุดก่อนวันนี้ (18 ธ.ค. 2569)
 
   /* ── พนักงาน · ค่าแรง · เงินเบิกล่วงหน้า ── */
   const [employees, setEmployeesState] = useState([]);
@@ -2838,10 +2855,10 @@ function LaabEntryApp({ userEmail }) {
   const loadDay = useCallback(async (d, cat) => {
     setDayLoading(true);
     try {
-      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo, add, wc] = await Promise.all([
+      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo, add, wc, pb] = await Promise.all([
         fetchDay(d), fetchPrevOf(d, cat), fetchPrevCash(d), fetchAttendance(d), fetchAdvancesOnDate(d),
         fetchApPaymentsOnDate(d), fetchWhOnDate(d), fetchDayPosted(d), fetchAttDeferred(d), fetchWagePayOnDate(d), fetchWageOwed(d), fetchAttDed(d),
-        fetchWageCardDay(d),
+        fetchWageCardDay(d), fetchPrevBank(d),
       ]);
       setAttDed(add); setAttDef(adf); setWpayToday(wpt); setWageOwed(wo); setPayAmt({}); setWcd(wc);
       /* ลงบัญชีอัตโนมัติ: เริ่มนับใหม่ทุกครั้งที่โหลดวัน — ยังไม่แตะ = ไม่เขียนทับใบเดิม (กันวันข้อมูลนำเข้าเก่าโดนเขียนทับ) */
@@ -2850,7 +2867,7 @@ function LaabEntryApp({ userEmail }) {
          (วันก่อนหน้านั้นเป็นข้อมูลนำเข้าเก่า ไม่เทียบ — ไม่แตะ = ไม่เขียนทับ เหมือนเดิม) */
       dbSigRef.current = d >= UNCLOSED_FROM ? posted.sig : null;
       setLoadedDate(d); setPostState({ st: posted.posted ? "ok" : "idle", at: null, err: "" });
-      setDayState(dd); setPrevOf(po); setPrevCash(pc); setAttState(at); setAdvToday(ad); setApToday(ap); setWhToday(whSplit(wh));
+      setDayState(dd); setPrevOf(po); setPrevCash(pc); setPrevBank(pb); setAttState(at); setAdvToday(ad); setApToday(ap); setWhToday(whSplit(wh));
       setRemoteChanged(false);
     } catch (e) {
       setSaveError("โหลดข้อมูลวันที่ " + d + " ไม่สำเร็จ: " + String((e && e.message) || e));
@@ -2912,6 +2929,12 @@ function LaabEntryApp({ userEmail }) {
   const setGrabIn = (v) => { setDayState((d) => ({ ...d, grabIn: v })); track(saveCashDB(date, { grab_in: has(v) ? A(v) : 0 })); };
   const setThaiIn = (v) => { setDayState((d) => ({ ...d, thaiIn: v })); track(saveCashDB(date, { thai_in: has(v) ? A(v) : 0 })); };
   const setBankWd = (v) => { setDayState((d) => ({ ...d, bankWd: v })); track(saveCashDB(date, { bank_withdraw: has(v) ? A(v) : 0 })); };
+  /* ยอดโอนคิดจากยอดธนาคาร + ถอนเงินธนาคารออก (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59 · DB 45) */
+  const setBankOpen = (v) => { setDayState((d) => ({ ...d, bankOpen: v })); track(saveCashDB(date, { bank_open: has(v) ? A(v) : null })); };
+  const setBankClose = (v) => { setDayState((d) => ({ ...d, bankClose: v })); track(saveCashDB(date, { bank_close: has(v) ? A(v) : null })); };
+  const setBankOther = (v) => { setDayState((d) => ({ ...d, bankOther: v })); track(saveCashDB(date, { bank_other: has(v) ? A(v) : 0 })); };
+  const setBankNote = (v) => { setDayState((d) => ({ ...d, bankNote: v })); track(saveCashDB(date, { bank_other_note: v || null })); };
+  const setBankOut = (v) => { setDayState((d) => ({ ...d, bankOut: v })); track(saveCashDB(date, { bank_out: has(v) ? A(v) : 0 })); };
 
   const setGrabPct = (v) => { setGrabPctState(v); track(setGrabPctDB(v)); };
 
@@ -3177,6 +3200,7 @@ function LaabEntryApp({ userEmail }) {
   const grabIn = r2(A(day.grabIn));   // Grab โอนเข้าธนาคารวันนี้ (ล้างลูกหนี้ Grab)
   const thaiIn = r2(A(day.thaiIn));   // ไทยช่วยไทยโอนเข้าธนาคารวันนี้ (ล้างลูกหนี้ไทยช่วยไทย)
   const bankWd = r2(A(day.bankWd));   // ถอนเงินธนาคารเข้าลิ้นชักวันนี้
+  const bankOut = r2(A(day.bankOut)); // ถอนเงินธนาคารออก เข้ากองกลาง/ใช้ส่วนตัว (18 ธ.ค. 2569)
   /* ลูกหนี้ Grab คงค้าง ณ ต้นวัน (จากบัญชี) — โชว์ช่วยกรอก */
   const [grabDue, setGrabDue] = useState(null);
   const [thaiDue, setThaiDue] = useState(null);
@@ -3557,6 +3581,29 @@ function LaabEntryApp({ userEmail }) {
   const cashShould = r2(A(cashOpen) + A(rev.cash) + bankWd - cashPaid - cashOut);
   const cashDiff = has(cashCount) ? r2(A(cashCount) - cashShould) : null;
 
+  /* ── ยอดโอนวันนี้ คิดจากยอดธนาคาร (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59) ──
+     ยอดโอน = ยอดปิด − ยอดตั้งต้น − เงินเข้าที่ไม่ใช่ยอดขาย (Grab/ไทยช่วยไทย/ฝากเงินสด/อื่นๆ+) + เงินออก (ถอน/จ่ายโอน/อื่นๆ−)
+     ยอดตั้งต้น = กรอกเอง (bank_open) ถ้ามี ไม่งั้น = ยอดปิดครั้งล่าสุดก่อนวันนี้ */
+  const bankPaidShop = r2(active.filter((l) => payOf(l) === "transfer").reduce((s, l) => s + A(l.amt), 0));
+  const whBank = r2(whToday.reduce((s, w) => s + A(w.bank), 0));
+  const apBank = r2(apToday.filter((p) => p.payment_method !== "cash").reduce((s, p) => s + A(p.amount), 0));
+  const depositIn = cashOutTo === "bank" ? cashOut : 0;
+  const bankStart = has(day.bankOpen) ? A(day.bankOpen) : (prevBank ? prevBank.v : null);
+  const bankGap = !has(day.bankOpen) && prevBank && prevBank.when < addDaysStr(date, -1) ? prevBank.when : null;
+  const bankOther = r2(A(day.bankOther));
+  const bankOutflow = r2(bankWd + bankOut + bankPaidShop + whBank + apBank + advBank);
+  const bankInflow = r2(grabIn + thaiIn + depositIn + bankOther);
+  const bankTr = bankStart !== null && has(day.bankClose) ? r2(A(day.bankClose) - bankStart - bankInflow + bankOutflow) : null;
+  const bankAuto = bankTr !== null && bankTr >= 0;
+  useEffect(() => {
+    if (!bankAuto || closed || dayLoading || loadedDate !== date) return;
+    const v = bankTr ? String(bankTr) : "";
+    if (A(rev.transfer) === A(v)) return;
+    touchedRef.current = true;
+    setRev((p) => ({ ...p, transfer: v }));
+    track(saveRevDB(date, "transfer", v, grabPct));
+  }, [bankAuto, bankTr, closed, dayLoading, loadedDate, date]); // eslint-disable-line
+
   /* ── สมุดรายวัน (สูตรเดิมทุกจุด) ── */
   const journals = useMemo(() => {
     const no = jeNo(date), out = [];
@@ -3626,13 +3673,18 @@ function LaabEntryApp({ userEmail }) {
       out.push({ no: no + "-J", title: "ไทยช่วยไทยโอนเงินเข้าธนาคาร",
         lines: [{ code: `1020${SFX}`, dr: thaiIn, cr: 0 }, { code: `1031${SFX}`, dr: 0, cr: thaiIn }] });
     }
+    /* ถอนเงินธนาคารออก — เข้ากองกลาง/ใช้ส่วนตัว (18 ธ.ค. 2569) */
+    if (bankOut) {
+      out.push({ no: no + "-N", title: "ถอนเงินธนาคารออก — เข้ากองกลาง/ใช้ส่วนตัว",
+        lines: [{ code: `3020${SFX}`, dr: bankOut, cr: 0 }, { code: `1020${SFX}`, dr: 0, cr: bankOut }] });
+    }
     /* ถอนเงินธนาคารมาใส่ลิ้นชัก */
     if (bankWd) {
       out.push({ no: no + "-I", title: "ถอนเงินธนาคารเข้าลิ้นชัก",
         lines: [{ code: `1010${SFX}`, dr: bankWd, cr: 0 }, { code: `1020${SFX}`, dr: 0, cr: bankWd }] });
     }
     return out;
-  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, wageDef, wageDed, wagePaidNow, wagePayout, wageOffset, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd]);
+  }, [active, day.rows, rev, grabPct, date, vendors, wageToday, wageDef, wageDed, wagePaidNow, wagePayout, wageOffset, advTotal, advCash, advBank, cashOut, cashOutTo, grabIn, thaiIn, bankWd, bankOut]);
 
   const sumDr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.dr, 0), 0));
   const sumCr = r2(journals.reduce((s, j) => s + j.lines.reduce((a, l) => a + l.cr, 0), 0));
@@ -3690,6 +3742,7 @@ function LaabEntryApp({ userEmail }) {
     L.push(`เงินสดยกมา\t${r2(A(cashOpen))}`);
     L.push(`ขายเงินสด\t${r2(A(rev.cash))}`);
     if (bankWd) L.push(`ถอนจากธนาคาร\t${bankWd}`);
+    if (bankOut) L.push(`ถอนเงินธนาคารออก (เข้ากองกลาง/ใช้ส่วนตัว)\t${bankOut}`);
     L.push(`จ่ายเงินสด\t${cashPaid}`);
     if (grabIn) L.push(`Grab โอนเข้าธนาคาร\t${grabIn}`);
     if (thaiIn) L.push(`ไทยช่วยไทยโอนเข้าธนาคาร\t${thaiIn}`);
@@ -3707,7 +3760,7 @@ function LaabEntryApp({ userEmail }) {
     });
     L.push(T(["", "", "รวมทั้งสิ้น", String(sumDr), String(sumCr)]));
     return L.join("\n");
-  }, [date, rev, grabPct, active, day.rows, journals, cashOpen, cashCount, cashOut, cashOutTo, grabIn, thaiIn, bankWd, vendors, att, attDef, wpayToday, employees, advToday, empById, apToday, whToday]);
+  }, [date, rev, grabPct, active, day.rows, journals, cashOpen, cashCount, cashOut, cashOutTo, grabIn, thaiIn, bankWd, bankOut, vendors, att, attDef, wpayToday, employees, advToday, empById, apToday, whToday]);
 
   const doCopy = async () => {
     try {
@@ -4597,10 +4650,13 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                 <div className="revcell" key={k}>
                   <label htmlFor={`r-${k}`}>{l}</label>
                   <input id={`r-${k}`} inputMode="decimal" placeholder="0"
+                    readOnly={k === "transfer" && bankAuto} title={k === "transfer" && bankAuto ? "คิดจากยอดธนาคาร (การ์ดยอดโอนวันนี้)" : undefined}
+                    style={k === "transfer" && bankAuto ? { background: "#F3F0E6" } : undefined}
                     value={focusKey === "rev:" + k ? rev[k] : (rev[k] === "" ? "" : dec(A(rev[k])))}
                     onFocus={() => setFocusKey("rev:" + k)}
                     onBlur={() => setFocusKey((x) => (x === "rev:" + k ? null : x))}
                     onChange={(e) => { const v = numStr(e.target.value); setRev((p) => ({ ...p, [k]: v })); dirty(); track(saveRevDB(date, k, v, grabPct)); }} />
+                  {k === "transfer" && bankAuto && <div className="grabline"><span style={{ color: "var(--ok)" }}>คิดจากยอดธนาคาร</span></div>}
                   {k === "grab" && (
                     <div className="grabline">
                       <span>หัก</span>
@@ -4945,6 +5001,56 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
           {/* นับของเหลือ (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — ของที่ตั้ง "นับทุกวัน" (เครื่องดื่ม) · นับก่อนกรอกเงินนับจริง (กรอกแล้ววันล็อก) */}
           <ShopCount supabase={supabase} loc={IS_NS ? "ns" : "ls"} date={date} mode="daily" locked={closed}
             title={<p className="eyebrow"><span>นับของเหลือ</span><span className="plain">นับก่อนกรอก "นับเงินได้จริง"</span></p>} />
+
+          {/* ยอดโอนวันนี้ คิดจากยอดธนาคาร (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59) — กรอกยอดธนาคารตอนปิดร้านครั้งเดียว */}
+          <div className="card" id="bank-card">
+            <p className="eyebrow"><span>ยอดโอนวันนี้ — คิดจากยอดธนาคาร</span><span className="plain">ดูยอดในแอปธนาคารตอนปิดร้าน</span></p>
+            <fieldset className="lockfs" disabled={closed}>
+            <div className="cashgrid">
+              {[["b:open", "bank-open", <>ยอดธนาคารตั้งต้น{!has(day.bankOpen) && prevBank && <em style={{ fontStyle: "normal", color: "var(--ok)" }}> · ยกมาจาก {thDate(prevBank.when)}</em>}</>, day.bankOpen, setBankOpen, prevBank ? dec(prevBank.v) : "วันแรกกรอกเอง"],
+                ["b:close", "bank-close", "ยอดธนาคารตอนปิดร้าน", day.bankClose, setBankClose, "0"],
+                ["b:out", "bank-out", "ถอนเงินธนาคารออก (เข้ากองกลาง/ใช้ส่วนตัว)", day.bankOut, setBankOut, "0"],
+                ["b:other", "bank-other", "อื่นๆ (เงินเข้าใส่บวก · เงินออกใส่ลบ)", day.bankOther, setBankOther, "0"]].map(([fk, id, lb, val, set, ph]) => (
+                <div className="revcell" key={id}>
+                  <label htmlFor={id}>{lb}</label>
+                  <input id={id} inputMode="decimal" placeholder={ph}
+                    value={focusKey === fk ? val : (val === "" ? "" : dec(A(val)))}
+                    onFocus={() => setFocusKey(fk)}
+                    onBlur={() => setFocusKey((x) => (x === fk ? null : x))}
+                    onChange={(e) => { set(numStr(e.target.value)); dirty(); }} />
+                </div>
+              ))}
+              {bankOther !== 0 && (
+                <div className="revcell" style={{ gridColumn: "1 / -1" }}>
+                  <label htmlFor="bank-note">หมายเหตุ อื่นๆ</label>
+                  <input id="bank-note" value={day.bankNote} placeholder="เช่น จ่ายค่าไฟโอน"
+                    onChange={(e) => { setBankNote(e.target.value); dirty(); }} />
+                </div>
+              )}
+            </div>
+            </fieldset>
+            {bankStart === null && <p className="foot" style={{ marginTop: 8, color: "var(--warn, #A15C00)" }}>ยังไม่มียอดตั้งต้น — วันแรกที่ใช้ ให้กรอก "ยอดธนาคารตั้งต้น" (ยอดในบัญชีก่อนเปิดร้านวันนี้) ครั้งเดียว</p>}
+            {bankGap && <p className="foot" style={{ marginTop: 8, color: "var(--warn, #A15C00)" }}>⚠ ไม่ได้จดยอดธนาคารหลังวันที่ {thDate(bankGap)} — ยอดโอนวันนี้จะรวมของวันที่ขาดไปด้วย ถ้าไม่ใช่ ให้กรอก "ยอดธนาคารตั้งต้น" ของวันนี้เอง</p>}
+            {bankTr !== null && (
+              <div style={{ marginTop: 12 }}>
+                <div className="cashline"><span>ยอดธนาคารตอนปิดร้าน</span><span className="v">{money(A(day.bankClose))}</span></div>
+                <div className="cashline"><span>− ยอดตั้งต้น</span><span className="v">{money(bankStart)}</span></div>
+                {grabIn !== 0 && <div className="cashline"><span>− Grab โอนเข้า</span><span className="v">{money(grabIn)}</span></div>}
+                {thaiIn !== 0 && <div className="cashline"><span>− ไทยช่วยไทยโอนเข้า</span><span className="v">{money(thaiIn)}</span></div>}
+                {depositIn !== 0 && <div className="cashline"><span>− ฝากเงินสดเข้าบัญชี</span><span className="v">{money(depositIn)}</span></div>}
+                {bankOther !== 0 && <div className="cashline"><span>{bankOther > 0 ? "− เงินเข้าอื่นๆ" : "+ เงินออกอื่นๆ"}{day.bankNote ? ` (${day.bankNote})` : ""}</span><span className="v">{money(Math.abs(bankOther))}</span></div>}
+                {bankWd !== 0 && <div className="cashline"><span>+ ถอนเข้าลิ้นชัก</span><span className="v">{money(bankWd)}</span></div>}
+                {bankOut !== 0 && <div className="cashline"><span>+ ถอนออก (กองกลาง/ส่วนตัว)</span><span className="v">{money(bankOut)}</span></div>}
+                {r2(bankPaidShop + whBank + apBank) !== 0 && <div className="cashline"><span>+ จ่ายค่าของด้วยเงินโอนจากบัญชีร้าน</span><span className="v">{money(r2(bankPaidShop + whBank + apBank))}</span></div>}
+                {advBank !== 0 && <div className="cashline"><span>+ เบิกค่าแรงโอน</span><span className="v">{money(advBank)}</span></div>}
+                <div className="cashsum"><span>ยอดโอนวันนี้</span><span className="v">{money(bankTr)}</span></div>
+                {bankAuto
+                  ? <p className="foot" style={{ marginTop: 6, color: "var(--ok)" }}>✓ เติมลงช่อง "เงินโอน" ให้แล้ว</p>
+                  : <div className="cashres bad">⚠ ยอดติดลบ — ตรวจรายการเงินออก/ช่องอื่นๆ (ยังไม่เติมช่องเงินโอน)</div>}
+              </div>
+            )}
+            <p className="foot" style={{ marginTop: 8 }}>ไม่ได้จดยอดธนาคาร ก็พิมพ์เงินโอนเองที่การ์ด "รับเงินวันนี้" ได้เหมือนเดิม (เว้นช่องยอดปิดร้านว่างไว้) · ค่าใช้จ่ายรายเดือนที่โอนจ่ายจากบัญชีร้าน ใส่ในช่องอื่นๆ เป็นลบ</p>
+          </div>
 
           <div className="card">
             <p className="eyebrow"><span>ปิดร้าน — นับเงิน</span>{!closed && <span className="plain">กรอก "นับเงินได้จริง" แล้วระบบล็อกวันนี้ให้เอง</span>}</p>
