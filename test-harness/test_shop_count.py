@@ -1,6 +1,6 @@
 # ทดสอบ (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): นับของเหลือที่ร้านลาบ/ร้านก๋วยเตี๋ยว
 #  · หน้าร้านลาบ/ก๋วยเตี๋ยว การ์ด "นับของเหลือ" (นับทุกวัน) ยกมา + รับเข้า = ควรเหลือ → นับได้ → ใช้ไป · บันทึก = rpc shop_count_save
-#  · วันล็อกแก้ไม่ได้ · หน้าคลังกลาง เมนูสินค้า ช่อง "นับที่ร้าน" · หน้าสต๊อก ร้านลาบ การ์ด "นับสิ้นเดือน"
+#  · วันล็อกแก้ไม่ได้ · หน้าคลังกลาง เมนูสินค้า ช่อง "นับที่ร้าน" · หน้าสต๊อก ร้านลาบ ไม่มีการ์ด "นับสิ้นเดือน" (เลิก 18 ธ.ค.)
 from playwright.sync_api import sync_playwright
 from common import *
 D = "2026-12-15"
@@ -56,25 +56,23 @@ with sync_playwright() as p:
     real = [e for e in errs if "Warning:" not in e]; check("ร้านก๋วยเตี๋ยวไม่มี error", not real, real[:5]); b.close()
     # ── คลังกลาง ──
     def item(i, n, cat, sc="none"): return {"id": i, "name": n, "category": cat, "unit": "ขวด", "is_active": True, "tier": 1, "def_for_loc": "ls", "def_paid_from": "pool", "sort_order": 1, "shop_count": sc}
-    seed = {"inv_items": [item("b1", "ช้าง", "ค่าเครื่องดื่ม(มีแอลกอฮอล์)", "daily"), item("m1", "ถุงร้อน", "ค่าบรรจุภัณฑ์", "monthly"), item("v1", "ผักชี", "ค่าผัก")],
+    seed = {"inv_items": [item("b1", "ช้าง", "ค่าเครื่องดื่ม(มีแอลกอฮอล์)", "daily"), item("m1", "ถุงร้อน", "ค่าบรรจุภัณฑ์"), item("v1", "ผักชี", "ค่าผัก")],
             "inv_categories": [{"id": f"c{n}", "name": c, "group_id": "g1", "sort_order": n, "is_active": True} for n, c in enumerate(["ค่าเครื่องดื่ม(มีแอลกอฮอล์)", "ค่าบรรจุภัณฑ์", "ค่าผัก"])],
             "inv_cat_groups": [{"id": "g1", "name": "ทั่วไป", "sort_order": 1, "is_active": True, "home_only": False}], "stores": [], "inv_purchases": []}
     b, pg, errs = open_page(p, seed, {**rpc, "inv_loc_stock": [{"item_id": "m1", "location": "ls", "qty": 40}]}, "/wh/index.html?tab=items&d=" + D, "/tmp/th/wh.js", "**/wh/app.js*")
     pg.wait_for_selector("select[aria-label='นับที่ร้าน ผักชี']", timeout=15000)
-    check("เมนูสินค้า: ช่องนับที่ร้าน ค่าตามฐานข้อมูล", [pg.locator(f"select[aria-label='นับที่ร้าน {n}']").input_value() for n in ["ช้าง", "ถุงร้อน", "ผักชี"]] == ["daily", "monthly", "none"])
-    pg.locator("select[aria-label='นับที่ร้าน ผักชี']").select_option("monthly")
+    check("เมนูสินค้า: ช่องนับที่ร้าน ค่าตามฐานข้อมูล", [pg.locator(f"select[aria-label='นับที่ร้าน {n}']").input_value() for n in ["ช้าง", "ถุงร้อน", "ผักชี"]] == ["daily", "none", "none"])
+    opts = pg.locator("select[aria-label='นับที่ร้าน ผักชี'] option").all_inner_texts()
+    check("ช่องนับที่ร้าน เหลือ ไม่นับ/ทุกวัน (เลิกสิ้นเดือน 18 ธ.ค.)", opts == ["ไม่นับ", "ทุกวัน"], opts)
+    pg.locator("select[aria-label='นับที่ร้าน ผักชี']").select_option("daily")
     pg.locator("button", has_text="บันทึก 1 รายการ").click(); pg.wait_for_timeout(500)
     ups = [l for l in pg.evaluate("window.__log") if l["op"] == "update" and l["table"] == "inv_items"]
-    check("บันทึก shop_count = monthly", len(ups) == 1 and ups[0]["patch"].get("shop_count") == "monthly" and ups[0]["ids"] == ["v1"], ups)
+    check("บันทึก shop_count = daily", len(ups) == 1 and ups[0]["patch"].get("shop_count") == "daily" and ups[0]["ids"] == ["v1"], ups)
     pg.evaluate("localStorage.setItem('wh-biz','ls')")
-    pg.goto(pg.url.replace("tab=items", "tab=stock")); pg.wait_for_selector(".shc", timeout=15000); pg.wait_for_timeout(400)
+    pg.goto(pg.url.replace("tab=items", "tab=stock")); pg.wait_for_selector("text=สต๊อกที่ร้านลาบ", timeout=15000); pg.wait_for_timeout(600)
     body = pg.inner_text("body")
-    check("สต๊อก ร้านลาบ: คงเหลือถุงร้อน 40 (ไม่มีข้อความยังไม่ได้นับ)", "สต๊อกที่ร้านลาบ" in body and "ยังไม่ได้นับของเหลือ" not in body and "40" in body)
-    t = card(pg).inner_text()
-    check("การ์ดนับสิ้นเดือน: มีแต่ถุงร้อน (ของสิ้นเดือน) + เตือนยังไม่ใช่สิ้นเดือน", "นับสิ้นเดือน" in t and "ถุงร้อน" in t and "ช้าง" not in t and "ยังไม่ใช่วันสิ้นเดือน" in t, t[:300])
-    row(pg, "ถุงร้อน").locator("input").fill("3"); card(pg).locator("button", has_text="บันทึกยอดนับ").click(); pg.wait_for_timeout(500)
-    s = saves(pg)
-    check("นับสิ้นเดือน บันทึก ls ถุงร้อน 3", len(s) == 1 and s[0]["args"]["p_loc"] == "ls" and s[0]["args"]["p_rows"] == [{"item_id": "m1", "qty": 3}], s)
+    check("สต๊อก ร้านลาบ: คงเหลือถุงร้อน 40", "ยังไม่ได้นับของเหลือ" not in body and "40" in body)
+    check("สต๊อก ร้านลาบ: ไม่มีการ์ดนับสิ้นเดือนแล้ว", "นับสิ้นเดือน —" not in body and pg.locator(".shc").count() == 0, body[:300])
     pg.set_viewport_size({"width": 390, "height": 900}); pg.wait_for_timeout(300); pg.screenshot(path="/tmp/th/shop_count_phone.png", full_page=True)
     real = [e for e in errs if "Warning:" not in e]; check("คลังกลางไม่มี error", not real, real[:5]); b.close()
 print("\nสรุป:", "ผ่านทั้งหมด" if not fails else "ไม่ผ่าน: " + ", ".join(fails)); raise SystemExit(1 if fails else 0)

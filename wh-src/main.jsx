@@ -6,7 +6,6 @@ import "../shared/tokens.js";
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
 import SiteNav, { initialDate, initialParam } from "../shared/site-nav.jsx";
 import SearchBox from "../shared/search-box.jsx";
-import ShopCount from "../shared/shop-count.jsx";   // นับสิ้นเดือนที่ร้านลาบ/ก๋วยเตี๋ยว (15 ธ.ค. 2569)
 import React, { useEffect, useMemo, useState, useCallback, useRef, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
@@ -2022,9 +2021,7 @@ function ShopStock({ data, loc, reload }) {
       {(loc === "gbs" || loc === "gbk") && <p className="small muted">จากยอดนับตอนปิดร้าน + ของที่ย้ายหลังจากนั้น</p>}
       {(loc === "ls" || loc === "ns") && rows.length > 0 && <p className="small muted">ของที่เคยนับ = ยอดนับล่าสุด + ของเข้า/ออกหลังจากนั้น · ของที่ยังไม่เคยนับ ที่ย้ายจากคลังกลางนับว่าใช้หมดแล้ว</p>}
     </div>
-    {/* นับสิ้นเดือน (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — ของที่ตั้ง "นับสิ้นเดือน" · ครั้งแรก 31 ธ.ค. 2569 */}
-    {(loc === "ls" || loc === "ns") && <ShopCount supabase={supabase} loc={loc} date={data.date} mode="monthly" onSaved={reload}
-      title={<h2>นับสิ้นเดือน — {name} วันที่ {dm(data.date)}{data.date !== monthEnd(data.date) && <span className="small muted"> · ยังไม่ใช่วันสิ้นเดือน ({dm(monthEnd(data.date))})</span>}</h2>} />}
+    {/* การ์ด "นับสิ้นเดือน" เอาออก 18 ธ.ค. 2569 (บอสหนึ่ง "แก้เลย") — เลิกนับสิ้นเดือน ของที่ย้ายไปร้านถือว่าใช้หมด */}
     </>);
 }
 
@@ -2338,7 +2335,7 @@ function CatManager({ data, reload, setMsg }) {
 }
 
 /* นับของเหลือที่ร้านลาบ/ก๋วยเตี๋ยว (inv_items.shop_count · 15 ธ.ค. 2569) */
-const SHOP_COUNT = [["none", "ไม่นับ"], ["daily", "ทุกวัน"], ["monthly", "สิ้นเดือน"]];
+const SHOP_COUNT = [["none", "ไม่นับ"], ["daily", "ทุกวัน"]];   // เลิก "สิ้นเดือน" 18 ธ.ค. 2569
 function ItemsTab({ data, reload, setMsg }) {
   const [edits, setEdits] = useState({}), [q, setQ] = useState(""), [busy, setBusy] = useState(false);
   const [nw, setNw] = useState({ name: "", cat: "", unit: "", tier2: false }), [err, setErr] = useState("");
@@ -2411,7 +2408,7 @@ function ItemsTab({ data, reload, setMsg }) {
           <button className="ghost" onClick={() => setEdits({})}>ยกเลิก</button></div>}
         <p className="small muted">หน่วย = หน่วยเล็กที่ใช้ในคลังและตอนเบิก (เช่น ขวด, ถุง) · ซื้อเป็น = หน่วยตอนซื้อ + จำนวนหน่วยเล็กต่อ 1 หน่วยซื้อ (เช่น ลัง 24) — หน้าซื้อของกรอกเป็นลังได้ ระบบแปลงเป็นขวดให้</p>
         <p className="small muted">ราคาตั้งต้น = ราคาต่อ 1 หน่วยเล็ก ใช้ใส่ให้ในหน้าซื้อของเฉพาะสินค้าที่ยังไม่เคยซื้อ · ซื้อแล้วระบบใช้ราคาซื้อล่าสุดเอง</p>
-        <p className="small muted">นับที่ร้าน = นับของเหลือที่ร้านลาบ/ร้านก๋วยเตี๋ยว: ทุกวัน = การ์ด "นับของเหลือ" หน้าร้าน · สิ้นเดือน = หน้าสต๊อก ปุ่มร้านลาบ/ก๋วยเตี๋ยว · ไม่นับ = ย้ายไปร้านแล้วถือว่าใช้หมด</p>
+        <p className="small muted">นับที่ร้าน = นับของเหลือที่ร้านลาบ/ร้านก๋วยเตี๋ยว: ทุกวัน = การ์ด "นับของเหลือ" หน้าร้าน · ไม่นับ = ย้ายไปร้านแล้วถือว่าใช้หมด</p>
         <p className="small muted">หมวดใช้เลือกบัญชีต้นทุนของแต่ละร้าน (หมวดที่ร้านนั้นไม่มีคู่บัญชี = ลงเบ็ดเตล็ด)</p>
       </div>
       <div className="card">
