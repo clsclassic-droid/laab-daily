@@ -6,6 +6,7 @@ import SiteNav, { initialDate, initialParam } from "../shared/site-nav.jsx";
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
+import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines } from "../shared/bank-calc.js";   // 19 ธ.ค. 2569
 
 const SHOPS = { GBS: { name: "ซัน", loc: "gbs", bank: true }, GBK: { name: "เกด", loc: "gbk", bank: true } }; // 18 ธ.ค. 2569: ซันมีบัญชีธนาคารแล้ว (1020-GBS)
 const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay"];
@@ -215,6 +216,9 @@ async function postDay(day, ent) {
     const bOut = A(closed.bank_out);
     if (bOut) J.push({ no: no("N"), title: "ถอนเงินธนาคารออก — เข้ากองกลาง/ใช้ส่วนตัว", type: "gb_bank_out",
       lines: [{ code: "3020" + sfx, dr: bOut, cr: 0 }, { code: "1020" + sfx, dr: 0, cr: bOut }] });
+    // ส่วนลดตอนโอนจ่าย/จ่ายเกิน · ดอกเบี้ยรับ · ค่าธรรมเนียมธนาคาร (19 ธ.ค. 2569 DB 47)
+    const adjL = bankAdjLines(bankAdj(groupBankBills(whRows(day, ent)), closed.bank_pays || {}, closed.bank_items || []), sfx);
+    if (adjL.length) J.push({ no: no("O"), title: "รายการธนาคาร — ส่วนลดตอนโอนจ่าย/ดอกเบี้ย/ค่าธรรมเนียม", type: "gb_bank_adj", lines: adjL });
     const varCost = computeSell(day, ent).varCost;
     if (varCost > 0) J.push({ no: no("D"), title: "ค่าผันแปร น้ำจิ้ม ไม้เสียบ ถุงใส่ของ (คิดจากไม้ที่ขาย)", type: "gb_variable",
       lines: [{ code: "6210" + sfx, dr: varCost, cr: 0 }, { code: "3010" + sfx, dr: 0, cr: varCost }] });
@@ -575,9 +579,12 @@ function SellTab({ day, ent, reload, setMsg }) {
   const cc = day.cash.find((c) => c.entity === ent);
   const [tr, setTr] = useState(""), [open, setOpen] = useState(""), [counted, setCounted] = useState(""), [busy, setBusy] = useState(false);
   // ยอดโอนคิดจากยอดธนาคาร (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59): ตั้งต้น · ปิดร้าน · อื่นๆ ± · หมายเหตุ · ถอนออก
-  const [bk, setBk] = useState({ open: "", close: "", other: "", note: "", out: "" });
+  // 19 ธ.ค. 2569: pays = โอนจริงต่อร้านค้า · items = รายการธนาคารอื่นๆ (แทนช่องอื่นๆ เดิม)
+  const [bk, setBk] = useState({ open: "", close: "", out: "", pays: {}, items: [] });
   const bkSaved = () => ({ open: cc && cc.bank_open != null ? String(A(cc.bank_open)) : "", close: cc && cc.bank_close != null ? String(A(cc.bank_close)) : "",
-    other: cc && A(cc.bank_other) ? String(A(cc.bank_other)) : "", note: (cc && cc.bank_other_note) || "", out: cc && A(cc.bank_out) ? String(A(cc.bank_out)) : "" });
+    out: cc && A(cc.bank_out) ? String(A(cc.bank_out)) : "",
+    pays: Object.fromEntries(Object.entries((cc && cc.bank_pays) || {}).map(([k, v]) => [k, String(v)])),
+    items: ((cc && cc.bank_items) || []).map((x) => ({ t: x.t || "other", amt: String(x.amt ?? ""), note: x.note || "" })) });
   // 7 ธ.ค. 2569: ตัวเลขที่พิมพ์ค้าง (ยังไม่ปิดยอด) จำไว้ในเครื่องแยกตามร้าน+วัน — สลับเมนู/ร้าน/วัน/รีเฟรช ไม่หาย · ปิดยอดแล้ว = ใช้ค่าที่บันทึกจริงและล้างที่จำไว้
   const dkey = `gb-sell-draft:${ent}:${day.date}`;
   const [draftFor, setDraftFor] = useState(null); // ค่าในช่องตอนนี้เป็นของร้าน+วันไหน (กันเขียนค่าร้านเก่าทับร้านใหม่ตอนสลับ)
@@ -588,7 +595,7 @@ function SellTab({ day, ent, reload, setMsg }) {
     setTr(d && d.tr != null ? d.tr : saleRow("transfer") ? String(A(saleRow("transfer").amount)) : "");
     setOpen(d && d.open != null ? d.open : cc ? String(A(cc.opening_cash)) : "");
     setCounted(d && d.counted != null ? d.counted : cc && cc.counted_cash != null ? String(A(cc.counted_cash)) : "");
-    setBk(d && d.bk ? d.bk : bkSaved());
+    setBk(d && d.bk ? { pays: {}, items: [], ...d.bk } : bkSaved());
     if (draftFor !== dkey) { setLeft((d && d.left) || {}); setDest((d && d.dest) || {}); setDraftFor(dkey); } // โหลดใหม่หลังย้ายของ ยอดเหลือที่พิมพ์ค้างไม่หาย
   }, [day, ent]);
   useEffect(() => {
@@ -606,10 +613,11 @@ function SellTab({ day, ent, reload, setMsg }) {
   const pb = (day.prevBank || {})[ent] || null;
   const bkStart = bk.open !== "" ? A(bk.open) : pb ? pb.v : null;
   const bkGap = bk.open === "" && pb && pb.when < addDays(day.date, -1) ? pb.when : null;
-  const bkWh = r2(whRows(day, ent).reduce((t, w) => t + w.bank, 0));
   const bkAdv = r2((day.adv || []).filter((a) => a.entity === ent && !a.is_offset && a.payment_method === "transfer").reduce((t, a) => t + A(a.amount), 0));
-  const bkOut = A(bk.out), bkOther = A(bk.other);
-  const bankTr = bkStart !== null && bk.close !== "" ? r2(A(bk.close) - bkStart - bkOther + bkOut + bkWh + bkAdv) : null;
+  const bkOut = A(bk.out);
+  const bkBills = groupBankBills(whRows(day, ent));
+  const bkAdj = bankAdj(bkBills, bk.pays || {}, bk.items || []);
+  const bankTr = bkStart !== null && bk.close !== "" ? r2(A(bk.close) - bkStart - bkAdj.inflow + bkOut + bkAdj.outflow + bkAdv) : null;
   const bankAuto = SHOPS[ent].bank && bankTr !== null && bankTr >= 0;
   const trAmt = SHOPS[ent].bank ? (bankAuto ? bankTr : A(tr)) : 0;
   const cashSales = r2(sell.total - trAmt);
@@ -640,7 +648,9 @@ function SellTab({ day, ent, reload, setMsg }) {
       if (trAmt) sales.push({ entity: ent, sale_date: day.date, channel: "transfer", amount: trAmt });
       chk(await supabase.from("daily_sales").insert(sales));
       chk(await supabase.from("cash_counts").upsert({ entity: ent, count_date: day.date, opening_cash: A(open), counted_cash: A(counted), expected_cash: expected, variance, is_closed: true,
-        bank_open: bk.open !== "" ? A(bk.open) : null, bank_close: bk.close !== "" ? A(bk.close) : null, bank_other: bkOther, bank_other_note: bk.note || null, bank_out: bkOut }, { onConflict: "entity,count_date" }));
+        bank_open: bk.open !== "" ? A(bk.open) : null, bank_close: bk.close !== "" ? A(bk.close) : null, bank_out: bkOut,
+        bank_pays: Object.fromEntries(Object.entries(bk.pays || {}).filter(([, v]) => v !== "").map(([k, v]) => [k, A(v)])),
+        bank_items: (bk.items || []).map((x) => ({ t: x.t, amt: A(x.amt), note: x.note || "" })), bank_other: 0, bank_other_note: null }, { onConflict: "entity,count_date" }));
       const fresh = await loadDay(day.date);
       await postDay(fresh, ent);
       setMsg(`ปิดยอด ${SHOPS[ent].name} แล้ว`); await reload();
@@ -709,12 +719,29 @@ function SellTab({ day, ent, reload, setMsg }) {
             <tr><td>ยอดธนาคารตั้งต้น{bk.open === "" && pb && <span className="green small"> · ยกมาจาก {pb.when}</span>}</td><td className="r">{closed ? fmt(bkStart) : <Num value={bk.open} onChange={(v) => setBk({ ...bk, open: v })} ph={pb ? fmt(pb.v) : "วันแรกกรอกเอง"} />}</td></tr>
             <tr><td>ยอดธนาคารตอนปิดร้าน</td><td className="r">{closed ? fmt(A(bk.close)) : <Num value={bk.close} onChange={(v) => setBk({ ...bk, close: v })} ph="0" />}</td></tr>
             <tr><td>ถอนเงินธนาคารออก (เข้ากองกลาง/ใช้ส่วนตัว)</td><td className="r">{closed ? fmt(bkOut) : <Num value={bk.out} onChange={(v) => setBk({ ...bk, out: v })} ph="0" />}</td></tr>
-            <tr><td>อื่นๆ (เงินเข้าใส่บวก · เงินออกใส่ลบ)</td><td className="r">{closed ? fmt(bkOther) : <Num value={bk.other} onChange={(v) => setBk({ ...bk, other: v })} ph="0" />}</td></tr>
-            {(bkOther !== 0 || bk.note) && <tr><td>หมายเหตุ อื่นๆ</td><td className="r">{closed ? bk.note : <input value={bk.note} placeholder="เช่น โอนคืนลูกค้า" onChange={(e) => setBk({ ...bk, note: e.target.value })} />}</td></tr>}
+            {bkAdj.rows.length > 0 && <tr><td colSpan={2} className="b">โอนจ่ายจากบัญชีนี้วันนี้ <span className="muted small">· ได้ส่วนลด ใส่ยอดที่โอนจริง</span></td></tr>}
+            {bkAdj.rows.map((b) => (
+              <tr key={"bp" + b.key} className="bankpay-row"><td>{b.key}{b.n > 1 ? ` (${b.n} รายการ)` : ""} <span className="muted small">ยอดบิล {fmt(b.bill)}</span>
+                {b.diff > 0 && <span className="green small"> · ส่วนลด {fmt(b.diff)}</span>}{b.diff < 0 && <span className="red small"> · จ่ายเกิน {fmt(-b.diff)}</span>}</td>
+                <td className="r">{closed ? fmt(b.paid) : <Num value={(bk.pays || {})[b.key] ?? ""} onChange={(v) => setBk({ ...bk, pays: { ...(bk.pays || {}), [b.key]: v } })} ph={fmt(b.bill)} />}</td></tr>
+            ))}
+            <tr><td colSpan={2} className="b">รายการธนาคารอื่นๆ <span className="muted small">· ดอกเบี้ย · ค่าธรรมเนียม · อื่นๆ</span></td></tr>
+            {(bk.items || []).map((it, i) => (
+              <tr key={"bi" + i} className="bankitem-row"><td>{closed ? (BANK_ITEM_TYPES.find((x) => x[0] === it.t) || [, ""])[1] : (
+                <select value={it.t} onChange={(e) => setBk({ ...bk, items: bk.items.map((x, j) => (j === i ? { ...x, t: e.target.value } : x)) })}>
+                  {BANK_ITEM_TYPES.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}</select>)}
+                {closed ? (it.note ? " · " + it.note : "") : <input placeholder="หมายเหตุ" value={it.note} onChange={(e) => setBk({ ...bk, items: bk.items.map((x, j) => (j === i ? { ...x, note: e.target.value } : x)) })} />}
+                {!closed && <button className="link" onClick={() => setBk({ ...bk, items: bk.items.filter((_, j) => j !== i) })}>✕</button>}</td>
+                <td className="r">{closed ? fmt(A(it.amt)) : <Num value={it.amt} onChange={(v) => setBk({ ...bk, items: bk.items.map((x, j) => (j === i ? { ...x, amt: v } : x)) })} ph="0" />}</td></tr>
+            ))}
+            {!closed && <tr><td colSpan={2}><button className="link" id="bank-item-add" onClick={() => setBk({ ...bk, items: [...(bk.items || []), { t: "interest", amt: "", note: "" }] })}>+ เพิ่มรายการ</button></td></tr>}
             {bankTr !== null && <>
-              {bkWh !== 0 && <tr><td>+ จ่ายค่าของด้วยเงินโอน (หน้าคลังกลาง)</td><td className="r">{fmt(bkWh)}</td></tr>}
+              {bkAdj.interest !== 0 && <tr><td>− ดอกเบี้ยรับ</td><td className="r">{fmt(bkAdj.interest)}</td></tr>}
+              {bkAdj.other !== 0 && <tr><td>{bkAdj.other > 0 ? "− เงินเข้าอื่นๆ" : "+ เงินออกอื่นๆ"}</td><td className="r">{fmt(Math.abs(bkAdj.other))}</td></tr>}
+              {bkAdj.fee !== 0 && <tr><td>+ ค่าธรรมเนียมธนาคาร</td><td className="r">{fmt(bkAdj.fee)}</td></tr>}
+              {bkAdj.paid !== 0 && <tr><td>+ โอนจ่ายค่าของ (ยอดโอนจริง)</td><td className="r">{fmt(bkAdj.paid)}</td></tr>}
               {bkAdv !== 0 && <tr><td>+ เบิกค่าแรงโอน</td><td className="r">{fmt(bkAdv)}</td></tr>}
-              <tr><td className="b">ยอดโอนวันนี้ (ปิด − ตั้งต้น{bkOther ? (bkOther > 0 ? " − อื่นๆ" : " + อื่นๆ") : ""}{bkOut ? " + ถอนออก" : ""}{bkWh || bkAdv ? " + จ่ายโอน" : ""})</td><td className={"r b " + (bankTr < 0 ? "red" : "")}>{fmt(bankTr)}</td></tr>
+              <tr><td className="b">ยอดโอนวันนี้</td><td className={"r b " + (bankTr < 0 ? "red" : "")}>{fmt(bankTr)}</td></tr>
             </>}
           </tbody></table>
           {bkStart === null && <p className="red small">ยังไม่มียอดตั้งต้น — วันแรกที่ใช้ ให้กรอก "ยอดธนาคารตั้งต้น" (ยอดในบัญชีก่อนเปิดร้านวันนี้) ครั้งเดียว</p>}
