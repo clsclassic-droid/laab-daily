@@ -9,7 +9,7 @@ import { supabase } from "../supabaseClient.js";
 import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "../shared/bank-calc.js";   // 19 ธ.ค. 2569
 
 const SHOPS = { GBS: { name: "ซัน", loc: "gbs", bank: true }, GBK: { name: "เกด", loc: "gbk", bank: true } }; // 18 ธ.ค. 2569: ซันมีบัญชีธนาคารแล้ว (1020-GBS)
-const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay"];
+const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay", "wage_ic"];   // wage_ic = ลิ้นชักร้านนี้จ่ายค่าแรงแทนร้านอื่น (DB 49)
 const WH_LINK = "../wh/"; // หน้าซื้อของ/คลังกลาง
 const LOC_NAME = { factory: "โรงงาน", gbs: "ซัน", gbk: "เกด", main: "คลังกลาง", ns: "ร้านก๋วยเตี๋ยว", ls: "ร้านลาบ", s1: "ส.1" };
 // 8 ธ.ค. 2569: คลังกลาง (main) = ที่เก็บของซื้อมา เช่น โคขุนย่าง (ไม่เก็บที่โรงงานแล้ว) · ย้ายกับคลังกลางได้เฉพาะของที่ไม่ได้ผลิตเอง
@@ -79,12 +79,12 @@ async function loadDay(date) {
     .then((r) => { if (r && r[0]) prevBank[ent] = { v: A(r[0].bank_close), when: r[0].count_date }; })));
   const [employees, att, wpay, defAll, payAll, adv, advAll, dedAll] = await Promise.all([
     supabase.from("employees").select("id,entity,name,rate,is_active,sort_order").in("entity", GB).order("name").then(chk),
-    supabase.from("staff_attendance").select("id,entity,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted,paid_by_pool").in("entity", GB).eq("work_date", date).then(chk),
-    supabase.from("staff_wage_payments").select("id,entity,employee_id,amount,note,is_offset,paid_by_pool,created_at").in("entity", GB).eq("pay_date", date).order("created_at").then(chk),
+    supabase.from("staff_attendance").select("id,entity,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted,paid_by_pool,paid_by_entity").in("entity", GB).eq("work_date", date).then(chk),
+    supabase.from("staff_wage_payments").select("id,entity,employee_id,amount,note,is_offset,paid_by_pool,paid_by_entity,created_at").in("entity", GB).eq("pay_date", date).order("created_at").then(chk),
     fetchAll("staff_attendance", "id,employee_id,amount", (q) => q.in("entity", GB).eq("deferred", true).lte("work_date", date)),
     fetchAll("staff_wage_payments", "id,employee_id,amount", (q) => q.in("entity", GB).lte("pay_date", date)),
     // เบิกล่วงหน้า / หักเบิกจากค่าแรง (8 ธ.ค. 2569 ตารางค่าแรงหน้าคลังกลาง)
-    supabase.from("staff_advances").select("id,entity,employee_id,amount,payment_method,note,is_offset,paid_by_pool").in("entity", GB).eq("advance_date", date).then(chk),
+    supabase.from("staff_advances").select("id,entity,employee_id,amount,payment_method,note,is_offset,paid_by_pool,paid_by_entity").in("entity", GB).eq("advance_date", date).then(chk),
     fetchAll("staff_advances", "id,employee_id,amount", (q) => q.in("entity", GB).lte("advance_date", date)),
     fetchAll("staff_attendance", "id,employee_id,advance_deducted", (q) => q.in("entity", GB).gt("advance_deducted", 0).lte("work_date", date)),
   ]);
@@ -143,7 +143,7 @@ function whRows(day, ent) {
   return (day.wh || []).filter((e) => e.entity === ent).map((e) => {
     const L = e.journal_lines || [];
     return { id: e.id, no: e.voucher_no, title: e.description, type: e.source_type, sid: e.source_id || null,
-      cost: e.source_type === "wh_pay" ? 0 : net(L, (l) => /^[56]/.test(l.account_code)),
+      cost: e.source_type === "wh_pay" || e.source_type === "wage_ic" ? 0 : net(L, (l) => /^[56]/.test(l.account_code)),
       vat: net(L, (l) => l.account_code === "1150-" + ent),
       cash: -net(L, (l) => l.account_code === "1010-" + ent), bank: -net(L, (l) => l.account_code === "1020-" + ent) };
   });
@@ -157,20 +157,29 @@ function wageDay(day, ent) {
   const dedOf = (a) => Math.min(A(a.advance_deducted), A(a.amount));
   const ded = r2(att.filter((a) => !a.deferred).reduce((t, a) => t + dedOf(a), 0));
   const paid = r2(att.filter((a) => !a.deferred).reduce((t, a) => t + A(a.amount) - dedOf(a), 0));
-  // กองกลางจ่ายแทน (15 ธ.ค. 2569 DB 38 paid_by_pool) — ต้นทุนร้านนี้ แต่ไม่ออกลิ้นชัก · ลงบัญชี Cr 3010
-  const paidPool = r2(att.filter((a) => !a.deferred && a.paid_by_pool).reduce((t, a) => t + A(a.amount) - dedOf(a), 0));
+  // ร้านอื่นจ่ายแทน (19 ธ.ค. 2569 DB 49 paid_by_entity · แทน "กองกลางจ่ายแทน" DB 38) — ต้นทุนร้านนี้ ไม่ออกลิ้นชักร้านนี้ · Cr เจ้าหนี้ระหว่างร้าน
+  const pbOf = (x) => (x.paid_by_entity && x.paid_by_entity !== ent ? x.paid_by_entity : x.paid_by_pool ? "POOL" : null);
+  const byPb = (L, f) => { const m = {}; for (const x of L) { const k = pbOf(x); if (k) m[k] = r2((m[k] || 0) + f(x)); } return m; };
+  const sumM = (m) => r2(Object.values(m).reduce((t, v) => t + v, 0));
+  const paidMap = byPb(att.filter((a) => !a.deferred), (a) => A(a.amount) - dedOf(a));
+  const paidPool = sumM(paidMap);
   const deferred = r2(att.filter((a) => a.deferred).reduce((t, a) => t + A(a.amount), 0));
   // คู่หักลบ (is_offset: จ่ายที่ฝาก +X / เบิก −X) ไม่ใช่เงินสด → ไม่นับลิ้นชัก ลงใบ Z: Dr 2020 / Cr 1032 (13 ธ.ค. 2569)
   const wp = (day.wpay || []).filter((p) => p.entity === ent && !p.is_offset), av = (day.adv || []).filter((a) => a.entity === ent && !a.is_offset && a.payment_method !== "transfer");
-  const payout = r2(wp.reduce((t, p) => t + A(p.amount), 0)), payoutPool = r2(wp.filter((p) => p.paid_by_pool).reduce((t, p) => t + A(p.amount), 0));
-  const adv = r2(av.reduce((t, a) => t + A(a.amount), 0)), advPool = r2(av.filter((a) => a.paid_by_pool).reduce((t, a) => t + A(a.amount), 0));
+  const payoutMap = byPb(wp, (p) => A(p.amount)), advMap = byPb(av, (a) => A(a.amount));
+  const payout = r2(wp.reduce((t, p) => t + A(p.amount), 0)), payoutPool = sumM(payoutMap);
+  const adv = r2(av.reduce((t, a) => t + A(a.amount), 0)), advPool = sumM(advMap);
   const off = r2((day.wpay || []).filter((p) => p.entity === ent && p.is_offset).reduce((t, p) => t + A(p.amount), 0));
   const pool = r2(paidPool + payoutPool + advPool);
-  return { paid, paidPool, ded, deferred, payout, payoutPool, adv, advPool, off, pool, total: r2(paid + ded + deferred), drawer: r2(paid + payout + adv - pool) };
+  return { paidMap, payoutMap, advMap, paid, paidPool, ded, deferred, payout, payoutPool, adv, advPool, off, pool, total: r2(paid + ded + deferred), drawer: r2(paid + payout + adv - pool) };
 }
 
-// ยอดเงินที่จ่าย แยก ลิ้นชัก (Cr 1010) / กองกลางจ่ายแทน (Cr 3010)
-const poolSplit = (tot, pool, sfx) => [...(tot - pool > 0.004 ? [{ code: "1010" + sfx, dr: 0, cr: r2(tot - pool) }] : []), ...(pool ? [{ code: "3010" + sfx, dr: 0, cr: pool, memo: "กองกลางจ่ายแทน" }] : [])];
+// ยอดเงินที่จ่าย แยก ลิ้นชักร้านนี้ (Cr 1010) / ร้านอื่นจ่ายแทน (Cr เจ้าหนี้ระหว่างร้าน 210x — DB 49) / กองกลาง (ข้อมูลเก่า Cr 3010)
+const IC_PAY = { LS: "2101", NS: "2102", FT: "2103", GBK: "2104", GBS: "2105" };   // เจ้าหนี้ระหว่างร้านของซัน/เกด ต่อร้านที่จ่ายแทน (inv_ic_accounts)
+const PB_NAME = { LS: "ร้านลาบ", NS: "ร้านก๋วยเตี๋ยว", FT: "โรงลูกชิ้น", GBS: "ซัน", GBK: "เกด" };
+const poolSplit = (tot, map, sfx) => { const pool = r2(Object.values(map || {}).reduce((t, v) => t + v, 0));
+  return [...(tot - pool > 0.004 ? [{ code: "1010" + sfx, dr: 0, cr: r2(tot - pool) }] : []),
+    ...Object.entries(map || {}).filter(([, v]) => v).map(([k, v]) => (k === "POOL" ? { code: "3010" + sfx, dr: 0, cr: v, memo: "กองกลางจ่ายแทน" } : { code: IC_PAY[k] + sfx, dr: 0, cr: v, memo: PB_NAME[k] + "จ่ายแทน (ค้างจ่าย)" }))]; };
 
 /* ── คำนวณหน้าขายของร้านหนึ่ง (ใช้ทั้งหน้าจอและตอนลงบัญชี) ── */
 function computeSell(day, ent, leftDraft) {
@@ -237,12 +246,12 @@ async function postDay(day, ent) {
   // ค่าแรงเช็คชื่อ (6 ธ.ค. 2569): รายจ่ายวันนั้นเสมอ · จ่ายสด Cr 1010 · ฝากไว้ Cr 2020 ค้างจ่าย · มารับที่ฝาก Dr 2020 / Cr 1010
   const w = wageDay(day, ent);
   if (w.total) J.push({ no: no("W"), title: `ค่าแรง ${SHOPS[ent].name} (เช็คชื่อ)`, type: "gb_wage",
-    lines: [{ code: "6010" + sfx, dr: w.total, cr: 0 }, ...(w.paid - w.paidPool > 0.004 ? [{ code: "1010" + sfx, dr: 0, cr: r2(w.paid - w.paidPool) }] : []), ...(w.paidPool ? [{ code: "3010" + sfx, dr: 0, cr: w.paidPool, memo: "กองกลางจ่ายแทน" }] : []), ...(w.deferred ? [{ code: "2020" + sfx, dr: 0, cr: w.deferred, memo: "ฝากไว้" }] : []),
+    lines: [{ code: "6010" + sfx, dr: w.total, cr: 0 }, ...poolSplit(w.paid, w.paidMap, sfx), ...(w.deferred ? [{ code: "2020" + sfx, dr: 0, cr: w.deferred, memo: "ฝากไว้" }] : []),
       ...(w.ded ? [{ code: "1032" + sfx, dr: 0, cr: w.ded, memo: "หักคืนเงินเบิก" }] : [])] });
   if (w.payout) J.push({ no: no("X"), title: `จ่ายค่าแรงที่ฝากไว้ ${SHOPS[ent].name}`, type: "gb_wage_pay",
-    lines: [{ code: "2020" + sfx, dr: w.payout, cr: 0 }, ...poolSplit(w.payout, w.payoutPool, sfx)] });
+    lines: [{ code: "2020" + sfx, dr: w.payout, cr: 0 }, ...poolSplit(w.payout, w.payoutMap, sfx)] });
   if (w.adv) J.push({ no: no("Y"), title: `เบิกค่าแรงล่วงหน้า ${SHOPS[ent].name}`, type: "gb_wage_pay",
-    lines: [{ code: "1032" + sfx, dr: w.adv, cr: 0 }, ...poolSplit(w.adv, w.advPool, sfx)] });
+    lines: [{ code: "1032" + sfx, dr: w.adv, cr: 0 }, ...poolSplit(w.adv, w.advMap, sfx)] });
   if (w.off) J.push({ no: no("Z"), title: `หักลบค่าแรงที่ฝากกับเงินเบิก ${SHOPS[ent].name}`, type: "gb_wage_pay",
     lines: [{ code: "2020" + sfx, dr: w.off, cr: 0 }, { code: "1032" + sfx, dr: 0, cr: w.off }] });
   // ซื้อของขายอื่น (ร้านก๋วยเตี๋ยว/กองกลางจ่าย) → ต้นทุนของขายอื่น
@@ -875,7 +884,7 @@ function WageCard({ day, ent, reload, setMsg }) {
       const a = att.find((t) => t.employee_id === e.id);
       const mine = (l) => l.filter((v) => v.employee_id === e.id && isCk(v) && !v.is_offset).reduce((t, v) => t + A(v.amount), 0);
       const ckP = r2(mine(pays)), ckA = r2(mine(advs));
-      const pool = !!a?.paid_by_pool || [...pays, ...advs].some((v) => v.employee_id === e.id && isCk(v) && !v.is_offset && v.paid_by_pool);
+      const pool = a?.paid_by_entity || ([...pays, ...advs].find((v) => v.employee_id === e.id && isCk(v) && !v.is_offset && v.paid_by_entity) || {}).paid_by_entity || "";   // ร้านที่ลิ้นชักจ่ายแทน ("" = ร้านนี้)
       if (!a) { const P0 = r2(ckP + ckA); dr[e.id] = { on: false, w: A(e.rate), x: "", h: "", p: P0 ? String(P0) : "", note: "", pool, tc: false }; continue; }
       const T = A(a.amount), X = A(a.extra_amount), H = A(a.deduct_amount), ded = Math.min(A(a.advance_deducted), T);
       const P = a.deferred ? ckP : r2(T - ded + ckP + ckA);
@@ -886,7 +895,7 @@ function WageCard({ day, ent, reload, setMsg }) {
   const shown = emps.filter((e) => e.is_active || att.some((a) => a.employee_id === e.id));
   const upd = (id, patch) => setDraft((dr) => { const d = { ...dr[id], ...patch, tc: true };
     if ("x" in patch || "h" in patch) d.p = String(Math.max(0, r2(d.w + A(d.x) - A(d.h)))); return { ...dr, [id]: d }; });
-  const tick = (e, on) => setDraft((dr) => ({ ...dr, [e.id]: on ? { on: true, w: dr[e.id]?.w || A(e.rate), x: "", h: "", p: String(dr[e.id]?.w || A(e.rate)), note: "", pool: !!dr[e.id]?.pool, tc: true } : { ...dr[e.id], on: false, x: "", h: "", p: "", tc: true } }));
+  const tick = (e, on) => setDraft((dr) => ({ ...dr, [e.id]: on ? { on: true, w: dr[e.id]?.w || A(e.rate), x: "", h: "", p: String(dr[e.id]?.w || A(e.rate)), note: "", pool: dr[e.id]?.pool || "", tc: true } : { ...dr[e.id], on: false, x: "", h: "", p: "", tc: true } }));
   /* ☐ เหมือนเมื่อวาน (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — แบบเดียวกับหน้าร้านลาบ/ก๋วยเตี๋ยว (laab-daily-entry-v17.jsx WageCardLaab)
      วันเช็คชื่อล่าสุดก่อนวันนี้ (ย้อน ≤ 31 วัน) · มา/ไม่มา · พิเศษ · หัก · หมายเหตุ · จ่าย: ฝากหมด → 0 · จ่ายครบ → ค่าแรงวันนี้ · บางส่วน → ยอดเดิม
      ไม่คัดลอก "รับเงิน" · ยังไม่บันทึก · เอาติ๊กออก = กลับเป็นค่าก่อนติ๊ก */
@@ -909,9 +918,9 @@ function WageCard({ day, ent, reload, setMsg }) {
     if (!prev) return;
     setCopy(draft); const dr = { ...draft };
     for (const e of shown) { const a = prev.att.find((x) => x.employee_id === e.id), w = A(e.rate);
-      if (!a) { dr[e.id] = { on: false, w, x: "", h: "", p: "", note: "", pool: false, tc: true }; continue; }
+      if (!a) { dr[e.id] = { on: false, w, x: "", h: "", p: "", note: "", pool: "", tc: true }; continue; }
       const X = A(a.extra_amount), H = A(a.deduct_amount), T = Math.max(0, r2(w + X - H)), Ty = A(a.amount), Py = A(prev.paid[e.id]);
-      dr[e.id] = { on: true, w, x: X ? String(X) : "", h: H ? String(H) : "", p: String(Py <= 0.004 ? 0 : Py >= Ty - 0.004 ? T : Py), note: a.note || "", pool: !!a.paid_by_pool, tc: true }; }
+      dr[e.id] = { on: true, w, x: X ? String(X) : "", h: H ? String(H) : "", p: String(Py <= 0.004 ? 0 : Py >= Ty - 0.004 ? T : Py), note: a.note || "", pool: a.paid_by_entity || "", tc: true }; }
     setDraft(dr);
   };
   const TH_MS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -957,13 +966,13 @@ function WageCard({ day, ent, reload, setMsg }) {
       const now = new Date().toISOString();
       // คนที่ไม่ได้แก้ = คงค่าเดิม (รวม "หักเบิก" ที่ลงจากตารางค่าแรงหน้าคลังกลาง)
       const rows = on.map((e) => { const old = att.find((x) => x.employee_id === e.id), pl = plans[e.id], d = draft[e.id];
-        return pl ? { entity: ent, work_date: date, employee_id: e.id, amount: pl.T, extra_amount: pl.X, deduct_amount: pl.H, note: d.note.trim() || null, deferred: pl.deferred, advance_deducted: pl.ded, paid_by_pool: !!d.pool, updated_at: now }
-          : { entity: ent, work_date: date, employee_id: e.id, amount: A(old?.amount), extra_amount: A(old?.extra_amount), deduct_amount: A(old?.deduct_amount), note: old?.note ?? null, deferred: !!old?.deferred, advance_deducted: A(old?.advance_deducted), paid_by_pool: !!old?.paid_by_pool, updated_at: now }; });
+        return pl ? { entity: ent, work_date: date, employee_id: e.id, amount: pl.T, extra_amount: pl.X, deduct_amount: pl.H, note: d.note.trim() || null, deferred: pl.deferred, advance_deducted: pl.ded, paid_by_entity: d.pool || null, updated_at: now }
+          : { entity: ent, work_date: date, employee_id: e.id, amount: A(old?.amount), extra_amount: A(old?.extra_amount), deduct_amount: A(old?.deduct_amount), note: old?.note ?? null, deferred: !!old?.deferred, advance_deducted: A(old?.advance_deducted), paid_by_pool: !!old?.paid_by_pool, paid_by_entity: old?.paid_by_entity ?? null, updated_at: now }; });
       if (rows.length) chk(await supabase.from("staff_attendance").insert(rows));
-      const py = [...touched.filter((i) => plans[i].pay > 0).map((i) => ({ entity: ent, pay_date: date, employee_id: i, amount: plans[i].pay, note: CK, paid_by_pool: !!draft[i]?.pool })),
+      const py = [...touched.filter((i) => plans[i].pay > 0).map((i) => ({ entity: ent, pay_date: date, employee_id: i, amount: plans[i].pay, note: CK, paid_by_entity: draft[i]?.pool || null })),
         ...touched.filter((i) => plans[i].off > 0).map((i) => ({ entity: ent, pay_date: date, employee_id: i, amount: plans[i].off, note: CK + " หักลบยอดฝากกับค้างเบิก", is_offset: true }))];
       if (py.length) chk(await supabase.from("staff_wage_payments").insert(py));
-      const av = [...touched.filter((i) => plans[i].adv > 0).map((i) => ({ entity: ent, advance_date: date, employee_id: i, amount: plans[i].adv, payment_method: "cash", note: CK + (draft[i]?.on ? " (จ่ายเกินค่าแรง)" : " (รับเงินวันไม่มา)"), paid_by_pool: !!draft[i]?.pool })),
+      const av = [...touched.filter((i) => plans[i].adv > 0).map((i) => ({ entity: ent, advance_date: date, employee_id: i, amount: plans[i].adv, payment_method: "cash", note: CK + (draft[i]?.on ? " (จ่ายเกินค่าแรง)" : " (รับเงินวันไม่มา)"), paid_by_entity: draft[i]?.pool || null })),
         ...touched.filter((i) => plans[i].off > 0).map((i) => ({ entity: ent, advance_date: date, employee_id: i, amount: -plans[i].off, payment_method: "cash", note: CK + " หักลบยอดฝากกับค้างเบิก", is_offset: true }))];
       if (av.length) chk(await supabase.from("staff_advances").insert(av));
       await postDay(await loadDay(date), ent);
@@ -1017,12 +1026,13 @@ function WageCard({ day, ent, reload, setMsg }) {
             {(A(d.x) > 0 || A(d.h) > 0 || d.note) && <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, maxWidth: 520 }}><span style={k}>หมายเหตุ</span><WInp left label="หมายเหตุ" ph="เช่น OT 2 ชม. / หยุดไม่บอก / ทำของเสียหาย" value={d.note} onChange={(v) => upd(e.id, { note: v })} /></div>}
             </>}
             {!d.on && <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, maxWidth: 300 }}><span style={k}>รับเงิน</span><WInp label="รับเงิน" ph="0" value={d.p} onChange={(v) => upd(e.id, { p: v })} /></div>}
-            {(d.on || A(d.p) > 0 || d.pool) && <label className="wage-pool" style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 14, color: d.pool ? "#92400e" : WGR, fontWeight: d.pool ? 700 : 400, cursor: "pointer" }}>
-              <input type="checkbox" aria-label={"กองกลางจ่ายแทน " + e.name} style={{ width: "1.2em", height: "1.2em", margin: 0 }} checked={!!d.pool} disabled={busy} onChange={(x) => upd(e.id, { pool: x.target.checked })} />
-              กองกลางจ่ายแทน{d.pool ? " (ไม่ออกลิ้นชักร้านนี้)" : ""}</label>}
+            {(d.on || A(d.p) > 0 || d.pool) && <label className="wage-pool" style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 14, color: d.pool ? "#92400e" : WGR, fontWeight: d.pool ? 700 : 400 }}>
+              จ่ายจากลิ้นชัก <select aria-label={"จ่ายจากลิ้นชัก " + e.name} value={d.pool || ""} disabled={busy} onChange={(x) => upd(e.id, { pool: x.target.value })} style={{ minHeight: 40, fontSize: 15 }}>
+                <option value="">ร้านนี้</option>{["NS", "LS", "GBS", "GBK", "FT"].filter((k) => k !== ent).map((k) => <option key={k} value={k}>{PB_NAME[k]}</option>)}</select>
+              {d.pool ? ` (${PB_NAME[d.pool]}จ่าย · ${SHOPS[ent].name}ค้างคืน)` : ""}</label>}
             {pl?.err && <p className="err small" style={{ margin: "4px 0 0", color: WR }}>{pl.err}</p>}
           </div>; })}
-        <p style={{ margin: "6px 2px" }}>รวมค่าแรงวันนี้ <b>{fmt(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{fmt(sumP)}</b>{sumPool > 0 && <> · <span style={{ color: "#92400e" }}>กองกลางจ่าย <b>{fmt(sumPool)}</b></span></>} · <span style={{ color: "#15803d" }}>ฝาก <b>{fmt(sumD)}</b></span></p>
+        <p style={{ margin: "6px 2px" }}>รวมค่าแรงวันนี้ <b>{fmt(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{fmt(sumP)}</b>{sumPool > 0 && <> · <span style={{ color: "#92400e" }}>ร้านอื่นจ่ายแทน <b>{fmt(sumPool)}</b></span></>} · <span style={{ color: "#15803d" }}>ฝาก <b>{fmt(sumD)}</b></span></p>
       </div>}
       {shown.length > 0 && <button className="save" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกเช็คชื่อ"}</button>}
       {others.length > 0 && <p className="muted small">รายการจากหน้าคลังกลางวันนี้: {others.join(" · ")}</p>}

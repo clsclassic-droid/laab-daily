@@ -378,7 +378,7 @@ async function fetchSavedDatesSummary() {
 }
 
 /* ใบสำคัญที่ลงวันที่เดียวกันได้ แต่ไม่ได้มาจากหน้าบันทึกรายวัน — ห้ามลบ/เขียนทับจากหน้ารายวัน */
-const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count)"; // wh_* = จากหน้าซื้อของ/คลังกลาง (ลบวันร้านลาบต้องไม่ลบ) · shop_count = ใบปรับต้นทุนจากการนับของเหลือ (15 ธ.ค. 2569)
+const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count,wage_ic)";   // wage_ic = ลิ้นชักร้านนี้จ่ายค่าแรงแทนร้านอื่น (DB 49 · 19 ธ.ค. 2569) // wh_* = จากหน้าซื้อของ/คลังกลาง (ลบวันร้านลาบต้องไม่ลบ) · shop_count = ใบปรับต้นทุนจากการนับของเหลือ (15 ธ.ค. 2569)
 /* ใบปรับยอดที่ลงมือ (เลขใบขึ้นต้น IC-) ห้ามหน้ารายวันลบ/เขียนทับ ไม่ว่า source_type อะไร */
 const MANUAL_VOUCHER = "IC-%";
 
@@ -1239,7 +1239,7 @@ async function deleteVendorPaymentDB(p) {
 /* จ่ายเจ้าหนี้ในวันที่เลือก — ใช้หักเงินสดในลิ้นชักหน้าบันทึกรายวัน */
 /* รายการจากหน้าซื้อของ/คลังกลาง (wh/) ของวันที่เลือก — ดูอย่างเดียว แก้ที่หน้าคลังกลาง
    wh_purchase = ซื้อให้ร้านลาบ · wh_draw = เบิก/คืนคลังกลาง · wh_pay = ลิ้นชัก/บัญชีร้านลาบจ่ายแทนของคลังกลาง/ร้านอื่น */
-const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay"];
+const WH_SOURCES = ["wh_purchase", "wh_draw", "wh_pay", "wage_ic"];
 async function fetchWhOnDate(date) {
   const { data, error } = await supabase.from("journal_entries")
     .select("id,voucher_no,description,source_type,source_id,journal_lines(account_code,debit,credit)")
@@ -1275,13 +1275,14 @@ function whSplit(entries) {
 }
 
 /* จัดรายการคลังกลางเป็นกลุ่ม: เบิกจากคลังกลาง → หมวดของที่ซื้อ (ตามลำดับ CATS) → จ่ายแทน/อื่นๆ — แสดงยอดรวมต่อกลุ่ม */
-const whAmt = (w) => (w.type === "wh_pay" ? (w.cash || w.bank) : w.cost);
+const whAmt = (w) => (w.type === "wh_pay" || w.type === "wage_ic" ? (w.cash || w.bank) : w.cost);
 function whGroups(list) {
   const catKeys = Object.keys(CATS);
   const catOf = (w) => catKeys.find((k) => w.codes && A(w.codes[CATS[k].code]) !== 0);
   const info = (w) => {
     if (w.type === "wh_draw") return { key: "0draw", label: "เบิกจากคลังกลาง" };
     if (w.type === "wh_pay" && /^I[PR]-/.test(w.no || "")) return { key: "9icpay", label: "จ่ายคืน/รับคืน หนี้ระหว่างร้าน" };
+    if (w.type === "wage_ic") return { key: "9wage", label: "จ่ายค่าแรงแทนร้านอื่น (ค้างรับ)" };
     if (w.type === "wh_pay") return { key: "9pay", label: "จ่ายแทน (เงินสด/โอน)" };
     if (/^FP-/.test(w.no || "")) return { key: "7ic", label: "สินค้าระหว่างกิจการ" };   // ลูกชิ้นจากโรงลูกชิ้น ราคาส่ง (3 ธ.ค. 2569)
     const c = catOf(w);
