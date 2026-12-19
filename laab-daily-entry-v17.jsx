@@ -113,6 +113,10 @@ const WH_ONLY_FROM = "2026-12-01";
 /* 19 ธ.ค. 2569 (บอสหนึ่ง ก2 ข1 "แก้เลย"): ร้านลาบ/ก๋วยเตี๋ยว มี 3 บัญชีธนาคาร — ลูกค้าโอน 1020 · Grab 1021 · ไทยช่วยไทย 1022
    Grab/ไทยช่วยไทยโอนเข้า ลงบัญชีของตัวเองตั้งแต่ 1 ธ.ค. 2569 (ก่อนหน้านั้นคง 1020) · ถอนเข้าลิ้นชัก/ถอนออก เลือกบัญชีได้ */
 const BANK_SPLIT_FROM = "2026-12-01";
+/* ยอด Grab ตามรอบร้าน 16:00–04:00 (20 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 03:39 · DB 52) — ตั้งแต่รอบร้าน 19 ธ.ค. 2569
+   อีเมล Grab = ยอดทั้งวันตามปฏิทิน · ตอนปิดร้านจดยอด "วันนี้" ในแอป Grab (= หลังเที่ยงคืนของรอบนี้) · ทั้งคู่หลังหักค่าคอม
+   ยอด Grab รอบร้าน D = อีเมล(D) − หลังเที่ยงคืน(D−1) + หลังเที่ยงคืน(D) · วันก่อนเริ่มใช้ หลังเที่ยงคืน = 0 */
+const GRAB_SPLIT_FROM = "2026-12-19";
 const BANK_ACCS = [["main", "บัญชีลูกค้าโอน", "1020"], ["grab", "บัญชี Grab", "1021"], ["thai", "บัญชีไทยช่วยไทย", "1022"]];
 const bankAcc = (from) => (BANK_ACCS.find((b) => b[0] === from) || BANK_ACCS[0])[2];
 const WH_ONLY_BOXES = ["food", "bev", "pack"];
@@ -200,7 +204,7 @@ const shiftMonth = (period, n) => {
 
 const TKEY = { qty: "tq", rate: "tr", amt: "ta" };
 const blankRow = (vendor) => ({ qty: "", rate: "", amt: "", tq: false, tr: false, ta: false, vendor, pay: "" });
-const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", bankOpen: "", bankClose: "", bankPays: {}, bankItems: [], bankOut: "", bankWdFrom: "main", bankOutFrom: "main", closed: false, locked: false });
+const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", bankOpen: "", bankClose: "", bankPays: {}, bankItems: [], bankOut: "", bankWdFrom: "main", bankOutFrom: "main", grabAfter: "", grabEmail: "", closed: false, locked: false });
 
 /* หัวใจของ v15 — ระบบแก้ได้เฉพาะช่องที่ตัวเองเป็นเจ้าของ (เหมือนเดิม ไม่เปลี่ยน) */
 const recalc = (r) => {
@@ -262,7 +266,7 @@ async function fetchDay(date) {
       .select("item_id,qty,unit_price,amount,qty_manual,price_manual,amount_manual,vendor_name,payment_method_override")
       .eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").select("channel,amount").eq("entity", ENTITY).eq("sale_date", date),
-    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw,bank_open,bank_close,bank_other,bank_other_note,bank_pays,bank_items,bank_out,bank_withdraw_from,bank_out_from")
+    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw,bank_open,bank_close,bank_other,bank_other_note,bank_pays,bank_items,bank_out,bank_withdraw_from,bank_out_from,grab_after,grab_email")
       .eq("entity", ENTITY).eq("count_date", date).maybeSingle(),
   ]);
   if (pr.error) throw pr.error;
@@ -305,6 +309,8 @@ async function fetchDay(date) {
     bankOut: cash && A(cash.bank_out) ? String(cash.bank_out) : "",
     bankWdFrom: (cash && cash.bank_withdraw_from) || "main",   // 19 ธ.ค. 2569 DB 46: ถอนจากบัญชีไหน
     bankOutFrom: (cash && cash.bank_out_from) || "main",
+    grabAfter: cash && cash.grab_after != null ? String(cash.grab_after) : "",   // 20 ธ.ค. 2569 DB 52
+    grabEmail: cash && cash.grab_email != null ? String(cash.grab_email) : "",
     closed: !!(cash && cash.is_closed),
     locked: !!(cash && cash.is_locked),   // 6 ธ.ค. 2569: ล็อกวัน (กรอกเงินนับจริงแล้ว)
   };
@@ -359,6 +365,15 @@ async function fetchPrevBank(date) {
     .order("count_date", { ascending: false }).limit(1).maybeSingle();
   if (error) throw error;
   return data ? { v: A(data.bank_close), when: data.count_date } : null;
+}
+
+/* Grab หลังเที่ยงคืนของรอบร้านเมื่อวาน (20 ธ.ค. 2569) — ก่อนวันเริ่มใช้ = 0 · ยังไม่จด = null */
+async function fetchPrevGrab(date) {
+  const p = addDaysStr(date, -1);
+  if (p < GRAB_SPLIT_FROM) return { d: p, v: 0, start: true };
+  const { data, error } = await supabase.from("cash_counts").select("grab_after").eq("entity", ENTITY).eq("count_date", p).maybeSingle();
+  if (error) throw error;
+  return { d: p, v: data && data.grab_after != null ? A(data.grab_after) : null, start: false };
 }
 
 async function fetchSavedDatesSummary() {
@@ -2795,6 +2810,7 @@ function LaabEntryApp({ userEmail }) {
   const [prevOf, setPrevOf] = useState({});
   const [prevCash, setPrevCash] = useState(null);
   const [prevBank, setPrevBank] = useState(null);   // ยอดธนาคารปิดร้านครั้งล่าสุดก่อนวันนี้ (18 ธ.ค. 2569)
+  const [prevGrab, setPrevGrab] = useState(null);   // Grab หลังเที่ยงคืนของรอบเมื่อวาน (20 ธ.ค. 2569)
 
   /* ── พนักงาน · ค่าแรง · เงินเบิกล่วงหน้า ── */
   const [employees, setEmployeesState] = useState([]);
@@ -2867,10 +2883,10 @@ function LaabEntryApp({ userEmail }) {
   const loadDay = useCallback(async (d, cat) => {
     setDayLoading(true);
     try {
-      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo, add, wc, pb] = await Promise.all([
+      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo, add, wc, pb, pg] = await Promise.all([
         fetchDay(d), fetchPrevOf(d, cat), fetchPrevCash(d), fetchAttendance(d), fetchAdvancesOnDate(d),
         fetchApPaymentsOnDate(d), fetchWhOnDate(d), fetchDayPosted(d), fetchAttDeferred(d), fetchWagePayOnDate(d), fetchWageOwed(d), fetchAttDed(d),
-        fetchWageCardDay(d), fetchPrevBank(d),
+        fetchWageCardDay(d), fetchPrevBank(d), d >= GRAB_SPLIT_FROM ? fetchPrevGrab(d) : Promise.resolve(null),
       ]);
       setAttDed(add); setAttDef(adf); setWpayToday(wpt); setWageOwed(wo); setPayAmt({}); setWcd(wc);
       /* ลงบัญชีอัตโนมัติ: เริ่มนับใหม่ทุกครั้งที่โหลดวัน — ยังไม่แตะ = ไม่เขียนทับใบเดิม (กันวันข้อมูลนำเข้าเก่าโดนเขียนทับ) */
@@ -2879,7 +2895,7 @@ function LaabEntryApp({ userEmail }) {
          (วันก่อนหน้านั้นเป็นข้อมูลนำเข้าเก่า ไม่เทียบ — ไม่แตะ = ไม่เขียนทับ เหมือนเดิม) */
       dbSigRef.current = d >= UNCLOSED_FROM ? posted.sig : null;
       setLoadedDate(d); setPostState({ st: posted.posted ? "ok" : "idle", at: null, err: "" });
-      setDayState(dd); setPrevOf(po); setPrevCash(pc); setPrevBank(pb); setAttState(at); setAdvToday(ad); setApToday(ap); setWhToday(whSplit(wh));
+      setDayState(dd); setPrevOf(po); setPrevCash(pc); setPrevBank(pb); setPrevGrab(pg); setAttState(at); setAdvToday(ad); setApToday(ap); setWhToday(whSplit(wh));
       setRemoteChanged(false);
     } catch (e) {
       setSaveError("โหลดข้อมูลวันที่ " + d + " ไม่สำเร็จ: " + String((e && e.message) || e));
@@ -2942,6 +2958,9 @@ function LaabEntryApp({ userEmail }) {
   const setThaiIn = (v) => { setDayState((d) => ({ ...d, thaiIn: v })); track(saveCashDB(date, { thai_in: has(v) ? A(v) : 0 })); };
   const setBankWd = (v) => { setDayState((d) => ({ ...d, bankWd: v })); track(saveCashDB(date, { bank_withdraw: has(v) ? A(v) : 0 })); };
   /* ยอดโอนคิดจากยอดธนาคาร + ถอนเงินธนาคารออก (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59 · DB 45) */
+  /* Grab ตามรอบร้าน (20 ธ.ค. 2569) — กรอกได้แม้ล็อกวันแล้ว (อีเมลมาวันหลัง · เงิน Grab ไม่ผ่านลิ้นชัก) */
+  const setGrabAfter = (v) => { touchedRef.current = true; setDayState((d) => ({ ...d, grabAfter: v })); track(saveCashDB(date, { grab_after: has(v) ? A(v) : null })); };
+  const setGrabEmail = (v) => { touchedRef.current = true; setDayState((d) => ({ ...d, grabEmail: v })); track(saveCashDB(date, { grab_email: has(v) ? A(v) : null })); };
   const setBankOpen = (v) => { setDayState((d) => ({ ...d, bankOpen: v })); track(saveCashDB(date, { bank_open: has(v) ? A(v) : null })); };
   const setBankClose = (v) => { setDayState((d) => ({ ...d, bankClose: v })); track(saveCashDB(date, { bank_close: has(v) ? A(v) : null })); };
   /* 19 ธ.ค. 2569: โอนจริงต่อร้านค้า (ว่าง = เท่ายอดบิล) · รายการธนาคารอื่นๆ */
@@ -3630,6 +3649,19 @@ function LaabEntryApp({ userEmail }) {
     setRev((p) => ({ ...p, transfer: v }));
     track(saveRevDB(date, "transfer", v, grabPct));
   }, [bankAuto, bankTr, closed, dayLoading, loadedDate, date]); // eslint-disable-line
+
+  /* Grab ตามรอบร้าน (20 ธ.ค. 2569): อีเมล − หลังเที่ยงคืนเมื่อวาน + หลังเที่ยงคืนวันนี้ → เติมช่องเงินแกร๊ป */
+  const grabSplit = date >= GRAB_SPLIT_FROM;
+  const grabPrevAfter = prevGrab && prevGrab.v != null ? prevGrab.v : 0;
+  const grabCalc = grabSplit && has(day.grabEmail) ? r2(A(day.grabEmail) - grabPrevAfter + A(day.grabAfter)) : null;
+  useEffect(() => {
+    if (grabCalc === null || dayLoading || loadedDate !== date) return;
+    const v = grabCalc ? String(grabCalc) : "";
+    if (A(rev.grab) === A(v)) return;
+    touchedRef.current = true;
+    setRev((p) => ({ ...p, grab: v }));
+    track(saveRevDB(date, "grab", v, grabPct));
+  }, [grabCalc, dayLoading, loadedDate, date]); // eslint-disable-line
 
   /* ── สมุดรายวัน (สูตรเดิมทุกจุด) ── */
   const journals = useMemo(() => {
@@ -4680,8 +4712,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                 <div className="revcell" key={k}>
                   <label htmlFor={`r-${k}`}>{l}</label>
                   <input id={`r-${k}`} inputMode="decimal" placeholder="0"
-                    readOnly={k === "transfer" && bankAuto} title={k === "transfer" && bankAuto ? "คิดจากยอดธนาคาร (การ์ดยอดโอนวันนี้)" : undefined}
-                    style={k === "transfer" && bankAuto ? { background: "#F3F0E6" } : undefined}
+                    readOnly={(k === "transfer" && bankAuto) || (k === "grab" && grabSplit)}
+                    title={k === "transfer" && bankAuto ? "คิดจากยอดธนาคาร (การ์ดยอดโอนวันนี้)" : k === "grab" && grabSplit ? "คิดจากยอดอีเมล Grab + หลังเที่ยงคืน (ช่องข้างล่าง)" : undefined}
+                    style={(k === "transfer" && bankAuto) || (k === "grab" && grabSplit) ? { background: "#F3F0E6" } : undefined}
                     value={focusKey === "rev:" + k ? rev[k] : (rev[k] === "" ? "" : dec(A(rev[k])))}
                     onFocus={() => setFocusKey("rev:" + k)}
                     onBlur={() => setFocusKey((x) => (x === "rev:" + k ? null : x))}
@@ -4700,6 +4733,37 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
               ))}
             </div>
             </fieldset>
+            {grabSplit && (() => {
+              const pd = prevGrab ? prevGrab.d : addDaysStr(date, -1), nd = addDaysStr(date, 1);
+              const box = (id, label, val, set, ph) => (
+                <label htmlFor={id} style={{ display: "flex", alignItems: "center", gap: 8, margin: "6px 0", fontSize: 14 }}>
+                  <span style={{ flex: 1 }}>{label}</span>
+                  <input id={id} inputMode="decimal" placeholder={ph} style={{ width: "8em", textAlign: "right", padding: "6px 8px", fontSize: 15, border: "1px solid var(--rule)", borderRadius: 6, background: "#fff" }}
+                    value={focusKey === id ? val : (val === "" ? "" : dec(A(val)))}
+                    onFocus={() => setFocusKey(id)} onBlur={() => setFocusKey((x) => (x === id ? null : x))}
+                    onChange={(e) => set(numStr(e.target.value))} />
+                </label>);
+              const warn = [];
+              if (!has(day.grabEmail)) warn.push(`ยังไม่ได้กรอกยอดอีเมล Grab วันที่ ${thDate(date)}`);
+              if (!has(day.grabAfter)) warn.push("ยังไม่ได้กรอก Grab หลังเที่ยงคืน (ถ้าไม่มีออเดอร์ใส่ 0)");
+              if (prevGrab && !prevGrab.start && prevGrab.v === null) warn.push(`รอบ ${thDate(pd)} ยังไม่ได้กรอก Grab หลังเที่ยงคืน — ตอนนี้คิดเป็น 0`);
+              return (
+                <div id="grab-split" style={{ marginTop: 10, padding: "8px 10px", border: "1px solid var(--rule)", borderRadius: 8 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>เงินแกร๊ป ตามรอบร้าน (16:00–ปิดร้าน) · ยอดหลังหักค่าคอม</div>
+                  {box("g-email", `ยอดอีเมล Grab วันที่ ${thDate(date)} (ทั้งวัน)`, day.grabEmail, setGrabEmail, "รออีเมล")}
+                  <div style={{ display: "flex", gap: 8, fontSize: 14, color: "var(--soft)", margin: "2px 0" }}>
+                    <span style={{ flex: 1 }}>− หลังเที่ยงคืนของรอบ {thDate(pd)}{prevGrab && prevGrab.start ? " (ก่อนเริ่มใช้ = 0)" : ""}</span>
+                    <span style={{ width: "8em", textAlign: "right" }}>{money(grabPrevAfter)}</span>
+                  </div>
+                  {box("g-after", `+ หลังเที่ยงคืน (00:00–ปิดร้าน ${thDate(nd)}) ดูยอด "วันนี้" ในแอป Grab ตอนปิดร้าน`, day.grabAfter, setGrabAfter, "0")}
+                  <div style={{ display: "flex", gap: 8, fontSize: 14, fontWeight: 600, borderTop: "1px solid var(--rule)", paddingTop: 4 }}>
+                    <span style={{ flex: 1 }}>= เงินแกร๊ปรอบนี้</span>
+                    <span style={{ width: "8em", textAlign: "right" }}>{grabCalc === null ? "—" : money(grabCalc)}</span>
+                  </div>
+                  {warn.map((w) => <div key={w} style={{ color: "var(--red)", fontSize: 13, marginTop: 3 }}>⚠ {w}</div>)}
+                  {closed && <div style={{ color: "var(--soft)", fontSize: 12, marginTop: 3 }}>ล็อกวันแล้วก็ยังกรอก 2 ช่องนี้ได้ (เงิน Grab ไม่ผ่านลิ้นชัก)</div>}
+                </div>);
+            })()}
             <div className="grand"><span>รวมรับ</span><span className="v">{money(totalIn)}</span></div>
           </div>
 
