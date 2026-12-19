@@ -236,6 +236,18 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
   const setVendorMode = (on) => { setByVendor(on); try { localStorage.setItem("wh-buy-by-vendor", on ? "1" : "0"); } catch { /* ไม่เป็นไร */ } };   // item_id → true = กรอกเป็นหน่วยซื้อ (ลัง/แพ็ค/หิ้ว) · false = หน่วยเล็ก
   const items = data.items.filter((i) => i.is_active && !i.is_produced);
   const [biz, setBiz] = useBiz(BIZ_BUY);
+  /* ยอดคงเหลือใต้ชื่อสินค้า (19 ธ.ค. 2569 บอสหนึ่ง "ข" แก้เลย) — inv_loc_stock ณ สิ้นวันที่เลือก
+     ทุกกิจการ = ทุกที่ที่มีของ · เลือกร้าน = คลังกลาง + ร้านนั้น · ไม่ขึ้นกับหมวดค่าบริการ/ค่าใช้จ่ายบ้าน และของที่ไม่เคยมีสต๊อก */
+  const stockQ = useMemo(() => { const by = {}; for (const s of data.locStock) (by[s.item_id] ||= {})[s.location] = A(s.qty); return by; }, [data.locStock]);
+  const stockLine = (it) => {
+    if (serviceCat(data, it.category) || homeOnlyCat(data, it.category)) return null;
+    const q = stockQ[it.id] || {}, inMain = !!data.stockById[it.id];
+    if (!inMain && !Object.keys(q).length) return null;
+    const show = STOCK_COLS.filter(([k]) => (biz ? k === "main" || k === biz : true) && (q[k] || (k === "main" && inMain)));
+    if (!show.some(([k]) => q[k])) return <span className="qstk"><span className="red">หมด</span></span>;
+    return (<span className="qstk">เหลือ: {show.map(([k, n], i) => <Fragment key={k}>{i > 0 && " · "}{n} {q[k] ? <><span className={q[k] < 0 ? "red b" : ""}>{fmt(q[k])}</span> {it.unit}</> : <span className="red">หมด</span>}
+      {data.gbClosed && k in data.gbClosed && !data.gbClosed[k] && <span className="red"> (ยังไม่ปิดยอด)</span>}</Fragment>)}</span>);
+  };
   const today = {};   // item_id → รายการวันนี้
   for (const p of data.purchases) (today[p.item_id] = today[p.item_id] || []).push(p);
   const single = (id) => { const l = today[id] || []; return l.length === 1 && !l[0].bill_id ? l[0] : null; };
@@ -435,11 +447,12 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
     const defVend = it.def_vendor_name || "";
     const changed = !editing && (v.loc !== defLoc || v.paid !== defPaid || !!v.inv !== !!it.def_tax_invoice || (v.vendor || "").trim() !== defVend);   // วันนี้ต่างจากค่าปกติ → จุดเหลือง
     const showOpt = editing || !!ex[it.id];   // ค่าปกติซ่อนไว้ — แตะชื่อเพื่อกาง
+    const stk = editing ? null : stockLine(it);
     const onSel = (k, x) => (editing ? saveDef(it, { loc: "def_for_loc", paid: "def_paid_from" }[k], x)
       : k === "loc" && v.paid === "transfer" && LOC_ENT[x] ? (setD(it.id, "loc", x), setD(it.id, "ent", undefined), commit(it, { loc: x, ent: undefined })) : (setD(it.id, k, x), commit(it, { [k]: x })));
     return (
       <div key={it.id} id={"qi-" + it.id} style={flash === it.id ? { background: "var(--warn, #FFF3C4)", transition: "background .4s" } : undefined} className={"qi" + (pend ? " pend" : "") + (busy[it.id] ? " busy" : "") + ((today[it.id] || []).length ? " has" : "") + (showOpt ? " open" : "")}>
-        <div className="qn" role="button" aria-expanded={showOpt} onClick={() => !editing && setEx((x) => ({ ...x, [it.id]: !x[it.id] }))}>
+        <div className={"qn" + (stk ? " stk" : "")} role="button" aria-expanded={showOpt} onClick={() => !editing && setEx((x) => ({ ...x, [it.id]: !x[it.id] }))}>
           {editing ? <input className="qrename" aria-label="ชื่อสินค้า" value={draft[it.id]?.nm ?? it.name}
               onClick={(e) => e.stopPropagation()} onChange={(e) => setD(it.id, "nm", e.target.value)}
               onBlur={(e) => { const x = e.target.value.trim(); const drop = () => setDraft((o) => { const n = { ...o }; if (n[it.id]) { const { nm, ...r } = n[it.id]; n[it.id] = r; } return n; });
@@ -448,6 +461,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
                 saveDef(it, "name", x).then(drop); }} />
             : <b>{ho && showCat !== true ? homeShort(it.name) : it.name}</b>}{editing && <button className="link red" style={{ float: "right", marginLeft: 8 }} disabled={!!busy[it.id]}
               onClick={async (e) => { e.stopPropagation(); setBusy((b) => ({ ...b, [it.id]: true })); await deleteItem(it, reload, setMsg); setBusy((b) => { const n = { ...b }; delete n[it.id]; return n; }); }}>ลบ</button>}{showCat === true && !editing && <span className="qcat">{it.category || "ไม่มีหมวด"}</span>}{changed && <span className="qdot" title="ต่างจากค่าปกติ">●</span>}
+          {stk}
           <small>{l ? <>{l.start ? "ราคาตั้งต้น" : `เทียบ ${dTH(l.purchase_date)}`} · {fmt(lp, 2)}/{unitOf(it)}</> : "ยังไม่เคยซื้อ"}
             {hasPack(it) && (f > 1 && qty > 0
               ? <> · {fmt(qty)} {it.buy_unit} = {fmt(n4(qty * f))} {it.unit}{price != null ? ` (${fmt(price / f, 2)}/${it.unit})` : ""}</>
