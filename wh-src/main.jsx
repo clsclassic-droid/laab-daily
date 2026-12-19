@@ -231,7 +231,7 @@ async function deleteItem(it, reload, setMsg) {
   } catch (e) { window.alert(errText(e)); return false; }
 }
 
-function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
+function QuickBuy({ data, reload, setMsg, openForm, editP }) {
   const [draft, setDraft] = useState({}), [open, setOpen] = useState({}), [editCat, setEditCat] = useState(""), [q, setQ] = useState(""), [ex, setEx] = useState({});
   const [busy, setBusy] = useState({}), [err, setErr] = useState("");
   const [um, setUm] = useState({});
@@ -375,7 +375,6 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
   const otherCats = data.cats.filter((c) => noGroup(c) && !grouped.has(c.name) && items.some((i) => i.category === c.name)).map((c) => c.name);
   if (otherCats.length || items.some((i) => !i.category)) groups.push(["หมวดอื่น", "ยังไม่ได้อยู่ในหัวข้อ", [...otherCats, ...(items.some((i) => !i.category) ? [""] : [])]]);
   const diffs = items.filter((it) => { const p = single(it.id), l = last(it.id); return p && l && A(l.unit_price) > 0 && Math.abs(A(p.unit_price) - A(l.unit_price)) / A(l.unit_price) > 0.1; });
-  const quickRows = items.map((it) => single(it.id)).filter(Boolean);
   /* แยกตามร้าน: ร้าน = "ซื้อร้าน" ของวันนี้ (ไม่มีก็ใช้ค่าปกติ) · ของที่ไม่มีร้านอยู่ท้าย · ยอดรวมร้าน = ของที่ซื้อวันนี้ทุกรายการที่ร้านตรงกัน (รวมในบิล) ไว้เทียบกับบิล */
   const NOVEND = "ไม่ระบุร้าน";
   const vendorGroups = (() => {
@@ -422,23 +421,6 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
     const ks = SUB_ORDER.filter((k) => m[k]);
     return ks.map((k) => [k, ks.length > 1 ? (k === "main" ? "ใช้หลายร้าน" : QLOC.find(([x]) => x === k)[1]) : null, m[k]]);
   };
-  const restore = async () => {
-    const list = diffs.map((it) => [it, single(it.id)]);
-    if (!list.length) return setMsg("ไม่มีรายการที่ราคาต่างจากครั้งก่อน");
-    if (!window.confirm(`คืนราคาครั้งก่อน ${list.length} รายการ ?`)) return;
-    try {
-      for (const [it, p] of list) { const pr = A(last(it.id).unit_price);
-        chk(await supabase.from("inv_purchases").update({ unit_price: pr, amount: r2(A(p.qty) * pr), updated_at: new Date().toISOString() }).eq("id", p.id)); }
-      setMsg("คืนราคาครั้งก่อนแล้ว"); await reload();
-    } catch (e) { setErr(errText(e)); }
-  };
-  const clearAll = async () => {
-    if (!quickRows.length) { setDraft({}); return; }
-    if (!window.confirm(`ล้างจำนวน = ลบของที่ซื้อวันนี้ ${quickRows.length} รายการ (ไม่รวมที่อยู่ในบิล) ?`)) return;
-    try { for (const p of quickRows) chk(await supabase.from("inv_purchases").delete().eq("id", p.id)); setDraft({}); setMsg("ล้างแล้ว"); await reload(); }
-    catch (e) { setErr(errText(e)); }
-  };
-
   const renderRow = (it, showCat) => {
     const v = val(it), l = last(it.id), lock = locked(it.id), editing = editCat === (it.category || "");
     const price = priceOf(it, v), qty = A(v.qty), tot = v.am ? (A(v.amt) > 0 ? r2(A(v.amt)) : null) : qty > 0 && price != null ? r2(qty * price) : null;
@@ -536,10 +518,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
       {biz && <p className="small muted" style={{ margin: "2px 0 6px" }}>แสดงเฉพาะของ{BIZ_BUY.find(([k]) => k === biz)[1]} · ลงรายการใหม่ คชจ.ของ เป็น{BIZ_BUY.find(([k]) => k === biz)[1]}ให้เอง · พิมพ์ค้นหา = หาทุกรายการ</p>}
       {diffs.length > 0 && <p className="qwarn">⚠ ราคาต่างจากครั้งก่อนเกิน 10% · <span className="nw">{diffs.length} รายการ</span></p>}
       <div className="qtools">
-        <button className="ghost sm" onClick={restore}>คืนราคาครั้งก่อน</button>
-        <button className="ghost sm lt" onClick={clearAll}>ล้างจำนวน</button>
-        <SearchBox placeholder="หาของ... พิมพ์ 2-3 ตัวอักษร" value={q} onChange={setQ} style={{ flex: "1 1 180px" }} />
-        <button className="sm" onClick={newBill} style={{ whiteSpace: "nowrap" }}>+ ลงบิล</button>
+        {/* 19 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": เอาปุ่ม คืนราคาครั้งก่อน · ล้างจำนวน · + ลงบิล ออก (บิลเก่ายังแก้/ใส่สินค้าได้ใน BillCard) */}
+        <SearchBox placeholder="หาของ... พิมพ์ 2-3 ตัวอักษร" value={q} onChange={setQ} style={{ flex: "1 1 100%" }} />
       </div>
       <div className="qmode" role="group" aria-label="การจัดเรียง">
         <button type="button" className={"chip" + (!byVendor ? " on" : "")} onClick={() => setVendorMode(false)}>เรียงตามหมวด</button>
@@ -734,7 +714,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
   return (
     <>
       <BillCard data={data} reload={reload} setMsg={setMsg} startBill={startBill} activeId={f.billId} newReq={billReq} />
-      <QuickBuy data={data} reload={reload} setMsg={setMsg} openForm={openForm} newBill={() => setBillReq((n) => n + 1)} editP={edit} />
+      <QuickBuy data={data} reload={reload} setMsg={setMsg} openForm={openForm} editP={edit} />
       <div ref={formRef} className="card" style={bill ? { outline: "2px solid var(--accent, #2563eb)" } : null}>
         {!(formOpen || f.id || bill) ? (
           <button className="link" style={{ padding: 0, fontWeight: 600 }} onClick={() => openForm("")}>▸ ซื้อของใหม่ / ซื้อครั้งเดียว <span className="muted small">(กรอกทีละรายการ)</span></button>
