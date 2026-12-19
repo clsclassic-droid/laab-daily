@@ -1970,6 +1970,12 @@ function StockTab({ data, reload, setMsg }) {
   const renderRow = (it, s) => {
     const on = op && op.id === it.id, cost = on && A(op.qty) > 0 && s ? r2(A(op.qty) * A(s.avg_cost)) : null;
     const isWaste = on && op.to === "waste", fromShop = on && !op.editId && !isWaste && op.from && op.from !== "main";
+    // 19 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 15:42: ยอดของร้านต้นทาง ณ สิ้นวัน (inv_loc_stock) · ร้านลาบ/ก๋วยเตี๋ยว นับเฉพาะของที่ตั้งนับทุกวัน
+    const fl = on ? op.from || "main" : "main";
+    const hasQ = fl === "main" ? A(s?.qty) : A(data.locStock.find((x) => x.item_id === it.id && x.location === fl)?.qty);
+    const noCount = (fl === "ls" || fl === "ns") && it.shop_count !== "daily";
+    const notClosed = data.gbClosed && fl in data.gbClosed && !data.gbClosed[fl];
+    const over = on && !isWaste && !op.editId && !noCount && A(op.qty) > 0 && A(op.qty) > hasQ;
     const pickFrom = (k) => { const ok = moveToFor(k).some(([x]) => x === op.to); setOp({ ...op, from: k, to: ok ? op.to : (moveToFor(k)[0] || ["ls"])[0] }); };
     return (
       <div key={it.id} className={"qi st" + (on ? " on" : "")}>
@@ -1982,7 +1988,10 @@ function StockTab({ data, reload, setMsg }) {
         {on && <div className="qopt sto">
           {op.editId && <p className="warn small" style={{ flexBasis: "100%", margin: "4px 0" }}>กำลังแก้รายการ{isWaste ? "ของเสีย" : "ย้าย"}วันนี้</p>}
           {!isWaste && !op.editId && <div className="stto">ย้ายจาก {MOVE_FROM.map(([k, t]) => (
-            <button key={k} type="button" className={"chip" + ((op.from || "main") === k ? " on" : "")} onClick={() => pickFrom(k)}>{t}</button>))}</div>}
+            <button key={k} type="button" className={"chip" + ((op.from || "main") === k ? " on" : "")} onClick={() => pickFrom(k)}>{t}</button>))}
+            <span className="small stfrom">{noCount ? <span className="muted">{LOC_NAME[fl]}: ไม่ได้นับสต๊อก</span>
+              : <>{fl === "main" ? "คลังกลาง" : LOC_NAME[fl]}{hasQ ? <>มี <b className={hasQ < 0 ? "red" : ""}>{fmt(hasQ)}</b> {it.unit}</> : <span className="red">ไม่มี</span>}
+                {notClosed && <span className="red"> (ยังไม่ปิดยอด)</span>}{over && <b className="red"> · เกินที่มี ({fmt(hasQ)})</b>}</>}</span></div>}
           {!isWaste && <div className="stto">ย้ายไป {moveToFor(fromShop ? op.from : "main").map(([k, t]) => (
             <button key={k} type="button" className={"chip" + (op.to === k ? " on" : "")} onClick={() => setOp({ ...op, to: k })}>{t}</button>))}</div>}
           <label className="stq">จำนวน<input inputMode="decimal" placeholder="—" value={op.qty} autoFocus
@@ -1999,7 +2008,7 @@ function StockTab({ data, reload, setMsg }) {
             : <span className="red">สินค้านี้ยังไม่มีราคาทุน</span>}</p>}
           {cost != null && !fromShop && <p className="small muted" style={{ flexBasis: "100%", margin: "2px 0" }}>{isWaste
             ? <>ของเสีย: ตัดออกจากคลังกลาง ไม่เป็นต้นทุนของร้านไหน · ประมาณ {fmt(cost, 2)} บาท</>
-            : <>ต้นทุนของ{LOC_NAME[op.to]} ประมาณ {fmt(cost, 2)} บาท (ราคาเฉลี่ย {fmt(s.avg_cost, 2)}/{it.unit} ไม่รวม VAT){A(op.qty) > A(s.qty) ? <b className="red"> · เกินที่มี ({fmt(s.qty)})</b> : null}</>}</p>}
+            : <>ต้นทุนของ{LOC_NAME[op.to]} ประมาณ {fmt(cost, 2)} บาท (ราคาเฉลี่ย {fmt(s.avg_cost, 2)}/{it.unit} ไม่รวม VAT){A(op.qty) > A(s.qty) && op.editId ? <b className="red"> · เกินที่มี ({fmt(s.qty)})</b> : null}</>}</p>}
           {err && <p className="red" style={{ flexBasis: "100%", margin: 0 }}>{err}</p>}
           {hist === it.id && <ItemHistory item={it} date={data.date} />}
         </div>}
