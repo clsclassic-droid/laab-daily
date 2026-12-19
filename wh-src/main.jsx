@@ -29,7 +29,7 @@ const VAT_ENT_NAME = Object.fromEntries(VAT_ENTS.filter(([k]) => k));
 const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"], ["make", "ใช้ทำของ"], ["waste", "เสีย"]];
 const ENTS = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["NS", "ร้านก๋วยเตี๋ยว"]];
 const ENT_NAME = Object.fromEntries(ENTS);
-const PAY_FROM = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอนจากบัญชีร้าน"]];
+const PAY_FROM = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอน"]];
 // 3 ธ.ค. 2569: "ic" = ร้านลาบเอาของจากร้านก๋วยเตี๋ยว (คนละผู้เสียภาษี) → ตั้งหนี้ระหว่างกิจการ 2100-LS / 1140-NS · ใช้ได้เฉพาะ คชจ.ของ = ร้านลาบ
 // 3 ธ.ค. 2569 บ่าย (บอสหนึ่ง "แก้เลย" 13:53): ขยายเป็น "เอาจากร้านอื่น" ได้ทุกคู่ (คิดราคาทุน) · paid_entity = ร้านที่ให้ของ
 //   ร้านที่เอาไป: ต้นทุน / เจ้าหนี้ระหว่างกิจการ · ร้านที่ให้: ลูกหนี้ระหว่างกิจการ / ลดต้นทุน (ฐานข้อมูล wh_post_purchase + inv_ic_accounts)
@@ -45,7 +45,14 @@ const defGiver = (loc) => (loc === "ls" ? "NS" : loc === "ns" ? "LS" : (ENTS.fin
 const icGiver = (loc, ent) => (ent && ENT_NAME[ent] && ent !== LOC_ENT[loc] ? ent : defGiver(loc));
 const icErr = (loc, paid) => (paid === IC && !LOC_ENT[loc] ? `"${IC_NAME}" ใช้ได้เมื่อ คชจ.ของ เป็นร้าน (ไม่ใช่คลังกลาง/บ้าน)` : "");
 /* 19 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 03:23: "เงินโอน" → "โอนจากบัญชี<ร้านที่จ่าย>" เช่น โอนจากบัญชีร้านก๋วยเตี๋ยว (แสดงอย่างเดียว ไม่แตะการลงบัญชี) */
-const TR_NAME = (ent) => "โอนจากบัญชี" + (ENT_NAME[ent] || "ร้าน");
+const TR_NAME = (ent) => "โอนจากบัญชี" + (ENT_NAME[ent] || "ส่วนตัว");
+/* 19 ธ.ค. 2569 11:33 (บอสหนึ่ง "แก้เลย"): ตัวเลือก "โอน" + เลือกบัญชีที่โอน ร้าน/ส่วนตัว · ร้านอื่น = ตั้งหนี้ระหว่างร้าน (DB 48) · ส่วนตัว = paid_entity null (เงินบอส เหมือนกองกลาง)
+   ค่าตั้งต้น = บัญชีร้านตาม คชจ.ของ · คลังกลาง/บ้าน = บัญชีที่เลือกครั้งล่าสุด (จำในเครื่อง wh-tr-ent) */
+const ME = "ME";
+const TR_ACCS = [["LS", "บัญชีร้านลาบ"], ["NS", "บัญชีร้านก๋วยเตี๋ยว"], ["GBS", "บัญชีซัน"], ["GBK", "บัญชีเกด"], [ME, "บัญชีส่วนตัว"]];
+const lastTr = () => { try { const v = localStorage.getItem("wh-tr-ent"); return TR_ACCS.some(([k]) => k === v) ? v : null; } catch { return null; } };
+const keepTr = (v) => { try { localStorage.setItem("wh-tr-ent", v); } catch { /* ไม่เป็นไร */ } };
+const trAcc = (loc, ent) => (ent === ME ? ME : ent || LOC_ENT[loc] || lastTr() || "LS");
 const payName = (pf, ent) => (pf === "transfer" ? TR_NAME(ent) : PAID_NAME[pf] + (ent && !noEnt(pf) ? " " + ENT_NAME[ent] : ""));
 const paidTxt = (p) => payName(p.paid_from, p.paid_entity);
 
@@ -193,9 +200,9 @@ function useBiz(list) {
 const BizChips = ({ list, biz, setBiz }) => (
   <div className="qmode biz" role="group" aria-label="เลือกกิจการ" style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "0 0 4px" }}>
     {list.map(([k, t]) => <button key={k || "all"} type="button" className={"chip" + (biz === k ? " on" : "")} style={{ whiteSpace: "nowrap", margin: 0 }} aria-pressed={biz === k} onClick={() => setBiz(k)}>{t}</button>)}</div>);
-const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "เงินโอน"], ["credit", "เงินเชื่อ"], [IC, "เอาจากร้านอื่น"]];
+const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอน"], ["credit", "เงินเชื่อ"], [IC, "เอาจากร้านอื่น"]];
 const dTH = (d) => { const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${+d.slice(8)} ${m[+d.slice(5, 7) - 1]}`; };
-const entFor = (loc, paid, ent) => (paid === IC ? icGiver(loc, ent) : noEnt(paid) ? null : LOC_ENT[loc] || ent || "LS");
+const entFor = (loc, paid, ent) => (paid === IC ? icGiver(loc, ent) : noEnt(paid) ? null : paid === "transfer" ? (trAcc(loc, ent) === ME ? null : trAcc(loc, ent)) : LOC_ENT[loc] || (ent === ME ? null : ent) || "LS");
 
 /* ลบสินค้า (4 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): มีข้อมูลค้าง (ซื้อ/ย้าย/นับ/ตั้งขาย) → เตือนพร้อมวันที่ ไม่ลบ · ไม่มี → ยืนยันแล้วลบ
    ฐานข้อมูลตรวจซ้ำตอนลบจริง (inv_item_delete) · ใช้ทั้งเมนูสินค้า และโหมด "แก้รายการของในหมวดนี้" หน้าซื้อของ */
@@ -248,8 +255,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
   // ค่าที่แสดง = ที่กำลังพิมพ์ ?? รายการวันนี้ ?? ค่าปกติของสินค้า (จำนวน/ราคา แปลงเป็นหน่วยที่กรอก)
   const val = (it) => {
     const p = single(it.id), d = draft[it.id] || {}, f = fac(it);
-    const base = p ? { qty: String(n4(A(p.qty) / f)), price: p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price))), amt: String(p.amount ?? ""), am: Math.abs(A(p.qty) * A(p.unit_price) - A(p.amount)) > 0.005, loc: p.for_loc, paid: p.paid_from, ent: p.paid_entity, inv: p.has_tax_invoice, vendor: p.vendor_name || "", note: p.note || "" }
-      : { qty: "", price: "", amt: "", am: false, loc: bizLoc(it), paid: it.def_paid_from || "pool", ent: it.def_paid_entity, inv: !!it.def_tax_invoice, vendor: it.def_vendor_name || "", note: "" };
+    const base = p ? { qty: String(n4(A(p.qty) / f)), price: p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price))), amt: String(p.amount ?? ""), am: Math.abs(A(p.qty) * A(p.unit_price) - A(p.amount)) > 0.005, loc: p.for_loc, paid: p.paid_from, ent: p.paid_from === "transfer" && !p.paid_entity ? ME : p.paid_entity, inv: p.has_tax_invoice, vendor: p.vendor_name || "", note: p.note || "" }
+      : { qty: "", price: "", amt: "", am: false, loc: bizLoc(it), paid: it.def_paid_from || "pool", ent: LOC_ENT[bizLoc(it)] && it.def_paid_from === "transfer" ? undefined : it.def_paid_entity, inv: !!it.def_tax_invoice, vendor: it.def_vendor_name || "", note: "" };
     return { ...base, ...d };
   };
   const last = (id) => data.lastBy[id];
@@ -317,7 +324,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
     if (serviceCat(data, it.category) && v.am && A(v.amt) > 0 && !(A(v.qty) > 0)) v.qty = "1";
     const qty = A(v.qty), price = priceOf(it, v);
     if (v.am && A(v.amt) > 0 && !(qty > 0)) { setErr(`${it.name}: ใส่จำนวนก่อน แล้วระบบจะคิดราคาต่อหน่วยให้`); return; }
-    if (!p && !(qty > 0)) { setDraft((x) => { const n = { ...x }; if (patch.loc || patch.paid || patch.inv !== undefined || patch.vendor !== undefined || patch.note !== undefined) n[it.id] = { ...n[it.id], ...patch }; else delete n[it.id]; return n; }); return; }
+    if (!p && !(qty > 0)) { setDraft((x) => { const n = { ...x }; if (patch.loc || patch.paid || "ent" in patch || patch.inv !== undefined || patch.vendor !== undefined || patch.note !== undefined) n[it.id] = { ...n[it.id], ...patch }; else delete n[it.id]; return n; }); return; }
     if (qty > 0 && price == null) return;   // ยังไม่มีราคา — รอใส่ราคา (แถวสีส้ม)
     if (qty > 0 && icErr(v.loc, v.paid)) { setErr(`${it.name}: ${icErr(v.loc, v.paid)}`); return; }
     setBusy((b) => ({ ...b, [it.id]: true })); setErr("");
@@ -428,7 +435,8 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
     const defVend = it.def_vendor_name || "";
     const changed = !editing && (v.loc !== defLoc || v.paid !== defPaid || !!v.inv !== !!it.def_tax_invoice || (v.vendor || "").trim() !== defVend);   // วันนี้ต่างจากค่าปกติ → จุดเหลือง
     const showOpt = editing || !!ex[it.id];   // ค่าปกติซ่อนไว้ — แตะชื่อเพื่อกาง
-    const onSel = (k, x) => (editing ? saveDef(it, { loc: "def_for_loc", paid: "def_paid_from" }[k], x) : (setD(it.id, k, x), commit(it, { [k]: x })));
+    const onSel = (k, x) => (editing ? saveDef(it, { loc: "def_for_loc", paid: "def_paid_from" }[k], x)
+      : k === "loc" && v.paid === "transfer" && LOC_ENT[x] ? (setD(it.id, "loc", x), setD(it.id, "ent", undefined), commit(it, { loc: x, ent: undefined })) : (setD(it.id, k, x), commit(it, { [k]: x })));
     return (
       <div key={it.id} id={"qi-" + it.id} style={flash === it.id ? { background: "var(--warn, #FFF3C4)", transition: "background .4s" } : undefined} className={"qi" + (pend ? " pend" : "") + (busy[it.id] ? " busy" : "") + ((today[it.id] || []).length ? " has" : "") + (showOpt ? " open" : "")}>
         <div className="qn" role="button" aria-expanded={showOpt} onClick={() => !editing && setEx((x) => ({ ...x, [it.id]: !x[it.id] }))}>
@@ -465,12 +473,15 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
               {(ho ? HOME_OPT : QLOC).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>
           <span className="qp"><span className="ql">ใช้เงิน</span>
             <select className={"qs" + chg(v.paid, defPaid)} disabled={lock} value={editing ? defPaid : v.paid} onChange={(e) => onSel("paid", e.target.value)}>
-              {QPAY.map(([k, t]) => <option key={k} value={k}>{k === "transfer" ? TR_NAME(LOC_ENT[editing ? defLoc : v.loc] || (editing ? it.def_paid_entity : v.ent) || "LS") : t}</option>)}</select>{(editing ? defPaid : v.paid) !== IC && <span className="ql">จ่าย</span>}
+              {QPAY.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>{(editing ? defPaid : v.paid) !== IC && <span className="ql">จ่าย</span>}
             {(editing ? defPaid : v.paid) === IC && <select className="qs" aria-label="เอาจากร้าน" disabled={lock}
                 value={icGiver(editing ? defLoc : v.loc, editing ? it.def_paid_entity : v.ent)}
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
                 {ENTS.filter(([k]) => k !== LOC_ENT[editing ? defLoc : v.loc]).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
-            {!noEnt(editing ? defPaid : v.paid) && (editing ? defPaid : v.paid) !== IC && (editing ? defLoc : v.loc) === "main" &&
+            {!editing && v.paid === "transfer" && <select className={"qs" + (trAcc(v.loc, v.ent) !== (LOC_ENT[v.loc] || trAcc(v.loc, v.ent)) ? " chg" : "")} aria-label="โอนจากบัญชี" disabled={lock} value={trAcc(v.loc, v.ent)}
+                onChange={(e) => { const x = e.target.value; if (!LOC_ENT[v.loc]) keepTr(x); setD(it.id, "ent", x); commit(it, { ent: x }); }}>
+                {TR_ACCS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
+            {!noEnt(editing ? defPaid : v.paid) && (editing ? defPaid : v.paid) !== IC && (editing || v.paid !== "transfer") && (editing ? defLoc : v.loc) === "main" &&
               <select className="qs" disabled={lock} value={(editing ? it.def_paid_entity : v.ent) || "LS"}
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
                 {ENTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</span>
@@ -565,7 +576,7 @@ function BuySummary({ data }) {
   return (
     <div className="card"><h2>ยอดซื้อวันนี้ แยกตาม คชจ.ของ</h2>
       <div className="scroll"><table className="grid">
-        <thead><tr><th>คชจ.ของ</th>{QPAY.map(([k, t]) => <th key={k}>{k === "transfer" ? "โอนจากบัญชีร้าน" : t}</th>)}<th>รวม</th></tr></thead>
+        <thead><tr><th>คชจ.ของ</th>{QPAY.map(([k, t]) => <th key={k}>{t}</th>)}<th>รวม</th></tr></thead>
         <tbody>{QLOC.filter(([k]) => by[k]).map(([k, t]) => { const s = cols.reduce((a, c) => a + (by[k][c] || 0), 0); all += s;
           return <tr key={k}><td>{t}</td>{cols.map((c) => <td key={c} className="r">{by[k][c] ? fmt(by[k][c], 2) : "—"}</td>)}<td className="r b">{fmt(s, 2)}</td></tr>; })}</tbody>
         <tfoot><tr><td>รวม</td>{cols.map((c) => <td key={c}></td>)}<td className="r">{fmt(all, 2)}</td></tr></tfoot>
@@ -576,7 +587,7 @@ function BuySummary({ data }) {
 
 /* ── เมนูซื้อของ ── */
 const EMPTY = { id: null, name: "", cat: "", unit: "", tier2: false, qty: "", price: "", total: "", last: "total",
-  forLoc: "main", paidFrom: "pool", paidEnt: "LS", inv: false, vatEnt: "", vendor: "", note: "", paidNow: "", nowFrom: "pool", nowEnt: "LS", billId: null, origAmt: 0,
+  forLoc: "main", paidFrom: "pool", paidEnt: "", inv: false, vatEnt: "", vendor: "", note: "", paidNow: "", nowFrom: "pool", nowEnt: "LS", billId: null, origAmt: 0,
   inner: "", pack: "", byPack: true };   // หน่วยซื้อ (28 พ.ย.): สินค้าใหม่ หน่วย = ที่ซื้อมา (แพ็ค) · inner/pack = ข้างในมีกี่อะไร (12 ขวด) · byPack = กรอกเป็นหน่วยซื้อ
 const billLeft = (data, b) => r2(A(b.amount) - (data.billSum[b.id] || 0));
 const dm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
@@ -642,14 +653,14 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
           /* 6 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": จำค่าที่เลือกตอนซื้อครั้งแรกเป็นค่าปกติของสินค้า (คชจ.ของ / จ่ายจาก / ร้านที่ซื้อ)
              เดิมไม่ใส่ → def_for_loc = main ของไปอยู่กลุ่ม "ใช้หลายร้าน" */
           def_for_loc: f.forLoc || "main",
-          ...(f.paidFrom && f.paidFrom !== IC ? { def_paid_from: f.paidFrom, def_paid_entity: noEnt(f.paidFrom) ? null : (f.paidEnt || null), def_vendor_name: f.vendor.trim() || null } : {}) })
+          ...(f.paidFrom && f.paidFrom !== IC ? { def_paid_from: f.paidFrom, def_paid_entity: noEnt(f.paidFrom) || f.paidEnt === ME ? null : (f.paidEnt || null), def_vendor_name: f.vendor.trim() || null } : {}) })
           .select("id").single()).id;
       }
       const moveTo = f.id && !f.billId && f.date && /^\d{4}-\d{2}-\d{2}$/.test(f.date) ? f.date : null;   // แก้วันที่ซื้อ (เฉพาะรายการเดี่ยวที่ไม่อยู่ในบิล)
       if (icErr(f.forLoc, f.paidFrom)) throw new Error(icErr(f.forLoc, f.paidFrom));
       const isIc = f.paidFrom === IC;
       const row = { purchase_date: moveTo || (bill ? bill.bill_date : data.date), item_id: itemId, qty: baseQty, unit_price: basePrice, amount: total, has_tax_invoice: isIc ? false : f.inv, vat_entity: !isIc && f.inv && f.vatEnt ? f.vatEnt : null,
-        for_loc: f.forLoc, paid_from: f.paidFrom, paid_entity: isIc ? giverF : noEnt(f.paidFrom) ? null : f.paidEnt,
+        for_loc: f.forLoc, paid_from: f.paidFrom, paid_entity: isIc ? giverF : noEnt(f.paidFrom) ? null : f.paidFrom === "transfer" ? (trAcc(f.forLoc, f.paidEnt) === ME ? null : trAcc(f.forLoc, f.paidEnt)) : (f.paidEnt && f.paidEnt !== ME ? f.paidEnt : LOC_ENT[f.forLoc] || "LS"),
         vendor_name: isIc ? ENT_NAME[giverF] : f.vendor.trim() || null, note: f.note.trim() || null, bill_id: f.billId || null };
       const now = f.paidFrom === "credit" && !f.id && !bill ? A(f.paidNow) : 0;
       if (now > total) throw new Error("จ่ายไปแล้วมากกว่ายอดซื้อ");
@@ -673,7 +684,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
     const it = data.itemById[p.item_id] || {};
     setF({ id: p.id, date: p.purchase_date, name: it.name || "", cat: it.category || "", unit: it.unit || "", tier2: it.tier === 2, qty: String(p.qty),
       price: String(p.unit_price ?? ""), total: String(p.amount), last: "total", forLoc: p.for_loc, paidFrom: p.paid_from,
-      paidEnt: p.paid_entity || "LS", inv: p.has_tax_invoice, vatEnt: p.vat_entity || "", vendor: p.vendor_name || "", note: p.note || "", paidNow: "", nowFrom: "pool", nowEnt: "LS",
+      paidEnt: p.paid_entity || (p.paid_from === "transfer" ? ME : "LS"), inv: p.has_tax_invoice, vatEnt: p.vat_entity || "", vendor: p.vendor_name || "", note: p.note || "", paidNow: "", nowFrom: "pool", nowEnt: "LS",
       billId: p.bill_id || null, origAmt: p.bill_id ? A(p.amount) : 0, inner: "", pack: "", byPack: false });   // แก้รายการเดิม = กรอกเป็นหน่วยเล็ก
     showForm();
   };
@@ -751,10 +762,13 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
             <select value={hoF ? "home" : f.forLoc} disabled={hoF} onChange={(e) => set("forLoc", e.target.value)}>{(hoF ? HOME_OPT : LOCS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>
           <label>จ่ายจาก
-            <select value={f.paidFrom} disabled={!!bill} onChange={(e) => set("paidFrom", e.target.value)}>{PAID.map(([k, v]) => <option key={k} value={k}>{k === "transfer" ? TR_NAME(LOC_ENT[f.forLoc] || f.paidEnt) : v}</option>)}</select>
+            <select value={f.paidFrom} disabled={!!bill} onChange={(e) => set("paidFrom", e.target.value)}>{PAID.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>
-          {!noEnt(f.paidFrom) && f.paidFrom !== IC && <label>ของร้าน
-            <select value={f.paidEnt} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          {f.paidFrom === "transfer" && <label>จากบัญชี
+            <select value={trAcc(f.forLoc, f.paidEnt)} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{TR_ACCS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          </label>}
+          {!noEnt(f.paidFrom) && f.paidFrom !== IC && f.paidFrom !== "transfer" && <label>ของร้าน
+            <select value={f.paidEnt && f.paidEnt !== ME ? f.paidEnt : LOC_ENT[f.forLoc] || "LS"} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>}
           {f.paidFrom === IC && <label>เอาจากร้าน
             <select value={giverF} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.filter(([k]) => k !== LOC_ENT[f.forLoc]).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
