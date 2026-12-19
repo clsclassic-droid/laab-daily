@@ -201,6 +201,10 @@ const BizChips = ({ list, biz, setBiz }) => (
   <div className="qmode biz" role="group" aria-label="เลือกกิจการ" style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "0 0 4px" }}>
     {list.map(([k, t]) => <button key={k || "all"} type="button" className={"chip" + (biz === k ? " on" : "")} style={{ whiteSpace: "nowrap", margin: 0 }} aria-pressed={biz === k} onClick={() => setBiz(k)}>{t}</button>)}</div>);
 const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอน"], ["credit", "เงินเชื่อ"], [IC, "เอาจากร้านอื่น"]];
+/* 19 ธ.ค. 2569 บอสหนึ่ง "ก" แก้เลย: สินค้าที่มีสต๊อกคลังกลาง → "เอาจากร้านอื่น" ไปทำที่หน้าสต๊อก (ย้ายจาก) แทน
+   ยังเลือกได้กับของที่ไม่เก็บสต๊อก (ข้าวสวย ค่าข้าวพนักงาน ฯลฯ) · รายการเดิมที่เป็น ic อยู่แล้วยังแสดงตัวเลือกนี้ */
+const stockItem = (data, id) => !!(id && data.stockById && data.stockById[id]);
+const payOpts = (list, data, id, cur) => (stockItem(data, id) && cur !== IC ? list.filter(([k]) => k !== IC) : list);
 const dTH = (d) => { const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${+d.slice(8)} ${m[+d.slice(5, 7) - 1]}`; };
 const entFor = (loc, paid, ent) => (paid === IC ? icGiver(loc, ent) : noEnt(paid) ? null : paid === "transfer" ? (trAcc(loc, ent) === ME ? null : trAcc(loc, ent)) : LOC_ENT[loc] || (ent === ME ? null : ent) || "LS");
 
@@ -487,7 +491,7 @@ function QuickBuy({ data, reload, setMsg, openForm, newBill, editP }) {
               {(ho ? HOME_OPT : QLOC).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>
           <span className="qp"><span className="ql">ใช้เงิน</span>
             <select className={"qs" + chg(v.paid, defPaid)} disabled={lock} value={editing ? defPaid : v.paid} onChange={(e) => onSel("paid", e.target.value)}>
-              {QPAY.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>{(editing ? defPaid : v.paid) !== IC && <span className="ql">จ่าย</span>}
+              {payOpts(QPAY, data, it.id, editing ? defPaid : v.paid).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>{(editing ? defPaid : v.paid) !== IC && <span className="ql">จ่าย</span>}
             {(editing ? defPaid : v.paid) === IC && <select className="qs" aria-label="เอาจากร้าน" disabled={lock}
                 value={icGiver(editing ? defLoc : v.loc, editing ? it.def_paid_entity : v.ent)}
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
@@ -776,7 +780,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
             <select value={hoF ? "home" : f.forLoc} disabled={hoF} onChange={(e) => set("forLoc", e.target.value)}>{(hoF ? HOME_OPT : LOCS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>
           <label>จ่ายจาก
-            <select value={f.paidFrom} disabled={!!bill} onChange={(e) => set("paidFrom", e.target.value)}>{PAID.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <select value={f.paidFrom} disabled={!!bill} onChange={(e) => set("paidFrom", e.target.value)}>{payOpts(PAID, data, known?.id, f.paidFrom).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>
           {f.paidFrom === "transfer" && <label>จากบัญชี
             <select value={trAcc(f.forLoc, f.paidEnt)} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{TR_ACCS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
@@ -1691,6 +1695,9 @@ function IcTab({ date, setMsg }) {
 /* ── เมนูสต๊อก (27 พ.ย. 2569 บอสหนึ่ง "แก้เลย"): รายการของในคลังกลาง · แตะชื่อ → เลือกร้าน + จำนวน → ย้าย / ของเสีย ──
    ย้ายไปร้าน = ร้านนั้นใช้ไปแล้ว (ต้นทุนร้านตามราคาเฉลี่ย) เหมือนการเบิกเดิม (inv_moves kind draw) */
 const MOVE_TO = [["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["home", "บ้าน"]];
+// 19 ธ.ค. 2569 บอสหนึ่ง "ก" แก้เลย: ย้ายจากร้านอื่น (เดิมต้องลงหน้ารายจ่าย "เอาจากร้านอื่น") → inv_purchases paid_from ic คิดราคาทุนเฉลี่ย ตั้งหนี้ระหว่างร้าน คลังกลางไม่ลด
+const MOVE_FROM = [["main", "คลังกลาง"], ["ls", "ร้านลาบ"], ["ns", "ก๋วยเตี๋ยว"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"]];
+const moveToFor = (from) => (from === "main" ? MOVE_TO : MOVE_TO.filter(([k]) => k !== from && LOC_ENT[k]));
 /* ── ประวัติสินค้า (8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 15:47) — ปุ่ม "ดูประวัติ" ในหน้าสต๊อก
    ทุกรายการของสินค้านี้ในเดือนที่เลือก เรียงวันที่: ซื้อ (ทุกที่ รวมซื้อให้ร้านตรง) · ย้าย · ของเสีย · ปรับยอด/นับ · ผลิต
    ยอดยกมาต้นเดือน + คงเหลือคลังกลางหลังแต่ละรายการ (คิดแบบเดียวกับ inv_main_stock) · ดึงทีละ 1,000 แถว + นับเทียบ (fetchAll) */
@@ -1724,6 +1731,7 @@ function ItemHistory({ item, date }) {
   const dd = (d) => `${+d.slice(8)} ${TH[+d.slice(5, 7) - 1]}`;
   const what = (e) => {
     if (e.kind === "buy") { const p = e.p;
+      if (p.paid_from === IC) return <>ย้าย {ENT_NAME[p.paid_entity] || p.paid_entity} → {locName(p.for_loc)} <span className="small muted">(ตั้งหนี้ระหว่างร้าน)</span><div className="small muted">ราคาทุน {fmt(p.unit_price, 2)}/{item.unit} = {fmt(p.amount, 2)} บ.{p.note ? " · " + p.note : ""}</div></>;
       return <>ซื้อ{p.vendor_name ? " จาก" + p.vendor_name : ""} · ให้{locName(p.for_loc)}<div className="small muted">{fmt(p.unit_price, 2)}/{item.unit} = {fmt(p.amount, 2)} บ.{p.note ? " · " + p.note : ""}</div></>; }
     const x = e.m, k = x.source === "make" && x.kind === "produce" ? "ทำเอง" : HIST_KIND[x.kind] || x.kind;
     const path = x.kind === "waste" ? `จาก${locName(x.from_loc)}` : x.from_loc && x.to_loc ? `${locName(x.from_loc)} → ${locName(x.to_loc)}` : x.to_loc ? `ที่${locName(x.to_loc)}` : `ที่${locName(x.from_loc)}`;
@@ -1904,11 +1912,25 @@ function StockTab({ data, reload, setMsg }) {
   const cats = [...new Set(shownRows.map(({ it }) => it.category || ""))];
   const totalVal = r2(rows.reduce((t, { s }) => t + A(s.value), 0));
 
-  const openRow = (it) => { setErr(""); setOp((o) => (o && o.id === it.id && !o.editId ? null : { id: it.id, to: o?.to && o.to !== "waste" ? o.to : "ls", qty: "", note: "", editId: null })); };
+  const openRow = (it) => { setErr(""); setOp((o) => (o && o.id === it.id && !o.editId ? null : { id: it.id, from: "main", to: o?.to && o.to !== "waste" ? o.to : "ls", qty: "", note: "", editId: null })); };
   const save = async (waste) => {
     setErr("");
     const it = data.itemById[op.id], to = waste ? "waste" : op.to, qty = A(op.qty);
     if (!(qty > 0)) return setErr("ใส่จำนวน");
+    const from = op.editId || waste ? "main" : op.from || "main";
+    if (from !== "main") {
+      const pr = icCost(it);
+      if (!LOC_ENT[to] || to === from) return setErr("เลือกร้านที่ย้ายไป (ต้องเป็นคนละร้าน)");
+      if (!(pr > 0)) return setErr("สินค้านี้ยังไม่มีราคาทุน — ลงที่หน้ารายจ่าย \"เอาจากร้านอื่น\" แทน");
+      setBusy(true);
+      try {
+        chk(await supabase.from("inv_purchases").insert({ purchase_date: data.date, item_id: op.id, qty, unit_price: pr, amount: r2(qty * pr), has_tax_invoice: false,
+          for_loc: to, paid_from: IC, paid_entity: LOC_ENT[from], vendor_name: ENT_NAME[LOC_ENT[from]], note: op.note.trim() || null }));
+        setMsg(`ย้าย ${it?.name} ${fmt(qty)} ${it?.unit || ""} จาก${LOC_NAME[from]}ไป${LOC_NAME[to]} แล้ว (ตั้งหนี้ระหว่างร้าน)`);
+        setOp(null); await reload();
+      } catch (e) { setErr(errText(e)); }
+      return setBusy(false);
+    }
     setBusy(true);
     try {
       const row = { move_date: data.date, kind: waste ? "waste" : "draw", item_id: op.id, qty, from_loc: "main", to_loc: waste ? null : to, source: "wh", note: op.note.trim() || null };
@@ -1927,6 +1949,15 @@ function StockTab({ data, reload, setMsg }) {
     catch (e) { window.alert(errText(e)); }
   };
   const draws = data.moves.filter((m) => !m.make_id).sort((a, b) => a.created_at.localeCompare(b.created_at));   // ทำของ แสดงในการ์ด "ทำของ"
+  // ราคาทุนตอนย้ายจากร้านอื่น = ราคาเฉลี่ยคลังกลาง (ไม่รวม VAT) · ไม่มี → ราคาซื้อครั้งก่อน
+  const icCost = (it) => { const a = A(data.stockById[it?.id]?.avg_cost); return r2(a > 0 ? a : A(data.lastBy[it?.id]?.unit_price)); };
+  const icMoves = data.purchases.filter((p) => p.paid_from === IC && stockItem(data, p.item_id)).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const delIc = async (p) => {
+    const it = data.itemById[p.item_id];
+    if (!window.confirm(`ลบการย้าย "${it?.name}" ${fmt(p.qty)} ${it?.unit || ""} จาก${ENT_NAME[p.paid_entity] || ""}ไป${LOC_NAME[p.for_loc] || ""} ? (หนี้ระหว่างร้านรายการนี้จะหายไปด้วย)`)) return;
+    try { chk(await supabase.from("inv_purchases").delete().eq("id", p.id)); setMsg("ลบแล้ว"); await reload(); }
+    catch (e) { window.alert(errText(e)); }
+  };
   // แถวที่กำลังแก้ แต่ของหมดแล้ว (ไม่อยู่ในรายการ) → แสดงไว้บนสุด
   const editOnly = op?.editId && !rows.some(({ it }) => it.id === op.id) ? data.itemById[op.id] : null;
 
@@ -1938,7 +1969,8 @@ function StockTab({ data, reload, setMsg }) {
     return <span className="small muted" style={{ marginLeft: 10 }}>ซื้อล่าสุด {+d} {TH_M[+m - 1]} {+y + 543} · {fmt(x.qty)} {it.unit}{it.buy_unit && A(it.pack_qty) > 1 ? ` (1 ${it.buy_unit} = ${fmt(it.pack_qty)} ${it.unit})` : ""}</span>; };
   const renderRow = (it, s) => {
     const on = op && op.id === it.id, cost = on && A(op.qty) > 0 && s ? r2(A(op.qty) * A(s.avg_cost)) : null;
-    const isWaste = on && op.to === "waste";
+    const isWaste = on && op.to === "waste", fromShop = on && !op.editId && !isWaste && op.from && op.from !== "main";
+    const pickFrom = (k) => { const ok = moveToFor(k).some(([x]) => x === op.to); setOp({ ...op, from: k, to: ok ? op.to : (moveToFor(k)[0] || ["ls"])[0] }); };
     return (
       <div key={it.id} className={"qi st" + (on ? " on" : "")}>
         <div className="qn" role="button" aria-expanded={!!on} onClick={() => openRow(it)}>
@@ -1949,18 +1981,23 @@ function StockTab({ data, reload, setMsg }) {
           {s && A(s.value) ? <small className="muted"> · {fmt(s.value, 0)} บ.</small> : null}</div>
         {on && <div className="qopt sto">
           {op.editId && <p className="warn small" style={{ flexBasis: "100%", margin: "4px 0" }}>กำลังแก้รายการ{isWaste ? "ของเสีย" : "ย้าย"}วันนี้</p>}
-          {!isWaste && <div className="stto">ย้ายไป {MOVE_TO.map(([k, t]) => (
+          {!isWaste && !op.editId && <div className="stto">ย้ายจาก {MOVE_FROM.map(([k, t]) => (
+            <button key={k} type="button" className={"chip" + ((op.from || "main") === k ? " on" : "")} onClick={() => pickFrom(k)}>{t}</button>))}</div>}
+          {!isWaste && <div className="stto">ย้ายไป {moveToFor(fromShop ? op.from : "main").map(([k, t]) => (
             <button key={k} type="button" className={"chip" + (op.to === k ? " on" : "")} onClick={() => setOp({ ...op, to: k })}>{t}</button>))}</div>}
           <label className="stq">จำนวน<input inputMode="decimal" placeholder="—" value={op.qty} autoFocus
             onChange={(e) => setOp({ ...op, qty: e.target.value.replace(/[^0-9.]/g, "") })} /><span className="qu">{it.unit}</span></label>
           <label className="stn">หมายเหตุ<input value={op.note} onChange={(e) => setOp({ ...op, note: e.target.value })} /></label>
           <div className="sta">
             {(!op.editId || !isWaste) && <button disabled={busy} onClick={() => save(false)}>{busy ? "กำลังบันทึก…" : op.editId ? "บันทึกที่แก้" : "ย้าย"}</button>}
-            {(!op.editId || isWaste) && <button className="ghost red" disabled={busy} onClick={() => save(true)}>{op.editId ? "บันทึกของเสียที่แก้" : "ของเสีย"}</button>}
+            {(!op.editId || isWaste) && !fromShop && <button className="ghost red" disabled={busy} onClick={() => save(true)}>{op.editId ? "บันทึกของเสียที่แก้" : "ของเสีย"}</button>}
             <button className="ghost" onClick={() => setOp(null)}>ยกเลิก</button>
             <button type="button" className="ghost" onClick={() => setHist(hist === it.id ? null : it.id)}>{hist === it.id ? "ปิดประวัติ" : "ดูประวัติ"}</button>
           </div>
-          {cost != null && <p className="small muted" style={{ flexBasis: "100%", margin: "2px 0" }}>{isWaste
+          {fromShop && A(op.qty) > 0 && <p className="small muted" style={{ flexBasis: "100%", margin: "2px 0" }}>{icCost(it) > 0
+            ? <>{LOC_NAME[op.to]}ค้าง{LOC_NAME[op.from]} {fmt(r2(A(op.qty) * icCost(it)), 2)} บาท (ราคาทุน {fmt(icCost(it), 2)}/{it.unit}) · ตั้งหนี้ระหว่างร้านให้เอง · คลังกลางไม่ลด</>
+            : <span className="red">สินค้านี้ยังไม่มีราคาทุน</span>}</p>}
+          {cost != null && !fromShop && <p className="small muted" style={{ flexBasis: "100%", margin: "2px 0" }}>{isWaste
             ? <>ของเสีย: ตัดออกจากคลังกลาง ไม่เป็นต้นทุนของร้านไหน · ประมาณ {fmt(cost, 2)} บาท</>
             : <>ต้นทุนของ{LOC_NAME[op.to]} ประมาณ {fmt(cost, 2)} บาท (ราคาเฉลี่ย {fmt(s.avg_cost, 2)}/{it.unit} ไม่รวม VAT){A(op.qty) > A(s.qty) ? <b className="red"> · เกินที่มี ({fmt(s.qty)})</b> : null}</>}</p>}
           {err && <p className="red" style={{ flexBasis: "100%", margin: 0 }}>{err}</p>}
@@ -1982,7 +2019,7 @@ function StockTab({ data, reload, setMsg }) {
           <SearchBox placeholder="หาของ..." value={q} onChange={setQ} style={{ flex: "1 1 200px" }} />
           <label className="chk"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> แสดงที่หมดแล้ว</label>
         </div>
-        <p className="small muted">แตะชื่อสินค้า → เลือกร้าน ใส่จำนวน → กด "ย้าย" (ร้านนั้นใช้ไป เป็นต้นทุนของร้าน) หรือ "ของเสีย"</p>
+        <p className="small muted">แตะชื่อสินค้า → เลือกร้าน ใส่จำนวน → กด "ย้าย" (ร้านนั้นใช้ไป เป็นต้นทุนของร้าน) หรือ "ของเสีย" · ร้านเอาของจากร้านอื่น เลือก "ย้ายจาก" เป็นร้านนั้น (ตั้งหนี้ระหว่างร้าน คลังกลางไม่ลด)</p>
         {editOnly && renderRow(editOnly, data.stockById[editOnly.id])}
         {!shownRows.length ? <p className="muted">{qs ? "ไม่พบ" : "ยังไม่มีของในคลังกลาง — ของที่ซื้อแบบ คชจ.ของ คลังกลาง จะมาอยู่ที่นี่"}</p> :
           cats.map((c) => { const inCat = shownRows.filter(({ it }) => (it.category || "") === c);
@@ -1993,8 +2030,8 @@ function StockTab({ data, reload, setMsg }) {
       </div>
 
       <div className="card">
-        <h2>ย้าย / ของเสีย วันนี้ ({draws.length} รายการ)</h2>
-        {!draws.length ? <p className="muted">ยังไม่มีการย้ายของ</p> : (
+        <h2>ย้าย / ของเสีย วันนี้ ({draws.length + icMoves.length} รายการ)</h2>
+        {!draws.length && !icMoves.length ? <p className="muted">ยังไม่มีการย้ายของ</p> : (
           <div className="scroll"><table className="grid">
             <thead><tr><th>สินค้า</th><th>จำนวน</th><th>ไป</th><th>ต้นทุน</th><th></th></tr></thead>
             <tbody>{draws.map((m) => {
@@ -2007,7 +2044,13 @@ function StockTab({ data, reload, setMsg }) {
                   <td className="r">{fmt(r2(A(m.qty) * (A(m.unit_cost) + A(m.unit_vat))), 2)}{A(m.unit_vat) ? <div className="small muted">รวม VAT {fmt(r2(A(m.qty) * A(m.unit_vat)), 2)}</div> : null}</td>
                   <td className="nw">{out && (m.kind === "draw" || m.kind === "waste") && <button className="link" onClick={() => edit(m)}>แก้</button>}<button className="link red" onClick={() => del(m)}>ลบ</button></td>
                 </tr>);
-            })}</tbody>
+            })}
+            {icMoves.map((p) => { const it = data.itemById[p.item_id] || {};
+              return (<tr key={p.id}><td>{it.name}{p.note ? <div className="small muted">{p.note}</div> : null}</td>
+                <td className="r">{fmt(p.qty)} {it.unit}</td>
+                <td className="nw">{ENT_NAME[p.paid_entity] || p.paid_entity} → {LOC_NAME[p.for_loc]}<div className="small muted">ตั้งหนี้ระหว่างร้าน</div></td>
+                <td className="r">{fmt(p.amount, 2)}</td>
+                <td className="nw"><button className="link red" onClick={() => delIc(p)}>ลบ</button></td></tr>); })}</tbody>
           </table></div>)}
       </div>
 
