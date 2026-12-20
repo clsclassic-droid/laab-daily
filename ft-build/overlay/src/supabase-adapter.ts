@@ -95,7 +95,17 @@ function invalidateHistory(){metaPromise=null;historyCache.clear();}
 // นับเทียบ meta.counts หลังรวมทุกครั้ง · ไม่ตรง/ขาด = ล้างแล้วดึงเต็มด้วย ft_api_records
 type MonthCache={hash:Map<string,string>;rows:Map<string,Json>;business?:Json;businessFp?:string};
 const monthCache=new Map<string,MonthCache>();
-const PICK_LIMIT=2000;
+const PICK_LIMIT=2000,PICK_PARALLEL=3;
+// 20 ธ.ค. 2569 (บอสหนึ่ง "แก้เลย" 15:23): จำบิลไว้ในเครื่อง (IndexedDB) ข้ามการปิดหน้า → เปิดครั้งต่อไปดึงแค่ index + บิลที่ใหม่/เปลี่ยน
+// ใช้สำเนาเฉพาะบิลที่ลายนิ้วมือ (md5 ทั้งบิล) ตรงกับ index ล่าสุดเท่านั้น · นับเทียบ meta.counts เหมือนเดิม · ผิดปกติ = ลบสำเนาแล้วโหลดเต็ม
+const MKEY=(m:string)=>'m1:'+m;
+async function monthLoadSaved(month:string):Promise<MonthCache|undefined>{
+ try{const v=await idbGet(MKEY(month));if(!v||!Array.isArray(v.hash)||!Array.isArray(v.rows))return undefined;
+  return {hash:new Map(v.hash),rows:new Map(v.rows.map((r:Json)=>[String(r.id),r])),business:v.business,businessFp:v.businessFp};}catch{return undefined;}
+}
+function monthSave(month:string,c:MonthCache){
+ idbPut(MKEY(month),{hash:[...c.hash.entries()],rows:[...c.rows.values()],business:c.business,businessFp:c.businessFp,savedAt:new Date().toISOString()}).catch(()=>{});
+}
 async function monthFull(month:string|null){
  const d=verifyRecords(await rpc('ft_api_records',{p_month:month}));
  return {records:d.records as Json[],cancelled:d.cancelled as Json[],opening:d.opening,products:d.products,business:strip(d.business),meta:d.meta};
@@ -103,25 +113,28 @@ async function monthFull(month:string|null){
 async function monthDelta(month:string){
  const key=month;let c=monthCache.get(key);
  try{
-  const ix=await rpc('ft_api_records_index',{p_month:month});
+  const [ix,saved]=await Promise.all([rpc('ft_api_records_index',{p_month:month}),c?Promise.resolve(undefined):monthLoadSaved(month)]);
   const idx:Record<string,string>=ix.idx||{};
-  if(!c)c={hash:new Map(),rows:new Map()};
+  if(!c)c=saved||{hash:new Map(),rows:new Map()};
   const need=Object.keys(idx).filter(id=>c!.hash.get(id)!==idx[id]||!c!.rows.has(id));
-  for(let i=0;i<need.length;i+=PICK_LIMIT){
-   const p=await rpc('ft_api_records_pick',{p_month:month,p_ids:need.slice(i,i+PICK_LIMIT)});
-   for(const r of [...p.records,...p.cancelled])c.rows.set(String(r.id),r);
+  const chunks:string[][]=[];for(let i=0;i<need.length;i+=PICK_LIMIT)chunks.push(need.slice(i,i+PICK_LIMIT));
+  for(let i=0;i<chunks.length;i+=PICK_PARALLEL){
+   const ps=await Promise.all(chunks.slice(i,i+PICK_PARALLEL).map(ids=>rpc('ft_api_records_pick',{p_month:month,p_ids:ids})));
+   for(const p of ps)for(const r of [...p.records,...p.cancelled])c.rows.set(String(r.id),r);
   }
   for(const id of need)c.hash.set(id,idx[id]);
-  for(const id of [...c.rows.keys()])if(!Object.hasOwn(idx,id)){c.rows.delete(id);c.hash.delete(id);}
-  if(c.businessFp!==ix.business_fp||!c.business){c.business=strip(verifyBusiness(await rpc('ft_api_business')));c.businessFp=ix.business_fp;}
+  let changed=need.length>0;
+  for(const id of [...c.rows.keys()])if(!Object.hasOwn(idx,id)){c.rows.delete(id);c.hash.delete(id);changed=true;}
+  if(c.businessFp!==ix.business_fp||!c.business){c.business=strip(verifyBusiness(await rpc('ft_api_business')));c.businessFp=ix.business_fp;changed=true;}
   const list=[...c.rows.values()];
   if(list.length!==Object.keys(idx).length)throw new ApiError('จำนวนบิลไม่ตรง',503);
   checkCounts('ข้อมูลขาย/ผลิต',ix.meta?.counts||{},countKinds(list));
   monthCache.set(key,c);
+  if(changed)monthSave(month,c);
   return {records:list.filter(r=>!r.voided),cancelled:list.filter(r=>r.voided),opening:ix.opening,products:ix.products,business:c.business,meta:ix.meta};
  }catch(e){
   // อะไรผิดปกติ → ทิ้งสำเนาเดือนนี้ แล้วดึงเต็มแบบเดิม (ตรวจนับเหมือนเดิม)
-  monthCache.delete(key);
+  monthCache.delete(key);idbPut(MKEY(month),null).catch(()=>{});
   if((e as ApiError).status===401)throw e;
   return monthFull(month);
  }
