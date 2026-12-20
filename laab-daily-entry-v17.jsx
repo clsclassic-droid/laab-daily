@@ -204,7 +204,7 @@ const shiftMonth = (period, n) => {
 
 const TKEY = { qty: "tq", rate: "tr", amt: "ta" };
 const blankRow = (vendor) => ({ qty: "", rate: "", amt: "", tq: false, tr: false, ta: false, vendor, pay: "" });
-const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", bankOpen: "", bankClose: "", bankPays: {}, bankItems: [], bankOut: "", bankWdFrom: "main", bankOutFrom: "main", grabAfter: "", grabEmail: "", closed: false, locked: false });
+const freshDay = () => ({ rows: {}, rev: { cash: "", transfer: "", grab: "", thai: "" }, cashOpen: "", cashCount: "", cashOut: "", cashOutTo: "pool", grabIn: "", thaiIn: "", bankWd: "", bankOpen: "", bankClose: "", bankPays: {}, bankItems: [], bankOut: "", bankWdFrom: "main", bankOutFrom: "main", bankOutTo: "", grabAfter: "", grabEmail: "", closed: false, locked: false });
 
 /* หัวใจของ v15 — ระบบแก้ได้เฉพาะช่องที่ตัวเองเป็นเจ้าของ (เหมือนเดิม ไม่เปลี่ยน) */
 const recalc = (r) => {
@@ -266,7 +266,7 @@ async function fetchDay(date) {
       .select("item_id,qty,unit_price,amount,qty_manual,price_manual,amount_manual,vendor_name,payment_method_override")
       .eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").select("channel,amount").eq("entity", ENTITY).eq("sale_date", date),
-    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw,bank_open,bank_close,bank_other,bank_other_note,bank_pays,bank_items,bank_out,bank_withdraw_from,bank_out_from,grab_after,grab_email")
+    supabase.from("cash_counts").select("opening_cash,counted_cash,is_closed,is_locked,cash_out,cash_out_to,grab_in,thai_in,bank_withdraw,bank_open,bank_close,bank_other,bank_other_note,bank_pays,bank_items,bank_out,bank_withdraw_from,bank_out_from,bank_out_to,grab_after,grab_email")
       .eq("entity", ENTITY).eq("count_date", date).maybeSingle(),
   ]);
   if (pr.error) throw pr.error;
@@ -309,6 +309,7 @@ async function fetchDay(date) {
     bankOut: cash && A(cash.bank_out) ? String(cash.bank_out) : "",
     bankWdFrom: (cash && cash.bank_withdraw_from) || "main",   // 19 ธ.ค. 2569 DB 46: ถอนจากบัญชีไหน
     bankOutFrom: (cash && cash.bank_out_from) || "main",
+    bankOutTo: (cash && cash.bank_out_to) || "",   // 20 ธ.ค. 2569 DB 55: ถอนออกไปบัญชีส่วนตัวไหน (ว่าง = เงินสดเข้ากองกลาง)
     grabAfter: cash && cash.grab_after != null ? String(cash.grab_after) : "",   // 20 ธ.ค. 2569 DB 52
     grabEmail: cash && cash.grab_email != null ? String(cash.grab_email) : "",
     closed: !!(cash && cash.is_closed),
@@ -2979,6 +2980,10 @@ function LaabEntryApp({ userEmail }) {
   const setBankWdFrom = (v) => { setDayState((d) => ({ ...d, bankWdFrom: v })); track(saveCashDB(date, { bank_withdraw_from: v })); };
   const setBankOutFrom = (v) => { setDayState((d) => ({ ...d, bankOutFrom: v })); track(saveCashDB(date, { bank_out_from: v })); };
   const setBankOut = (v) => { setDayState((d) => ({ ...d, bankOut: v })); track(saveCashDB(date, { bank_out: has(v) ? A(v) : 0 })); };
+  const setBankOutTo = (v) => { setDayState((d) => ({ ...d, bankOutTo: v })); track(saveCashDB(date, { bank_out_to: v || null })); };
+  /* บัญชีส่วนตัว (20 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" · DB 55) — เลือกว่าเงินที่ถอนออกไปไหน · ไม่กระทบใบบัญชีร้าน (ยัง Dr 3020 Cr ธนาคาร เหมือนเดิม) */
+  const [pbanks, setPbanks] = useState([]);
+  useEffect(() => { supabase.from("personal_banks").select("id,name,is_active,sort").order("sort").then(({ data }) => setPbanks(data || [])); }, []);
 
   const setGrabPct = (v) => { setGrabPctState(v); track(setGrabPctDB(v)); };
 
@@ -5121,6 +5126,16 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                   <select id="bank-out-from" value={day.bankOutFrom} onChange={(e) => { setBankOutFrom(e.target.value); dirty(); }}
                   style={{ width: "100%", minHeight: 44, fontSize: 16, fontFamily: "inherit", borderRadius: 8, border: "1px solid var(--line, #D9D4C7)", background: "#fff", padding: "0 8px" }}>
                   {BANK_ACCS.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}
+                </select>
+                </div>
+              )}
+              {bankOut !== 0 && (
+                <div className="revcell">
+                  <label htmlFor="bank-out-to">เงินที่ถอนไปที่</label>
+                  <select id="bank-out-to" value={day.bankOutTo} onChange={(e) => { setBankOutTo(e.target.value); dirty(); }}
+                  style={{ width: "100%", minHeight: 44, fontSize: 16, fontFamily: "inherit", borderRadius: 8, border: "1px solid var(--line, #D9D4C7)", background: "#fff", padding: "0 8px" }}>
+                  <option value="">เงินสด (เข้ากองกลาง)</option>
+                  {pbanks.filter((b) => b.is_active || b.id === day.bankOutTo).map((b) => <option key={b.id} value={b.id}>บัญชีส่วนตัว · {b.name}</option>)}
                 </select>
                 </div>
               )}

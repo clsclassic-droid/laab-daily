@@ -607,10 +607,13 @@ function SellTab({ day, ent, reload, setMsg }) {
   const [tr, setTr] = useState(""), [open, setOpen] = useState(""), [counted, setCounted] = useState(""), [busy, setBusy] = useState(false);
   // ยอดโอนคิดจากยอดธนาคาร (18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 20:59): ตั้งต้น · ปิดร้าน · อื่นๆ ± · หมายเหตุ · ถอนออก
   // 19 ธ.ค. 2569: pays = โอนจริงต่อร้านค้า · items = รายการธนาคารอื่นๆ (แทนช่องอื่นๆ เดิม)
-  const [bk, setBk] = useState({ open: "", close: "", out: "", pays: {}, items: [] });
+  const [bk, setBk] = useState({ open: "", close: "", out: "", outTo: "", pays: {}, items: [] });
+  /* บัญชีส่วนตัว (20 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" · DB 55): ถอนออกแล้วเงินไปไหน (ว่าง = เงินสดเข้ากองกลาง) · ไม่กระทบใบบัญชีร้าน */
+  const [pbanks, setPbanks] = useState([]);
+  useEffect(() => { supabase.from("personal_banks").select("id,name,is_active,sort").order("sort").then(({ data }) => setPbanks(data || [])); }, []);
   const [bpOpen, setBpOpen] = useState({});   // แถวโอนจ่ายที่กางดูรายการ (19 ธ.ค. 2569)
   const bkSaved = () => ({ open: cc && cc.bank_open != null ? String(A(cc.bank_open)) : "", close: cc && cc.bank_close != null ? String(A(cc.bank_close)) : "",
-    out: cc && A(cc.bank_out) ? String(A(cc.bank_out)) : "",
+    out: cc && A(cc.bank_out) ? String(A(cc.bank_out)) : "", outTo: (cc && cc.bank_out_to) || "",
     pays: Object.fromEntries(Object.entries((cc && cc.bank_pays) || {}).map(([k, v]) => [k, String(v)])),
     items: ((cc && cc.bank_items) || []).map((x) => ({ t: x.t || "other", amt: String(x.amt ?? ""), note: x.note || "" })) });
   // 7 ธ.ค. 2569: ตัวเลขที่พิมพ์ค้าง (ยังไม่ปิดยอด) จำไว้ในเครื่องแยกตามร้าน+วัน — สลับเมนู/ร้าน/วัน/รีเฟรช ไม่หาย · ปิดยอดแล้ว = ใช้ค่าที่บันทึกจริงและล้างที่จำไว้
@@ -676,7 +679,7 @@ function SellTab({ day, ent, reload, setMsg }) {
       if (trAmt) sales.push({ entity: ent, sale_date: day.date, channel: "transfer", amount: trAmt });
       chk(await supabase.from("daily_sales").insert(sales));
       chk(await supabase.from("cash_counts").upsert({ entity: ent, count_date: day.date, opening_cash: A(open), counted_cash: A(counted), expected_cash: expected, variance, is_closed: true,
-        bank_open: bk.open !== "" ? A(bk.open) : null, bank_close: bk.close !== "" ? A(bk.close) : null, bank_out: bkOut,
+        bank_open: bk.open !== "" ? A(bk.open) : null, bank_close: bk.close !== "" ? A(bk.close) : null, bank_out: bkOut, bank_out_to: bkOut ? bk.outTo || null : null,
         bank_pays: Object.fromEntries(Object.entries(bk.pays || {}).filter(([, v]) => v !== "").map(([k, v]) => [k, A(v)])),
         bank_items: (bk.items || []).map((x) => ({ t: x.t, amt: A(x.amt), note: x.note || "" })), bank_other: 0, bank_other_note: null }, { onConflict: "entity,count_date" }));
       const fresh = await loadDay(day.date);
@@ -751,6 +754,10 @@ function SellTab({ day, ent, reload, setMsg }) {
             <tr><td>ยอดธนาคารต้นงวด{bk.open === "" && pb && <span className="green small"> · ยกมาจาก {pb.when}</span>}</td><td className="r">{closed ? fmt(bkStart) : <Num value={bk.open} onChange={(v) => setBk({ ...bk, open: v })} ph={pb ? fmt(pb.v) : "วันแรกกรอกเอง"} />}</td></tr>
             <tr><td>ยอดธนาคารปลายงวด <span className="muted small">· ดูแอปธนาคารตอนปิดร้าน</span></td><td className="r">{closed ? fmt(A(bk.close)) : <Num value={bk.close} onChange={(v) => setBk({ ...bk, close: v })} ph="0" />}</td></tr>
             <tr><td>+ ถอนเงินธนาคารออก <span className="muted small">· สิ้นเดือน เข้ากองกลาง/ใช้ส่วนตัว</span></td><td className="r">{closed ? fmt(bkOut) : <Num value={bk.out} onChange={(v) => setBk({ ...bk, out: v })} ph="0" />}</td></tr>
+            {bkOut !== 0 && <tr><td className="muted small">เงินที่ถอนไปที่</td><td className="r">
+              <select id="bank-out-to" disabled={closed} value={bk.outTo || ""} onChange={(e) => setBk({ ...bk, outTo: e.target.value })}>
+                <option value="">เงินสด (เข้ากองกลาง)</option>
+                {pbanks.filter((b) => b.is_active || b.id === bk.outTo).map((b) => <option key={b.id} value={b.id}>บัญชีส่วนตัว · {b.name}</option>)}</select></td></tr>}
             {bkAdj.rows.length > 0 && <tr><td colSpan={2} className="b">โอนจ่ายจากบัญชีนี้วันนี้ <span className="muted small">· ได้ส่วนลด ใส่ยอดที่โอนจริง</span></td></tr>}
             {bkAdj.rows.map((b) => (
               <React.Fragment key={"bp" + b.key}>

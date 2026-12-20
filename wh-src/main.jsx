@@ -50,10 +50,21 @@ const TR_NAME = (ent) => "โอนจากบัญชี" + (ent === "FT" ? "
 /* 19 ธ.ค. 2569 11:33 (บอสหนึ่ง "แก้เลย"): ตัวเลือก "โอน" + เลือกบัญชีที่โอน ร้าน/ส่วนตัว · ร้านอื่น = ตั้งหนี้ระหว่างร้าน (DB 48) · ส่วนตัว = paid_entity null (เงินบอส เหมือนกองกลาง)
    ค่าตั้งต้น = บัญชีร้านตาม คชจ.ของ · คลังกลาง/บ้าน = บัญชีที่เลือกครั้งล่าสุด (จำในเครื่อง wh-tr-ent) */
 const ME = "ME";
-const TR_ACCS = [["LS", "บัญชีร้านลาบ"], ["NS", "บัญชีร้านก๋วยเตี๋ยว"], ["FT", "บัญชีโรงงาน"], ["GBK", "บัญชีเกด"], [ME, "บัญชีส่วนตัว"]];
-const lastTr = () => { try { const v = localStorage.getItem("wh-tr-ent"); return TR_ACCS.some(([k]) => k === v) ? v : null; } catch { return null; } };
+const TR_SHOPS = [["LS", "บัญชีร้านลาบ"], ["NS", "บัญชีร้านก๋วยเตี๋ยว"], ["FT", "บัญชีโรงงาน"], ["GBK", "บัญชีเกด"]];
+/* บัญชีส่วนตัว หลายบัญชี (20 ธ.ค. 2569 บอสหนึ่ง เลือก ข "แก้เลย" · DB 55): ค่าในช่อง = "ME:<id>" → inv_purchases.personal_bank_id
+   "ME" เปล่า = รายการเดิม/ยังไม่มีบัญชีส่วนตัวในระบบ (ไม่นับเข้ายอดบัญชีไหน) · รายชื่อโหลดใน loadAll (PBANKS) */
+let PBANKS = [];
+const isMe = (v) => v === ME || String(v || "").startsWith("ME:");
+const meId = (v) => (String(v || "").startsWith("ME:") ? String(v).slice(3) : null);
+const trAccs = (cur) => [...TR_SHOPS,
+  ...(PBANKS.length ? PBANKS.map((b) => ["ME:" + b.id, "บัญชีส่วนตัว · " + b.name]) : [[ME, "บัญชีส่วนตัว"]]),
+  ...(PBANKS.length && cur === ME ? [[ME, "บัญชีส่วนตัว (ยังไม่เลือกบัญชี)"]] : []),
+  ...(meId(cur) && !PBANKS.some((b) => b.id === meId(cur)) ? [[cur, "บัญชีส่วนตัว (ปิดแล้ว)"]] : [])];
+const lastTr = () => { try { const v = localStorage.getItem("wh-tr-ent"); return TR_SHOPS.some(([k]) => k === v) || (meId(v) && PBANKS.some((b) => b.id === meId(v))) ? v : null; } catch { return null; } };
 const keepTr = (v) => { try { localStorage.setItem("wh-tr-ent", v); } catch { /* ไม่เป็นไร */ } };
-const trAcc = (loc, ent) => { if (ent === ME) return ME; const v = ent || LOC_ENT[loc] || lastTr() || "LS"; return v === "GBS" ? "FT" : v; };  // ซันไม่มีบัญชีเอง → บัญชีโรงงาน
+const trAcc = (loc, ent) => { if (isMe(ent)) return ent; const v = ent || LOC_ENT[loc] || lastTr() || "LS"; return v === "GBS" ? "FT" : v; };  // ซันไม่มีบัญชีเอง → บัญชีโรงงาน
+const pbankOf = (paid, acc) => (paid === "transfer" ? meId(acc) : null);
+const meVal = (p) => (p.personal_bank_id ? "ME:" + p.personal_bank_id : ME);
 const payName = (pf, ent) => (pf === "transfer" ? TR_NAME(ent) : PAID_NAME[pf] + (ent && !noEnt(pf) ? " " + ENT_NAME[ent] : ""));
 const paidTxt = (p) => payName(p.paid_from, p.paid_entity);
 
@@ -120,7 +131,7 @@ async function fetchLocStock(date) {
 }
 
 async function loadAll(date) {
-  const [items, cats, purchases, monthMoves, stock, credits, payments, bills, billLines, locStock, lastPrices, groups, stores, gbCounted, makes] = await Promise.all([
+  const [items, cats, purchases, monthMoves, stock, credits, payments, bills, billLines, locStock, lastPrices, groups, stores, gbCounted, makes, pbanks] = await Promise.all([
     fetchAll("inv_items", "*"),
     fetchAll("inv_categories", "*", (q) => q, "name"),
     fetchAll("inv_purchases", "*", (q) => q.eq("purchase_date", date)),
@@ -138,7 +149,9 @@ async function loadAll(date) {
     // ซัน/เกด ปิดยอดวันนี้แล้วหรือยัง (มียอดนับ close) — ตารางสต๊อกทุกที่ติดป้าย "ยังไม่ปิดยอด" (11 ธ.ค. 2569)
     fetchAll("inv_counts", "id,location", (q) => q.eq("count_date", date).eq("kind", "close").in("location", ["gbs", "gbk"])),
     fetchAll("inv_makes", "*", (q) => q.eq("make_date", date), "created_at"),   // ทำของวันนี้ (16 ธ.ค. 2569)
+    fetchAll("personal_banks", "id,name,sort,is_active,created_at", (q) => q, "sort"),   // บัญชีส่วนตัว (20 ธ.ค. 2569 DB 55)
   ]);
+  PBANKS = pbanks.filter((b) => b.is_active).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || String(a.created_at).localeCompare(String(b.created_at)));
   const gbClosed = { gbs: gbCounted.some((c) => c.location === "gbs"), gbk: gbCounted.some((c) => c.location === "gbk") };
   const billSum = {};
   for (const l of billLines) billSum[l.bill_id] = r2((billSum[l.bill_id] || 0) + A(l.amount));
@@ -207,7 +220,7 @@ const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชั�
 const stockItem = (data, id) => !!(id && data.stockById && data.stockById[id]);
 const payOpts = (list, data, id, cur) => (stockItem(data, id) && cur !== IC ? list.filter(([k]) => k !== IC) : list);
 const dTH = (d) => { const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${+d.slice(8)} ${m[+d.slice(5, 7) - 1]}`; };
-const entFor = (loc, paid, ent) => (paid === IC ? icGiver(loc, ent) : noEnt(paid) ? null : paid === "transfer" ? (trAcc(loc, ent) === ME ? null : trAcc(loc, ent)) : LOC_ENT[loc] || (ent === ME ? null : ent) || "LS");
+const entFor = (loc, paid, ent) => (paid === IC ? icGiver(loc, ent) : noEnt(paid) ? null : paid === "transfer" ? (isMe(trAcc(loc, ent)) ? null : trAcc(loc, ent)) : LOC_ENT[loc] || (isMe(ent) ? null : ent) || "LS");
 
 /* ลบสินค้า (4 ธ.ค. 2569 บอสหนึ่ง "แก้เลย"): มีข้อมูลค้าง (ซื้อ/ย้าย/นับ/ตั้งขาย) → เตือนพร้อมวันที่ ไม่ลบ · ไม่มี → ยืนยันแล้วลบ
    ฐานข้อมูลตรวจซ้ำตอนลบจริง (inv_item_delete) · ใช้ทั้งเมนูสินค้า และโหมด "แก้รายการของในหมวดนี้" หน้าซื้อของ */
@@ -272,7 +285,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
   // ค่าที่แสดง = ที่กำลังพิมพ์ ?? รายการวันนี้ ?? ค่าปกติของสินค้า (จำนวน/ราคา แปลงเป็นหน่วยที่กรอก)
   const val = (it) => {
     const p = single(it.id), d = draft[it.id] || {}, f = fac(it);
-    const base = p ? { qty: String(n4(A(p.qty) / f)), price: p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price))), amt: String(p.amount ?? ""), am: Math.abs(A(p.qty) * A(p.unit_price) - A(p.amount)) > 0.005, loc: p.for_loc, paid: p.paid_from, ent: p.paid_from === "transfer" && !p.paid_entity ? ME : p.paid_entity, inv: p.has_tax_invoice, vendor: p.vendor_name || "", note: p.note || "" }
+    const base = p ? { qty: String(n4(A(p.qty) / f)), price: p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price))), amt: String(p.amount ?? ""), am: Math.abs(A(p.qty) * A(p.unit_price) - A(p.amount)) > 0.005, loc: p.for_loc, paid: p.paid_from, ent: p.paid_from === "transfer" && !p.paid_entity ? meVal(p) : p.paid_entity, inv: p.has_tax_invoice, vendor: p.vendor_name || "", note: p.note || "" }
       : { qty: "", price: "", amt: "", am: false, loc: bizLoc(it), paid: it.def_paid_from || "pool", ent: LOC_ENT[bizLoc(it)] && it.def_paid_from === "transfer" ? undefined : it.def_paid_entity, inv: !!it.def_tax_invoice, vendor: it.def_vendor_name || "", note: "" };
     return { ...base, ...d };
   };
@@ -351,7 +364,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
       else {
         const f = fac(it);   // เก็บเป็นหน่วยเล็กเสมอ: จำนวน × f · ราคา ÷ f · ยอดเงินเท่าเดิม
         const row = { qty: n4(qty * f), unit_price: n4(price / f), amount: v.am ? r2(A(v.amt)) : r2(qty * price), for_loc: v.loc, paid_from: v.paid,
-          paid_entity: entFor(v.loc, v.paid, v.ent), has_tax_invoice: v.paid === IC ? false : !!v.inv,
+          paid_entity: entFor(v.loc, v.paid, v.ent), personal_bank_id: pbankOf(v.paid, trAcc(v.loc, v.ent)), has_tax_invoice: v.paid === IC ? false : !!v.inv,
           vendor_name: v.paid === IC ? ENT_NAME[entFor(v.loc, v.paid, v.ent)] : (v.vendor || "").trim() || null, note: (v.note || "").trim() || null };
         if (p) chk(await supabase.from("inv_purchases").update({ ...row, updated_at: new Date().toISOString() }).eq("id", p.id));
         else chk(await supabase.from("inv_purchases").insert({ ...row, purchase_date: data.date, item_id: it.id }));
@@ -481,7 +494,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
                 {ENTS.filter(([k]) => k !== LOC_ENT[editing ? defLoc : v.loc]).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
             {!editing && v.paid === "transfer" && <select className={"qs" + (trAcc(v.loc, v.ent) !== (LOC_ENT[v.loc] ? trAcc(v.loc, null) : trAcc(v.loc, v.ent)) ? " chg" : "")} aria-label="โอนจากบัญชี" disabled={lock} value={trAcc(v.loc, v.ent)}
                 onChange={(e) => { const x = e.target.value; if (!LOC_ENT[v.loc]) keepTr(x); setD(it.id, "ent", x); commit(it, { ent: x }); }}>
-                {TR_ACCS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
+                {trAccs(trAcc(v.loc, v.ent)).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
             {!noEnt(editing ? defPaid : v.paid) && (editing ? defPaid : v.paid) !== IC && (editing || v.paid !== "transfer") && (editing ? defLoc : v.loc) === "main" &&
               <select className="qs" disabled={lock} value={(editing ? it.def_paid_entity : v.ent) || "LS"}
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
@@ -652,14 +665,15 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
           /* 6 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": จำค่าที่เลือกตอนซื้อครั้งแรกเป็นค่าปกติของสินค้า (คชจ.ของ / จ่ายจาก / ร้านที่ซื้อ)
              เดิมไม่ใส่ → def_for_loc = main ของไปอยู่กลุ่ม "ใช้หลายร้าน" */
           def_for_loc: f.forLoc || "main",
-          ...(f.paidFrom && f.paidFrom !== IC ? { def_paid_from: f.paidFrom, def_paid_entity: noEnt(f.paidFrom) || f.paidEnt === ME ? null : (f.paidEnt || null), def_vendor_name: f.vendor.trim() || null } : {}) })
+          ...(f.paidFrom && f.paidFrom !== IC ? { def_paid_from: f.paidFrom, def_paid_entity: noEnt(f.paidFrom) || isMe(f.paidEnt) ? null : (f.paidEnt || null), def_vendor_name: f.vendor.trim() || null } : {}) })
           .select("id").single()).id;
       }
       const moveTo = f.id && !f.billId && f.date && /^\d{4}-\d{2}-\d{2}$/.test(f.date) ? f.date : null;   // แก้วันที่ซื้อ (เฉพาะรายการเดี่ยวที่ไม่อยู่ในบิล)
       if (icErr(f.forLoc, f.paidFrom)) throw new Error(icErr(f.forLoc, f.paidFrom));
       const isIc = f.paidFrom === IC;
       const row = { purchase_date: moveTo || (bill ? bill.bill_date : data.date), item_id: itemId, qty: baseQty, unit_price: basePrice, amount: total, has_tax_invoice: isIc ? false : f.inv, vat_entity: !isIc && f.inv && f.vatEnt ? f.vatEnt : null,
-        for_loc: f.forLoc, paid_from: f.paidFrom, paid_entity: isIc ? giverF : noEnt(f.paidFrom) ? null : f.paidFrom === "transfer" ? (trAcc(f.forLoc, f.paidEnt) === ME ? null : trAcc(f.forLoc, f.paidEnt)) : (f.paidEnt && f.paidEnt !== ME ? f.paidEnt : LOC_ENT[f.forLoc] || "LS"),
+        for_loc: f.forLoc, paid_from: f.paidFrom, paid_entity: isIc ? giverF : noEnt(f.paidFrom) ? null : f.paidFrom === "transfer" ? (isMe(trAcc(f.forLoc, f.paidEnt)) ? null : trAcc(f.forLoc, f.paidEnt)) : (f.paidEnt && !isMe(f.paidEnt) ? f.paidEnt : LOC_ENT[f.forLoc] || "LS"),
+        personal_bank_id: isIc ? null : pbankOf(f.paidFrom, trAcc(f.forLoc, f.paidEnt)),
         vendor_name: isIc ? ENT_NAME[giverF] : f.vendor.trim() || null, note: f.note.trim() || null, bill_id: f.billId || null };
       const now = f.paidFrom === "credit" && !f.id && !bill ? A(f.paidNow) : 0;
       if (now > total) throw new Error("จ่ายไปแล้วมากกว่ายอดซื้อ");
@@ -683,7 +697,7 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
     const it = data.itemById[p.item_id] || {};
     setF({ id: p.id, date: p.purchase_date, name: it.name || "", cat: it.category || "", unit: it.unit || "", tier2: it.tier === 2, qty: String(p.qty),
       price: String(p.unit_price ?? ""), total: String(p.amount), last: "total", forLoc: p.for_loc, paidFrom: p.paid_from,
-      paidEnt: p.paid_entity || (p.paid_from === "transfer" ? ME : "LS"), inv: p.has_tax_invoice, vatEnt: p.vat_entity || "", vendor: p.vendor_name || "", note: p.note || "", paidNow: "", nowFrom: "pool", nowEnt: "LS",
+      paidEnt: p.paid_entity || (p.paid_from === "transfer" ? meVal(p) : "LS"), inv: p.has_tax_invoice, vatEnt: p.vat_entity || "", vendor: p.vendor_name || "", note: p.note || "", paidNow: "", nowFrom: "pool", nowEnt: "LS",
       billId: p.bill_id || null, origAmt: p.bill_id ? A(p.amount) : 0, inner: "", pack: "", byPack: false });   // แก้รายการเดิม = กรอกเป็นหน่วยเล็ก
     showForm();
   };
@@ -764,10 +778,10 @@ function BuyTab({ data, reload, setMsg, billId, setBillId, setDate }) {
             <select value={f.paidFrom} disabled={!!bill} onChange={(e) => set("paidFrom", e.target.value)}>{payOpts(PAID, data, known?.id, f.paidFrom).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>
           {f.paidFrom === "transfer" && <label>จากบัญชี
-            <select value={trAcc(f.forLoc, f.paidEnt)} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{TR_ACCS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <select value={trAcc(f.forLoc, f.paidEnt)} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{trAccs(trAcc(f.forLoc, f.paidEnt)).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>}
           {!noEnt(f.paidFrom) && f.paidFrom !== IC && f.paidFrom !== "transfer" && <label>ของร้าน
-            <select value={f.paidEnt && f.paidEnt !== ME ? f.paidEnt : LOC_ENT[f.forLoc] || "LS"} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <select value={f.paidEnt && !isMe(f.paidEnt) ? f.paidEnt : LOC_ENT[f.forLoc] || "LS"} disabled={!!bill} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           </label>}
           {f.paidFrom === IC && <label>เอาจากร้าน
             <select value={giverF} onChange={(e) => set("paidEnt", e.target.value)}>{ENTS.filter(([k]) => k !== LOC_ENT[f.forLoc]).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
@@ -2948,13 +2962,19 @@ const BANK_SHOP = { LS: "", NS: "ns/", GBS: "gb/?ent=GBS", GBK: "gb/?ent=GBK", F
 const BANK_ENT_ORDER = ["LS", "NS", "GBS", "GBK", "FT"];
 const BANK_OPEN_DEF = "2026-12-01";
 const bankEnt = (code) => String(code).split("-")[1] || "";
-const bankTitle = (code) => { const k = String(code).slice(0, 4), e = bankEnt(code);
+/* บัญชีส่วนตัว (DB 55): code = "P:<id>" · ไม่อยู่ในผังบัญชี — สมุดมาจาก pbank_lines (รายจ่ายโอนส่วนตัว · ถอนจากบัญชีร้าน · รายการที่ลงเอง) */
+const isPB = (code) => String(code).startsWith("P:");
+const pbId = (code) => String(code).slice(2);
+const PB_NAMES = {};
+const bankTitle = (code) => { if (isPB(code)) return "บัญชีส่วนตัว · " + (PB_NAMES[pbId(code)] || ""); const k = String(code).slice(0, 4), e = bankEnt(code);
   return (ENT_NAME[e] || e) + " · " + (k === "1020" && e === "FT" ? "บัญชีโรงงาน" : k === "1020" && (e === "GBS" || e === "GBK") ? "บัญชีธนาคาร" : BANK_KIND[k] || "บัญชีธนาคาร"); };
-const isCardAcc = (code) => String(code).startsWith("1020-") && code !== "1020-FT";   // 1020-FT ไม่มีการ์ดหน้าร้าน → จดยอดเองในแท็บนี้
+const isCardAcc = (code) => String(code).startsWith("1020-") && code !== "1020-FT";
+const PB_SHOP = { LS: "", NS: "ns/", GBK: "gb/?ent=GBK", GBS: "gb/?ent=GBS" };   // 1020-FT ไม่มีการ์ดหน้าร้าน → จดยอดเองในแท็บนี้
 const sgn = (n) => (n > 0 ? "+" : "") + fmt(n, 2);
 /* ลิงก์ "แก้" ของรายการในประวัติ (path ไม่รวมโฟลเดอร์หลัก) · null = ไม่มีที่แก้ (ใบลงมือ) */
 function bankEditPath(r) {
   if (r.src_kind === "purchase" && r.source_id) return "wh/?tab=buy&find=" + r.source_id;
+  if (r.src_kind === "shop") return PB_SHOP[r.entity] ?? null;
   if (r.src_kind === "icpay") return "wh/?tab=ic";
   if (String(r.voucher_no || "").startsWith("IC-")) return null;
   if (r.source_type === "gb_tr_ft") return BANK_SHOP.GBS;   // ลูกค้าซันโอนเข้าบัญชีโรงงาน → แก้ที่หน้าซัน
@@ -2965,7 +2985,8 @@ const bankLabel = (r) => (r.description === "บันทึกรายได�
 async function fetchBankLedger(code, from, to) {
   const out = []; let total = null;
   for (let i = 0; ; i += 1000) {
-    const { data, error, count } = await supabase.rpc("bank_ledger", { p_code: code, p_from: from, p_to: to }, { count: "exact" })
+    const { data, error, count } = await (isPB(code) ? supabase.rpc("pbank_lines", { p_id: pbId(code), p_from: from, p_to: to }, { count: "exact" })
+      : supabase.rpc("bank_ledger", { p_code: code, p_from: from, p_to: to }, { count: "exact" }))
       .order("entry_date").order("created_at").order("line_id").range(i, i + 999);
     if (error) throw error;
     if (typeof count === "number") total = count;
@@ -2978,23 +2999,36 @@ async function fetchBankLedger(code, from, to) {
 
 function BankTab({ date, setMsg }) {
   const [d, setD] = useState(null), [err, setErr] = useState(""), [edit, setEdit] = useState(null), [sel, setSel] = useState(null), [busy, setBusy] = useState(false);
+  const [newPB, setNewPB] = useState(null);   // ช่องชื่อบัญชีส่วนตัวใหม่ (null = ปิด)
   const load = useCallback(async () => {
     setErr("");
     try {
-      const [sum, opens] = await Promise.all([
+      const [sum, opens, pb] = await Promise.all([
         supabase.rpc("bank_summary", { p_to: date }).then(chk),
         fetchAll("cash_counts", "entity,count_date,bank_open", (q) => q.not("bank_open", "is", null), "count_date"),
+        supabase.rpc("pbank_summary", { p_to: date }).then(chk),
       ]);
       const sug = {};   // ยอดธนาคารตั้งต้นที่เคยกรอกในการ์ดยอดโอน (ครั้งแรก) → ปุ่มใช้ยอดนี้
       for (const o of opens) if (!sug["1020-" + o.entity]) sug["1020-" + o.entity] = { date: o.count_date, v: A(o.bank_open) };
-      setD({ sum: sum || [], sug });
+      for (const b of pb || []) PB_NAMES[b.id] = b.name;
+      setD({ sum: sum || [], sug, pb: (pb || []).map((b) => ({ ...b, code: "P:" + b.id })) });
     } catch (e) { setErr(errText(e)); }
   }, [date]);
   useEffect(() => { setD(null); load(); }, [load]);
   if (err) return <p className="red pad">{err} <button className="link" onClick={load}>ลองใหม่</button></p>;
   if (!d) return <p className="muted pad">กำลังโหลด…</p>;
-  const accs = [...d.sum].sort((a, b) => BANK_ENT_ORDER.indexOf(bankEnt(a.code)) - BANK_ENT_ORDER.indexOf(bankEnt(b.code)) || a.code.localeCompare(b.code));
-  const startEdit = (a) => setEdit({ code: a.code, bank_name: a.bank_name || "", last4: a.last4 || "", note: a.note || "",
+  const shopAccs = [...d.sum].sort((a, b) => BANK_ENT_ORDER.indexOf(bankEnt(a.code)) - BANK_ENT_ORDER.indexOf(bankEnt(b.code)) || a.code.localeCompare(b.code));
+  const pbAccs = d.pb;   // ที่ปิดแล้วยังโชว์ (ป้าย "ปิดแล้ว") เผื่อเปิดใหม่ — ซ่อนเฉพาะในตัวเลือกหน้ารายจ่าย/หน้าร้าน
+  const accs = [...shopAccs, ...pbAccs];
+  const addPB = async () => {
+    const name = (newPB || "").trim();
+    if (!name) return window.alert("ใส่ชื่อบัญชี");
+    setBusy(true);
+    try { chk(await supabase.from("personal_banks").insert({ name, sort: d.pb.length ? Math.max(...d.pb.map((b) => b.sort || 0)) + 1 : 0 })); setMsg("เพิ่มบัญชีส่วนตัวแล้ว — ใส่ยอดตั้งต้นที่ \"แก้ข้อมูลบัญชี\""); setNewPB(null); await load(); }
+    catch (e) { window.alert(errText(e)); }
+    setBusy(false);
+  };
+  const startEdit = (a) => setEdit({ code: a.code, name: a.name || "", active: a.is_active !== false, bank_name: a.bank_name || "", last4: a.last4 || "", note: a.note || "",
     open_date: a.open_date || BANK_OPEN_DEF, open_balance: a.open_balance != null ? String(A(a.open_balance)) : "" });
   const save = async () => {
     const l4 = edit.last4.trim();
@@ -3003,8 +3037,12 @@ function BankTab({ date, setMsg }) {
     if (hasOpen && !edit.open_date) return window.alert("เลือกวันที่ของยอดตั้งต้น");
     setBusy(true);
     try {
-      chk(await supabase.from("bank_accounts").update({ bank_name: edit.bank_name.trim() || null, last4: l4 || null, note: edit.note.trim() || null,
-        open_date: hasOpen ? edit.open_date : null, open_balance: hasOpen ? r2(A(edit.open_balance)) : null, updated_at: new Date().toISOString() }).eq("code", edit.code));
+      const upd = { bank_name: edit.bank_name.trim() || null, last4: l4 || null, note: edit.note.trim() || null,
+        open_date: hasOpen ? edit.open_date : null, open_balance: hasOpen ? r2(A(edit.open_balance)) : null, updated_at: new Date().toISOString() };
+      if (isPB(edit.code)) {
+        if (!edit.name.trim()) { setBusy(false); return window.alert("ใส่ชื่อบัญชี"); }
+        chk(await supabase.from("personal_banks").update({ ...upd, name: edit.name.trim(), is_active: edit.active }).eq("id", pbId(edit.code)));
+      } else chk(await supabase.from("bank_accounts").update(upd).eq("code", edit.code));
       setEdit(null); setMsg("บันทึกข้อมูลบัญชีแล้ว"); await load();
     } catch (e) { window.alert(errText(e)); }
     setBusy(false);
@@ -3019,7 +3057,7 @@ function BankTab({ date, setMsg }) {
             const diff = a.rec_balance != null && a.sys_at_rec != null ? r2(A(a.rec_balance) - A(a.sys_at_rec)) : null, on = sel === a.code;
             return (
               <div key={a.code} className={"bkcard" + (on ? " on" : "")} data-code={a.code}>
-                <div className="b">{bankTitle(a.code)}</div>
+                <div className="b">{isPB(a.code) ? "บัญชีส่วนตัว · " + a.name : bankTitle(a.code)}{isPB(a.code) && a.is_active === false && <span className="muted small"> (ปิดแล้ว)</span>}</div>
                 <div className="small muted">{[a.bank_name, a.last4 ? "xxx-" + a.last4 : ""].filter(Boolean).join(" ") || "ยังไม่ใส่ชื่อธนาคาร"}</div>
                 {a.open_date == null
                   ? <p className="small red bk-noopen">ยังไม่ใส่ยอดตั้งต้น — ระบบยังคิดยอดคงเหลือไม่ได้</p>
@@ -3033,6 +3071,7 @@ function BankTab({ date, setMsg }) {
                 </div>
                 {edit && edit.code === a.code && (
                   <div className="bkedit">
+                    {isPB(a.code) && <label>ชื่อบัญชี<input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>}
                     <label>ชื่อธนาคาร<input value={edit.bank_name} onChange={(e) => setEdit({ ...edit, bank_name: e.target.value })} placeholder="เช่น กสิกร" /></label>
                     <label>เลขบัญชี 4 ตัวท้าย<input inputMode="numeric" maxLength={4} value={edit.last4} onChange={(e) => setEdit({ ...edit, last4: e.target.value.replace(/\D/g, "") })} style={{ width: "6em" }} /></label>
                     <label>ยอดตั้งต้น ณ ต้นวันที่<input type="date" value={edit.open_date} onChange={(e) => setEdit({ ...edit, open_date: e.target.value })} /></label>
@@ -3040,13 +3079,18 @@ function BankTab({ date, setMsg }) {
                     {d.sug[a.code] && <button className="link bk-sug" onClick={() => setEdit({ ...edit, open_date: d.sug[a.code].date, open_balance: String(d.sug[a.code].v) })}>
                       ใช้ยอดตั้งต้นจากการ์ดยอดโอน {dm(d.sug[a.code].date)} = {fmt(d.sug[a.code].v, 2)}</button>}
                     <label style={{ flex: "1 1 100%" }}>หมายเหตุ<input value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} style={{ width: "100%" }} /></label>
+                    {isPB(a.code) && <label className="chk"><input type="checkbox" checked={!edit.active} onChange={(e) => setEdit({ ...edit, active: !e.target.checked })} /> ปิดบัญชีนี้ (ซ่อน ไม่ให้เลือกในหน้ารายจ่าย/หน้าร้าน)</label>}
                     <p className="small muted" style={{ margin: 0 }}>ยอดตั้งต้น = ยอดในธนาคารตอนเริ่มวันนั้น (ก่อนรายการของวันนั้น) · ระบบเอาไปบวกลบกับรายการตั้งแต่วันนั้น</p>
                     <div className="bar"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึก"}</button><button className="ghost" onClick={() => setEdit(null)}>ยกเลิก</button></div>
                   </div>)}
               </div>);
           })}
         </div>
-        <p className="small muted">ยอดตามระบบ = ยอดตั้งต้น + เงินเข้า − เงินออกที่ลงในระบบตั้งแต่วันตั้งต้น · ยอดที่จด: บัญชีลูกค้าโอนมาจากการ์ดยอดโอนตอนปิดร้าน · บัญชี Grab/ไทยช่วยไทยจดได้ในประวัติของบัญชีนั้น (ไม่บังคับ) · บัญชีส่วนตัวไม่อยู่ในระบบ</p>
+        <div className="bar" style={{ marginTop: 8 }}>{newPB == null ? <button className="ghost" id="pb-add" onClick={() => setNewPB("")}>+ เพิ่มบัญชีส่วนตัว</button>
+          : <><label>ชื่อบัญชีส่วนตัว<input id="pb-name" value={newPB} placeholder="เช่น กสิกร หนึ่ง (ไม่ต้องใส่เลขบัญชี)" onChange={(e) => setNewPB(e.target.value)} style={{ width: "16em" }} /></label>
+            <button id="pb-save" disabled={busy} onClick={addPB}>{busy ? "กำลังบันทึก…" : "เพิ่ม"}</button><button className="ghost" onClick={() => setNewPB(null)}>ยกเลิก</button></>}</div>
+        <p className="small muted">ยอดตามระบบ = ยอดตั้งต้น + เงินเข้า − เงินออกที่ลงในระบบตั้งแต่วันตั้งต้น · ยอดที่จด: บัญชีลูกค้าโอนมาจากการ์ดยอดโอนตอนปิดร้าน · บัญชี Grab/ไทยช่วยไทย/ส่วนตัว จดได้ในประวัติของบัญชีนั้น (ไม่บังคับ)
+          · บัญชีส่วนตัว: ไม่กระทบกำไร/บัญชีของร้าน · เงินออก = ค่าของที่ "โอนจากบัญชีส่วนตัว" · เงินเข้า = ถอนเงินจากบัญชีร้านเข้าบัญชีนี้ · รายการอื่นลงเองในประวัติ</p>
       </div>
       {selAcc && <BankHistory key={selAcc.code} acc={selAcc} date={date} setMsg={setMsg} onChanged={load} onClose={() => setSel(null)} />}
     </>
@@ -3057,7 +3101,8 @@ function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
   const [mon, setMon] = useState(monthStart(date)), [h, setH] = useState(null), [err, setErr] = useState(""), [flt, setFlt] = useState("all");
   const [snap, setSnap] = useState({ date, bal: "", note: "" }), [busy, setBusy] = useState(false), [tick, setTick] = useState(0);
   const shift = (n) => { const [y, m] = mon.split("-").map(Number); setMon(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10)); };
-  const card = isCardAcc(acc.code), ent = bankEnt(acc.code);
+  const card = isCardAcc(acc.code), ent = bankEnt(acc.code), pb = isPB(acc.code);
+  const [mv, setMv] = useState({ date, dir: "out", amt: "", note: "" });
   useEffect(() => {
     let live = true; setH(null); setErr("");
     const end = monthEnd(mon), od = acc.open_date;
@@ -3065,8 +3110,9 @@ function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
       const start = od && od > mon ? od : mon;
       const [rows, recs, before] = await Promise.all([
         fetchBankLedger(acc.code, mon, end),
-        supabase.rpc("bank_recorded", { p_code: acc.code, p_from: mon, p_to: end }).then(chk),
-        od && od <= end ? supabase.rpc("bank_moved_before", { p_code: acc.code, p_from: od, p_date: start }).then(chk) : Promise.resolve(null),
+        (pb ? supabase.rpc("pbank_recorded", { p_id: pbId(acc.code), p_from: mon, p_to: end }) : supabase.rpc("bank_recorded", { p_code: acc.code, p_from: mon, p_to: end })).then(chk),
+        od && od <= end ? (pb ? supabase.rpc("pbank_moved_before", { p_id: pbId(acc.code), p_from: od, p_date: start })
+          : supabase.rpc("bank_moved_before", { p_code: acc.code, p_from: od, p_date: start })).then(chk) : Promise.resolve(null),
       ]);
       if (!live) return;
       const carry = od && od <= end ? r2(A(acc.open_balance) + A(before)) : null;
@@ -3078,14 +3124,30 @@ function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
     if (snap.bal === "" || !snap.date) return window.alert("ใส่วันที่และยอดธนาคาร");
     setBusy(true);
     try {
-      chk(await supabase.from("bank_snapshots").upsert({ code: acc.code, snap_date: snap.date, balance: r2(A(snap.bal)), note: snap.note.trim() || null }, { onConflict: "code,snap_date" }));
+      if (pb) chk(await supabase.from("personal_bank_snaps").upsert({ bank_id: pbId(acc.code), snap_date: snap.date, balance: r2(A(snap.bal)), note: snap.note.trim() || null }, { onConflict: "bank_id,snap_date" }));
+      else chk(await supabase.from("bank_snapshots").upsert({ code: acc.code, snap_date: snap.date, balance: r2(A(snap.bal)), note: snap.note.trim() || null }, { onConflict: "code,snap_date" }));
       setMsg("จดยอดธนาคารแล้ว"); setSnap({ ...snap, bal: "", note: "" }); setTick((t) => t + 1); onChanged();
     } catch (e) { window.alert(errText(e)); }
     setBusy(false);
   };
   const delSnap = async (x) => {
     if (!window.confirm(`ลบยอดที่จด ${dm(x.rec_date)} ${fmt(x.balance, 2)} บาท ?`)) return;
-    try { chk(await supabase.from("bank_snapshots").delete().eq("code", acc.code).eq("snap_date", x.rec_date)); setMsg("ลบแล้ว"); setTick((t) => t + 1); onChanged(); }
+    try { chk(await (pb ? supabase.from("personal_bank_snaps").delete().eq("bank_id", pbId(acc.code)) : supabase.from("bank_snapshots").delete().eq("code", acc.code)).eq("snap_date", x.rec_date)); setMsg("ลบแล้ว"); setTick((t) => t + 1); onChanged(); }
+    catch (e) { window.alert(errText(e)); }
+  };
+  // บัญชีส่วนตัว: ลงรายการเข้า/ออกเอง (personal_bank_moves บวก = เข้า)
+  const saveMv = async () => {
+    if (!(A(mv.amt) > 0) || !mv.date) return window.alert("ใส่วันที่และยอดเงิน");
+    setBusy(true);
+    try {
+      chk(await supabase.from("personal_bank_moves").insert({ bank_id: pbId(acc.code), move_date: mv.date, amount: r2(mv.dir === "in" ? A(mv.amt) : -A(mv.amt)), note: mv.note.trim() || null }));
+      setMsg("ลงรายการแล้ว"); setMv({ ...mv, amt: "", note: "" }); setTick((t) => t + 1); onChanged();
+    } catch (e) { window.alert(errText(e)); }
+    setBusy(false);
+  };
+  const delMv = async (r) => {
+    if (!window.confirm(`ลบรายการ ${dm(r.entry_date)} "${r.description}" ${fmt(Math.abs(A(r.amt)), 2)} บาท ?`)) return;
+    try { chk(await supabase.from("personal_bank_moves").delete().eq("id", r.source_id)); setMsg("ลบแล้ว"); setTick((t) => t + 1); onChanged(); }
     catch (e) { window.alert(errText(e)); }
   };
   // จัดกลุ่มรายวัน + ยอดคงเหลือหลังแต่ละรายการ (เฉพาะตั้งแต่วันตั้งต้น)
@@ -3116,6 +3178,15 @@ function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
         <button className="link" onClick={() => shift(-1)} aria-label="เดือนก่อน">‹</button><b className="bk-mon">เดือน {ym(mon)}</b><button className="link" onClick={() => shift(1)} aria-label="เดือนถัดไป">›</button>
         <div className="seg">{[["all", "ทั้งหมด"], ["in", "เงินเข้า"], ["out", "เงินออก"]].map(([k, l]) => <button key={k} className={flt === k ? "on" : ""} onClick={() => setFlt(k)}>{l}</button>)}</div>
       </div>
+      {pb && (
+        <div className="row bkmv">
+          <label>ลงรายการเอง วันที่<input type="date" value={mv.date} onChange={(e) => setMv({ ...mv, date: e.target.value })} /></label>
+          <div className="seg" role="group" aria-label="เงินเข้าหรือออก">{[["in", "เงินเข้า"], ["out", "เงินออก"]].map(([k, l]) =>
+            <button key={k} type="button" className={mv.dir === k ? "on" : ""} onClick={() => setMv({ ...mv, dir: k })}>{l}</button>)}</div>
+          <label>ยอด (บาท)<Num value={mv.amt} onChange={(v) => setMv({ ...mv, amt: v })} w="8em" /></label>
+          <label style={{ flex: "1 1 120px" }}>รายการ/หมายเหตุ<input value={mv.note} placeholder="เช่น ถอนเงินสด จ่ายบัตร เงินเข้า" onChange={(e) => setMv({ ...mv, note: e.target.value })} style={{ width: "100%" }} /></label>
+          <button disabled={busy} onClick={saveMv}>{busy ? "กำลังบันทึก…" : "+ ลงรายการ"}</button>
+        </div>)}
       {!card && (
         <div className="row bksnap">
           <label>จดยอดธนาคาร วันที่<input type="date" value={snap.date} onChange={(e) => setSnap({ ...snap, date: e.target.value })} /></label>
@@ -3140,10 +3211,11 @@ function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
                     {rs.map((r) => { const p = bankEditPath(r), amt = A(r.amt);
                       return <tr key={r.line_id} className="bkrow">
                         <td className="nw">{dm(r.entry_date)}</td>
-                        <td>{bankLabel(r)}<div className="small muted">{r.voucher_no}{r.entity !== ent ? " · " + (ENT_NAME[r.entity] || r.entity) : ""}</div></td>
+                        <td>{bankLabel(r)}<div className="small muted">{r.voucher_no}{r.entity && r.entity !== ent ? (r.voucher_no ? " · " : "") + (ENT_NAME[r.entity] || r.entity) : ""}</div></td>
                         <td className="r">{amt > 0 ? fmt(amt, 2) : ""}</td><td className="r">{amt < 0 ? fmt(-amt, 2) : ""}</td>
                         <td className="r muted">{r.bal != null ? fmt(r.bal, 2) : "—"}</td>
-                        <td className="nw">{p != null ? <a className="link" href={siteLink(p, r.entry_date)}>แก้</a> : <span className="small muted">ลงมือ</span>}</td>
+                        <td className="nw">{r.src_kind === "manual" ? <button className="link red small" onClick={() => delMv(r)}>ลบ</button>
+                          : p != null ? <a className="link" href={siteLink(p, r.entry_date)}>แก้</a> : <span className="small muted">ลงมือ</span>}</td>
                       </tr>; })}
                     {(rec || (dd.endBal != null && rs.length > 0)) && <tr className="bkday">
                       <td className="nw small muted">{dm(k)}</td>
