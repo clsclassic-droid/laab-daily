@@ -739,14 +739,18 @@ function SellTab({ day, ent, reload, setMsg }) {
         {!closed && toMove.length > 0 && <button disabled={busy} onClick={moveLeft}>ย้ายของที่เหลือ ({toMove.length} รายการ)</button>}
         <p className="muted small">ขายได้ = ต้นงวด + รับเข้า − ส่งออก − เหลือ · ใส่ "เหลือ" แล้วเลือก "ส่งไป" ต่อท้ายแถว → กดปุ่มย้ายของที่เหลือ ระบบลงเมนูย้ายของให้และเปลี่ยนช่องเหลือเป็น 0 เอง · "เก็บไว้ที่ร้าน" = ไม่ย้าย ของที่เหลือยกไปเป็นต้นงวดพรุ่งนี้ · ของอย่างเดียวกันแบ่งไปสองที่ ให้ลงที่เมนูย้ายของ</p>
       </div>
-      {SHOPS[ent].bank && (
-        <div className="card" id="bank-card">
-          <h2>ยอดโอนวันนี้ — คิดจากยอดธนาคาร</h2>
-          <p className="muted small">ดูยอดในแอปธนาคาร{SHOPS[ent].name}ตอนปิดร้าน กรอกครั้งเดียว · ไม่ได้จดก็เว้นว่าง แล้วพิมพ์เงินโอนเองได้เหมือนเดิม</p>
-          <table className="grid kv"><tbody>
-            <tr><td>ยอดธนาคารตั้งต้น{bk.open === "" && pb && <span className="green small"> · ยกมาจาก {pb.when}</span>}</td><td className="r">{closed ? fmt(bkStart) : <Num value={bk.open} onChange={(v) => setBk({ ...bk, open: v })} ph={pb ? fmt(pb.v) : "วันแรกกรอกเอง"} />}</td></tr>
-            <tr><td>ยอดธนาคารตอนปิดร้าน</td><td className="r">{closed ? fmt(A(bk.close)) : <Num value={bk.close} onChange={(v) => setBk({ ...bk, close: v })} ph="0" />}</td></tr>
-            <tr><td>ถอนเงินธนาคารออก (เข้ากองกลาง/ใช้ส่วนตัว)</td><td className="r">{closed ? fmt(bkOut) : <Num value={bk.out} onChange={(v) => setBk({ ...bk, out: v })} ph="0" />}</td></tr>
+      <div className="card">
+        <h2>รับเงิน และปิดลิ้นชัก</h2>
+        <table className="grid kv"><tbody>
+          <tr><td>ยอดขายรวม</td><td className="r">{fmt(sell.total)}</td></tr>
+          {hasTr(ent) && !SHOPS[ent].bank && <tr><td>เงินโอน (เข้า{SHOPS[ent].trName || "บัญชี" + SHOPS[ent].name})</td><td className="r">{closed ? fmt(trAmt) : <Num value={tr} onChange={setTr} ph="0" />}</td></tr>}
+        </tbody>
+        {/* 20 ธ.ค. 2569 20:18 บอสหนึ่ง "แก้เลย": ยอดธนาคาร (ต้นงวด/ปลายงวด/ถอนออก/อื่นๆ) ย้ายจากการ์ด "ยอดโอนวันนี้" มาไว้ใต้แถวเงินโอนในการ์ดนี้ (เฉพาะร้านที่มีบัญชีธนาคาร = เกด) */}
+        {hasTr(ent) && SHOPS[ent].bank && <tbody id="bank-card">
+          <tr><td colSpan={2} className="b">เงินโอน (เข้า{SHOPS[ent].trName || "บัญชี" + SHOPS[ent].name}) <span className="muted small">· คิดจากยอดธนาคาร ไม่ได้จดก็เว้นว่าง แล้วพิมพ์เงินโอนเอง</span></td></tr>
+            <tr><td>ยอดธนาคารต้นงวด{bk.open === "" && pb && <span className="green small"> · ยกมาจาก {pb.when}</span>}</td><td className="r">{closed ? fmt(bkStart) : <Num value={bk.open} onChange={(v) => setBk({ ...bk, open: v })} ph={pb ? fmt(pb.v) : "วันแรกกรอกเอง"} />}</td></tr>
+            <tr><td>ยอดธนาคารปลายงวด <span className="muted small">· ดูแอปธนาคารตอนปิดร้าน</span></td><td className="r">{closed ? fmt(A(bk.close)) : <Num value={bk.close} onChange={(v) => setBk({ ...bk, close: v })} ph="0" />}</td></tr>
+            <tr><td>+ ถอนเงินธนาคารออก <span className="muted small">· สิ้นเดือน เข้ากองกลาง/ใช้ส่วนตัว</span></td><td className="r">{closed ? fmt(bkOut) : <Num value={bk.out} onChange={(v) => setBk({ ...bk, out: v })} ph="0" />}</td></tr>
             {bkAdj.rows.length > 0 && <tr><td colSpan={2} className="b">โอนจ่ายจากบัญชีนี้วันนี้ <span className="muted small">· ได้ส่วนลด ใส่ยอดที่โอนจริง</span></td></tr>}
             {bkAdj.rows.map((b) => (
               <React.Fragment key={"bp" + b.key}>
@@ -776,20 +780,15 @@ function SellTab({ day, ent, reload, setMsg }) {
               {bkAdj.fee !== 0 && <tr><td>+ ค่าธรรมเนียมธนาคาร</td><td className="r">{fmt(bkAdj.fee)}</td></tr>}
               {bkAdj.paid !== 0 && <tr><td>+ โอนจ่ายค่าของ (ยอดโอนจริง)</td><td className="r">{fmt(bkAdj.paid)}</td></tr>}
               {bkAdv !== 0 && <tr><td>+ เบิกค่าแรงโอน</td><td className="r">{fmt(bkAdv)}</td></tr>}
-              <tr><td className="b">ยอดโอนวันนี้</td><td className={"r b " + (bankTr < 0 ? "red" : "")}>{fmt(bankTr)}</td></tr>
             </>}
-          </tbody></table>
-          {bkStart === null && <p className="red small">ยังไม่มียอดตั้งต้น — วันแรกที่ใช้ ให้กรอก "ยอดธนาคารตั้งต้น" (ยอดในบัญชีก่อนเปิดร้านวันนี้) ครั้งเดียว</p>}
-          {bkGap && <p className="red small">⚠ ไม่ได้จดยอดธนาคารหลังวันที่ {bkGap} — ยอดโอนวันนี้จะรวมของวันที่ขาดไปด้วย ถ้าไม่ใช่ ให้กรอก "ยอดธนาคารตั้งต้น" ของวันนี้เอง</p>}
-          {bankTr !== null && bankTr < 0 && <p className="red small">⚠ ยอดติดลบ — ตรวจช่องถอนออก/อื่นๆ (ยังไม่ใช้ยอดนี้ ใช้เงินโอนที่พิมพ์เอง)</p>}
-          {bankAuto && <p className="green small">✓ ใช้เป็น "เงินโอน" ในการ์ดรับเงินแล้ว</p>}
-        </div>
-      )}
-      <div className="card">
-        <h2>รับเงิน และปิดลิ้นชัก</h2>
-        <table className="grid kv"><tbody>
-          <tr><td>ยอดขายรวม</td><td className="r">{fmt(sell.total)}</td></tr>
-          {hasTr(ent) && <tr><td>เงินโอน (เข้า{SHOPS[ent].trName || "บัญชี" + SHOPS[ent].name}){bankAuto && <span className="green small"> · คิดจากยอดธนาคาร</span>}</td><td className="r">{closed || bankAuto ? fmt(trAmt) : <Num value={tr} onChange={setTr} ph="0" />}</td></tr>}
+          <tr className="bk-total"><td className="b">= เงินโอนวันนี้{!closed && !bankAuto && <span className="muted small"> (พิมพ์เอง)</span>}</td><td className={"r b " + (bankTr !== null && bankTr < 0 ? "red" : "")}>{closed || bankAuto ? fmt(trAmt) : <Num value={tr} onChange={setTr} ph="0" />}</td></tr>
+          {(bkStart === null || bkGap || (bankTr !== null && bankTr < 0)) && <tr className="bk-total"><td colSpan={2}>
+            {bkStart === null && <p className="red small">ยังไม่มียอดตั้งต้น — วันแรกที่ใช้ ให้กรอก "ยอดธนาคารต้นงวด" (ยอดในบัญชีก่อนเปิดร้านวันนี้) ครั้งเดียว</p>}
+            {bkGap && <p className="red small">⚠ ไม่ได้จดยอดธนาคารหลังวันที่ {bkGap} — ยอดโอนวันนี้จะรวมของวันที่ขาดไปด้วย ถ้าไม่ใช่ ให้กรอก "ยอดธนาคารต้นงวด" ของวันนี้เอง</p>}
+            {bankTr !== null && bankTr < 0 && <p className="red small">⚠ ยอดติดลบ — ตรวจช่องถอนออก/อื่นๆ (ยังไม่ใช้ยอดนี้ ใช้เงินโอนที่พิมพ์เอง)</p>}
+          </td></tr>}
+        </tbody>}
+        <tbody>
           <tr><td>ขายเงินสด</td><td className="r">{fmt(cashSales)}</td></tr>
           <tr><td>เงินทอนต้นวัน</td><td className="r">{closed ? fmt(A(open)) : <Num value={open} onChange={setOpen} ph="0" />}</td></tr>
           <tr><td>จ่ายจากลิ้นชัก (เมนูรายจ่าย{wg.drawer ? " + ค่าแรง " + fmt(wg.drawer) : ""}{whOut ? " + หน้าซื้อของ " + fmt(whOut) : ""})</td><td className="r">{drawerOut ? "−" + fmt(drawerOut) : "0"}</td></tr>
