@@ -47,14 +47,18 @@
   .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
   .stat{border:1px solid var(--line);border-radius:var(--r-btn);padding:10px 12px;display:flex;flex-direction:column;gap:2px}
   .stat b{font-size:22px}
+  .stats.flat{gap:0}.stats.flat .stat{border:0;border-left:1px solid var(--line);border-radius:0;padding:2px 14px}.stats.flat .stat:first-child{border-left:0;padding-left:0}
+  .hrow{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-bottom:8px}.hrow h2{margin:0}
   h3{font-size:15px;margin:14px 0 6px}
   /* เมนู + วันที่แถวเดียว (14 พ.ย.) */
-  .tabrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap-reverse;border-bottom:2px solid var(--line);margin:8px 0 12px}
+  .tabrow{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap-reverse;border-bottom:2px solid var(--line);margin:6px 0 12px}
   .tabrow .tabs{border-bottom:0;margin:0;flex:1 1 auto}
   .tabrow .datepill{margin-left:auto}
   .datepill{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:var(--r-btn);background:var(--card)}
   .datepill button{background:none;color:var(--muted);font-size:20px;padding:0 12px;min-height:var(--tap)}
   .datepill input{border:0;min-height:var(--tap);padding:6px 2px;background:none;width:auto;max-width:9.5em}
+  .datepill.navdate{border:0;background:none;border-radius:0;margin:0 0 2px 2px}.navdate button{padding:0 8px;font-size:22px;color:var(--ink)}
+  .navdate input{font-size:16px;font-weight:600;color:var(--ink);max-width:8.8em;text-align:center}
   /* ซื้อของแบบร้านลาบ (14 พ.ย. ภาพตัวอย่าง v9) */
   .qwarn{border:1px solid var(--red);background:#fdecea;color:var(--red);border-radius:var(--r-input);padding:6px 12px;margin:8px 0;font-weight:600;font-size:15px}
   .qtools{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}

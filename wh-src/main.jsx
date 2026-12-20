@@ -4,7 +4,7 @@ import "../shared/tokens.js";
 // ภาพรวมต่อกิจการ = ฟังก์ชัน wh_overview (รวมสมุดบัญชีที่ฐานข้อมูล)
 // ลงบัญชีอัตโนมัติที่ฐานข้อมูล (trigger wh_after_change → ใบบัญชี wh_purchase / wh_pay / wh_draw ผูก source_id)
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
-import SiteNav, { initialDate, initialParam, siteLink } from "../shared/site-nav.jsx";
+import SiteNav, { initialDate, initialParam, siteLink, backupLink } from "../shared/site-nav.jsx";
 import SearchBox from "../shared/search-box.jsx";
 import React, { useEffect, useMemo, useState, useCallback, useRef, Fragment } from "react";
 import { createRoot } from "react-dom/client";
@@ -2248,17 +2248,8 @@ function OverviewTab({ data, setTab, setMsg }) {
   return (
     <>
       <div className="card">
-        <h2>ลงงานวันนี้</h2>
-        <div className="row">
-          <button onClick={() => setTab("buy")}>รายจ่าย (ซื้อของ)</button>
-          <button onClick={() => setTab("stock")}>ย้ายของจากคลัง</button>
-          <button onClick={() => { setTab("stock"); setMsg("แตะชื่อสินค้า แล้วกด \"ของเสีย\""); }}>ของเสีย</button>
-          <button className="ghost" onClick={() => setTab("items")}>สินค้า</button>
-        </div>
-      </div>
-      <div className="card">
         <h2>คลังกลาง</h2>
-        <div className="stats">
+        <div className="stats flat">
           <Stat t="มูลค่าของในคลังตอนนี้" v={fmt(stockVal, 2)} sub="ไม่รวม VAT" />
           <Stat t="หนี้ค่าของค้างจ่าย" v={fmt(debt, 2)} sub="ซื้อเชื่อที่ยังไม่จ่าย" red={debt > 0} />
           {openBills > 0 && <Stat t="บิลรอใส่รายละเอียด" v={`${openBills} บิล`} sub="กดเมนูซื้อของ" red />}
@@ -2267,8 +2258,8 @@ function OverviewTab({ data, setTab, setMsg }) {
         </div>
       </div>
       <div className="card">
-        <h2>ทุกกิจการ เดือน {ym.slice(5)}/{ym.slice(0, 4)}</h2>
-        <label className="chk" style={{ margin: "0 0 8px" }}><input type="checkbox" checked={icOn} onChange={(x) => toggleIc(x.target.checked)} /> ตัดยอดระหว่างร้านออก</label>
+        <div className="hrow"><h2>ทุกกิจการ เดือน {ym.slice(5)}/{ym.slice(0, 4)}</h2>
+        <label className="chk" style={{ margin: 0 }}><input type="checkbox" checked={icOn} onChange={(x) => toggleIc(x.target.checked)} /> ตัดยอดระหว่างร้านออก</label></div>
         {err ? <p className="red">โหลดไม่ได้: {err}</p> : !ov ? <p className="muted">กำลังโหลด…</p> : (
           <div className="scroll"><table className="grid">
             <thead><tr><th>กิจการ</th><th>ยอดขาย (รวม VAT)</th><th>ต้นทุน</th><th>ค่าใช้จ่าย</th><th>กำไรเบื้องต้น</th></tr></thead>
@@ -3271,22 +3262,20 @@ function App() {
   const p = { data, reload, setMsg, setTab, billId, setBillId, setDate };
   return (
     <>
-      <SiteNav current="wh" date={date} />
-      
-      {/* 14 พ.ย. บอสหนึ่ง: ช่องว่างเยอะเกินไป → ไม่มีชื่อหน้าตัวใหญ่ (แท็บบนสุดบอกแล้ว) · เมนูกับวันที่แถวเดียวกัน */}
-      <div className="tabrow">
-        <nav className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</nav>
-        <div className="datepill">
+      {/* 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": วันที่ขึ้นไปแถวแท็บกิจการ (ไม่มีกรอบ) · สำรองข้อมูลอยู่ล่างสุด · ภาพรวมไม่มีการ์ดลงงานวันนี้ (ซ้ำเมนู) */}
+      <SiteNav current="wh" date={date} right={<div className="datepill navdate">
           <button onClick={() => setDate(addDays(date, -1))} aria-label="วันก่อน">‹</button>
           <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
           <button onClick={() => setDate(addDays(date, 1))} aria-label="วันถัดไป">›</button>
-        </div>
+        </div>} />
+      <div className="tabrow">
+        <nav className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</nav>
       </div>
       {msg && <div className="toast">{msg}</div>}
       {err && <p className="red pad">โหลดข้อมูลไม่ได้: {err} <button className="link" onClick={() => location.reload()}>รีเฟรช</button></p>}
       {!data ? (!err && <p className="muted pad">กำลังโหลด…</p>) : (
         tab === "ov" ? <OverviewTab {...p} /> : tab === "buy" ? <BuyTab {...p} /> : tab === "fixed" ? <FixedTab date={date} setMsg={setMsg} /> : tab === "wage" ? <WageTab date={date} setMsg={setMsg} /> : tab === "stock" ? <StockTab {...p} /> : tab === "ic" ? <IcTab date={date} setMsg={setMsg} /> : tab === "bank" ? <BankTab date={date} setMsg={setMsg} /> : <ItemsTab {...p} />)}
-      <p className="muted small pad">ผู้ใช้: {session.user.email} · <button className="link" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
+      <p className="muted small pad"><a className="link" href={backupLink()}>สำรองข้อมูล (ทุกกิจการ)</a> · ผู้ใช้: {session.user.email} · <button className="link" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
     </>
   );
 }

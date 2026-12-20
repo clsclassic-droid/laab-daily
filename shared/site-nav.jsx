@@ -13,7 +13,7 @@ const TABS = [
   ["ns", "ก๋วยเตี๋ยว", "ns/"],   // 13 พ.ย. 2569 หน้าร้านก๋วยเตี๋ยว (ใช้หน้าร้านลาบเป็นแม่แบบ)
   ["home", "บ้าน", "wh/?view=home"],   // 30 พ.ย. 2569 รายจ่ายบ้าน (หน้าเดียวกับคลังกลาง ?view=home · ไม่ลงบัญชี)
 ];
-const BACKUP = "backup/";
+const BACKUP = "backup/";   // 21 ธ.ค. 2569 บอสหนึ่ง: ลิงก์สำรองข้อมูลย้ายไปล่างสุดของหน้าคลังกลางที่เดียว (สำรองทุกกิจการอยู่แล้ว) — แถบนี้ไม่มีแล้ว
 const LINE = "#B3AC9C", TAB_BG = "#E9E4D6", INK = "#1E2A24", SOFT = "#56665D", SLANT = 14;
 const SHAPE = `polygon(${SLANT}px 0, 100% 0, 100% 100%, 0 100%)`;   // ขอบซ้ายเฉียงแบบแฟ้ม ขอบขวาตรง
 const okDate = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d));
@@ -23,6 +23,7 @@ function siteBase() {
   const p = window.location.pathname, i = p.indexOf("/laab-daily/");
   return i >= 0 ? p.slice(0, i + 12) : "/";
 }
+export const backupLink = () => siteBase() + BACKUP;
 export function siteLink(path, date) {
   if (!okDate(date) || path.startsWith("backup")) return siteBase() + path;
   return siteBase() + path + (path.includes("?") ? "&" : "?") + "d=" + date;
@@ -41,7 +42,8 @@ const Filler = ({ grow, children }) => (
     borderBottom: "1px solid " + LINE, boxSizing: "border-box" }}>{children}</span>
 );
 
-export default function SiteNav({ current, date, pageBg = "#FBFAF6" }) {
+// right = ของที่วางปลายแถว (21 ธ.ค. 2569: คลังกลางวางวันที่ ‹ › ไม่มีกรอบ) · มี right → แท็บแคบลงเล็กน้อยให้พอดี iPad
+export default function SiteNav({ current, date, pageBg = "#FBFAF6", right = null }) {
   // เก็บวันที่ (และ ent ของลูกชิ้นปิ้ง) ไว้ในที่อยู่เว็บ → รีเฟรชแล้วอยู่วันเดิม
   useEffect(() => {
     if (!okDate(date)) return;
@@ -61,7 +63,7 @@ export default function SiteNav({ current, date, pageBg = "#FBFAF6" }) {
         return (
           <a key={k} href={siteLink(path, date)} aria-current={on ? "page" : undefined}
             style={{ position: "relative", flex: "0 0 auto", display: "inline-flex", alignItems: "center", boxSizing: "border-box",
-              minHeight: on ? 48 : 44, padding: `0 20px 0 ${SLANT + 12}px`, marginLeft: i ? -(SLANT - 4) : 0, zIndex: on ? 3 : 1,
+              minHeight: on ? 48 : 44, padding: right ? `0 14px 0 ${SLANT + 10}px` : `0 20px 0 ${SLANT + 12}px`, marginLeft: i ? -(SLANT - 4) : 0, zIndex: on ? 3 : 1,
               fontSize: 16, lineHeight: 1.2, whiteSpace: "nowrap", textDecoration: "none", color: on ? INK : SOFT, fontWeight: on ? 700 : 500 }}>
             {/* ชั้นนอก = สีเส้นขอบ · ชั้นใน = สีแท็บ หดเข้า 1px · แท็บที่เปิดไม่มีเส้นล่าง → กลืนเป็นผืนเดียวกับหน้า */}
             <span aria-hidden="true" style={{ position: "absolute", inset: 0, background: LINE, clipPath: SHAPE, zIndex: -1 }} />
@@ -71,10 +73,7 @@ export default function SiteNav({ current, date, pageBg = "#FBFAF6" }) {
           </a>
         );
       })}
-      <Filler grow>
-        <a href={siteBase() + BACKUP} style={{ color: SOFT, fontSize: 14, textDecoration: "underline", padding: "0 12px", minHeight: 44,
-          display: "inline-flex", alignItems: "center", whiteSpace: "nowrap" }}>สำรองข้อมูล</a>
-      </Filler>
+      <Filler grow>{right}</Filler>
     </nav>
   );
 }
