@@ -61,4 +61,16 @@ with sync_playwright() as p:
     pg.wait_for_selector("#r-grab", timeout=15000); pg.wait_for_timeout(500)
     check("18 ธ.ค. ไม่มีกล่อง · ช่องเงินแกร๊ปพิมพ์ได้", pg.locator("#grab-split").count() == 0 and pg.locator("#r-grab").get_attribute("readonly") is None)
     check("ไม่มี error (4)", not errs, errs); b.close()
+
+    # 5) (20 ธ.ค. 19:38) วันก่อนเริ่มใช้มี grab_after เก็บไว้ → หักตัวนั้น (18 ธ.ค. 2,680.75)
+    b, pg, errs = open_page(p, seed([{"id": "c1", "entity": "LS", "count_date": "2026-12-18", "grab_after": 2680.75},
+                                     {"id": "c2", "entity": "LS", "count_date": "2026-12-19", "grab_email": 10691.85, "grab_after": 2879.01}]), {},
+                            "/test-harness/laab.html?d=2026-12-19", "/tmp/th/laab.js", "**/__laab.js*")
+    pg.wait_for_selector("#grab-split", timeout=15000); pg.wait_for_timeout(800)
+    t = pg.locator("#grab-split").inner_text()
+    check("หักหลังเที่ยงคืน 18 ธ.ค. 2,680.75 · ไม่ขึ้นก่อนเริ่มใช้", "2,680.75" in t and "ก่อนเริ่มใช้" not in t, t)
+    check("ช่องเงินแกร๊ป = 10,890.11", pg.locator("#r-grab").input_value() == "10,890.11", pg.locator("#r-grab").input_value())
+    pg.wait_for_timeout(2800); db = pg.evaluate("window.__db")
+    check("daily_sales grab 10890.11", grab_sale(db, "2026-12-19") == 10890.11, grab_sale(db, "2026-12-19"))
+    check("ไม่มี error (5)", not errs, errs); b.close()
 print("ผ่านทั้งหมด" if not fails else f"ไม่ผ่าน {len(fails)} ข้อ"); exit(1 if fails else 0)

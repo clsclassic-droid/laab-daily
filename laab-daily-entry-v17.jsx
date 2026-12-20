@@ -370,10 +370,12 @@ async function fetchPrevBank(date) {
 /* Grab หลังเที่ยงคืนของรอบร้านเมื่อวาน (20 ธ.ค. 2569) — ก่อนวันเริ่มใช้ = 0 · ยังไม่จด = null */
 async function fetchPrevGrab(date) {
   const p = addDaysStr(date, -1);
-  if (p < GRAB_SPLIT_FROM) return { d: p, v: 0, start: true };
   const { data, error } = await supabase.from("cash_counts").select("grab_after").eq("entity", ENTITY).eq("count_date", p).maybeSingle();
   if (error) throw error;
-  return { d: p, v: data && data.grab_after != null ? A(data.grab_after) : null, start: false };
+  const v = data && data.grab_after != null ? A(data.grab_after) : null;
+  /* 20 ธ.ค. 2569 19:38 บอสหนึ่ง "แก้เลย": วันก่อนเริ่มใช้ ถ้ามียอดหลังเที่ยงคืนเก็บไว้ (เช่น 18 ธ.ค. = 2,680.75) ใช้ตัวนั้น · ไม่มี = 0 เหมือนเดิม */
+  if (p < GRAB_SPLIT_FROM) return v != null ? { d: p, v, start: false } : { d: p, v: 0, start: true };
+  return { d: p, v, start: false };
 }
 
 async function fetchSavedDatesSummary() {
