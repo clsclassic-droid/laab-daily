@@ -22,7 +22,7 @@ with sync_playwright() as p:
     check("แท็บชื่อ รายจ่าย (ไม่มีแท็บ ซื้อของ)", pg.get_by_role("button", name="รายจ่าย", exact=True).count() == 1 and pg.get_by_role("button", name="ซื้อของ", exact=True).count() == 0)
     check("ไม่มีหัว ซื้อของวันนี้", "ซื้อของวันนี้" not in body)
     check("ปุ่มกิจการครบ", pg.locator(".biz button").all_inner_texts() == ["ทุกกิจการ", "ร้านลาบ", "โรงลูกชิ้น", "ซัน", "เกด", "ก๋วยเตี๋ยว", "บ้าน"], pg.locator(".biz button").all_inner_texts())
-    check("ปุ่ม แยกตามร้านที่ซื้อ", "แยกตามร้านที่ซื้อ" in body)
+    check("ปุ่ม ตามร้านที่ซื้อ (21 ธ.ค. แถบปุ่ม)", "ตามร้านที่ซื้อ" in body)
     check("ทุกกิจการ = เห็นทุกหมวด", cats(pg) == ["ค่าเหล้า เบียร์", "ค่าเส้น ข้าว", "ค่าบรรจุภัณฑ์"], cats(pg))
     chip(pg, "ร้านลาบ").click(); pg.wait_for_timeout(200)
     check("ร้านลาบ: ไม่มีหมวดเบียร์ · มีข้าวเหนียว + ถุงที่ซื้อให้ร้านลาบวันนี้", cats(pg) == ["ค่าเส้น ข้าว", "ค่าบรรจุภัณฑ์"], cats(pg))

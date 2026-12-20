@@ -211,9 +211,10 @@ function useBiz(list) {
   const [biz, setB] = useState(() => { try { return ok(localStorage.getItem("wh-biz") || ""); } catch { return ""; } });
   return [biz, (k) => { setB(k); try { localStorage.setItem("wh-biz", k); } catch { /* เครื่องไม่ให้จำ */ } }];
 }
+// 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": ปุ่มกิจการ/ปุ่มเรียง เป็นแถบปุ่มต่อกัน (.segbar สีเขียวเข้ม) แทนแคปซูลม่วง · ค้นหา + เรียง แถวเดียว
 const BizChips = ({ list, biz, setBiz }) => (
-  <div className="qmode biz" role="group" aria-label="เลือกกิจการ" style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "0 0 4px" }}>
-    {list.map(([k, t]) => <button key={k || "all"} type="button" className={"chip" + (biz === k ? " on" : "")} style={{ whiteSpace: "nowrap", margin: 0 }} aria-pressed={biz === k} onClick={() => setBiz(k)}>{t}</button>)}</div>);
+  <div className="segbar biz" role="group" aria-label="เลือกกิจการ">
+    {list.map(([k, t]) => <button key={k || "all"} type="button" className={biz === k ? "on" : ""} aria-pressed={biz === k} onClick={() => setBiz(k)}>{t}</button>)}</div>);
 const QPAY = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอน"], ["credit", "เงินเชื่อ"], [IC, "เอาจากร้านอื่น"]];
 /* 19 ธ.ค. 2569 บอสหนึ่ง "ก" แก้เลย: สินค้าที่มีสต๊อกคลังกลาง → "เอาจากร้านอื่น" ไปทำที่หน้าสต๊อก (ย้ายจาก) แทน
    ยังเลือกได้กับของที่ไม่เก็บสต๊อก (ข้าวสวย ค่าข้าวพนักงาน ฯลฯ) · รายการเดิมที่เป็น ic อยู่แล้วยังแสดงตัวเลือกนี้ */
@@ -533,11 +534,11 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
       {diffs.length > 0 && <p className="qwarn">⚠ ราคาต่างจากครั้งก่อนเกิน 10% · <span className="nw">{diffs.length} รายการ</span></p>}
       <div className="qtools">
         {/* 19 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": เอาปุ่ม คืนราคาครั้งก่อน · ล้างจำนวน · + ลงบิล ออก (บิลเก่ายังแก้/ใส่สินค้าได้ใน BillCard) */}
-        <SearchBox placeholder="หาของ... พิมพ์ 2-3 ตัวอักษร" value={q} onChange={setQ} style={{ flex: "1 1 100%" }} />
-      </div>
-      <div className="qmode" role="group" aria-label="การจัดเรียง">
-        <button type="button" className={"chip" + (!byVendor ? " on" : "")} onClick={() => setVendorMode(false)}>เรียงตามหมวด</button>
-        <button type="button" className={"chip" + (byVendor ? " on" : "")} onClick={() => setVendorMode(true)}>แยกตามร้านที่ซื้อ</button>
+        <SearchBox placeholder="หาของ... พิมพ์ 2-3 ตัวอักษร" value={q} onChange={setQ} style={{ flex: "1 1 220px" }} />
+        <div className="segbar" role="group" aria-label="การจัดเรียง">
+          <button type="button" className={!byVendor ? "on" : ""} onClick={() => setVendorMode(false)}>ตามหมวด</button>
+          <button type="button" className={byVendor ? "on" : ""} onClick={() => setVendorMode(true)}>ตามร้านที่ซื้อ</button>
+        </div>
       </div>
       {err && <p className="red small">{err}</p>}
       {!items.length && <p className="muted">ยังไม่มีรายการของ — กด "+ เพิ่มของใหม่" ในหมวด หรือใช้ช่อง "ซื้อของใหม่ / ซื้อครั้งเดียว" ด้านล่าง</p>}

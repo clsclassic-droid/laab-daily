@@ -49,7 +49,7 @@ with sync_playwright() as p:
     check("หน้าคลังกลาง: หมวดค่าเส้นกางเอง แถวเส้นบะหมี่อยู่", row.count() == 1, pg.inner_text("body")[:300])
     check("แถวกาง (มีช่องซื้อร้าน)", row.count() == 1 and row.locator(".qopt").count() == 1 and "ซื้อร้าน" in row.inner_text())
     check("ไฮไลต์แถว", row.count() == 1 and "background" in (row.get_attribute("style") or ""), row.get_attribute("style") if row.count() else "")
-    check("ปุ่มกิจการเดิม ร้านลาบ → ทุกกิจการ", pg.locator(".biz .chip.on").inner_text().strip() == "ทุกกิจการ", pg.locator(".biz .chip.on").inner_text())
+    check("ปุ่มกิจการเดิม ร้านลาบ → ทุกกิจการ", pg.locator(".biz button.on").inner_text().strip() == "ทุกกิจการ", pg.locator(".biz button.on").inner_text())
     check("ถอด find ออกจากที่อยู่เว็บ", "find=" not in pg.url, pg.url)
     real = [e for e in errs if "Warning:" not in e]; check("หน้าคลังกลาง ไม่มี error", not real, real[:5])
     b.close()

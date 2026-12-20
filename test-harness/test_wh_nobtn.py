@@ -19,7 +19,9 @@ with sync_playwright() as p:
         check("ไม่มีปุ่ม " + t, pg.locator("button", has_text=t).count() == 0, tools)
     check("ยังมีช่องหาของ", pg.locator(".qtools input").count() == 1)
     w = pg.evaluate("(() => { const i = document.querySelector('.qtools input'), t = document.querySelector('.qtools'); return [i.getBoundingClientRect().width, t.getBoundingClientRect().width]; })()")
-    check("ช่องหาของกว้างเกือบเต็มแถว", w[0] > w[1] * 0.85, w)
+    # 21 ธ.ค. 2569: ช่องหาของอยู่แถวเดียวกับปุ่มเรียง (แถบปุ่ม) → กว้างที่เหลือของแถว
+    seg = pg.evaluate("(() => document.querySelector('.qtools .segbar').getBoundingClientRect().width)()")
+    check("ช่องหาของกว้างเต็มที่เหลือข้างปุ่มเรียง", w[0] + seg + 8 > w[1] * 0.97 and w[0] > w[1] * 0.5, [w, seg])
     body = pg.locator("body").inner_text()
     check("บิลเก่าค้างยังขึ้น", "บิลรอใส่รายละเอียด" in body and "เจ๊เวิน" in body, body[:300])
     check("บิลเก่ายังมี ใส่สินค้า/แก้", pg.locator("button.link", has_text="ใส่สินค้า").count() == 1 and pg.locator("button.link", has_text="แก้").count() >= 1)
