@@ -45,14 +45,15 @@ const defGiver = (loc) => (loc === "ls" ? "NS" : loc === "ns" ? "LS" : (ENTS.fin
 const icGiver = (loc, ent) => (ent && ENT_NAME[ent] && ent !== LOC_ENT[loc] ? ent : defGiver(loc));
 const icErr = (loc, paid) => (paid === IC && !LOC_ENT[loc] ? `"${IC_NAME}" ใช้ได้เมื่อ คชจ.ของ เป็นร้าน (ไม่ใช่คลังกลาง/บ้าน)` : "");
 /* 19 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 03:23: "เงินโอน" → "โอนจากบัญชี<ร้านที่จ่าย>" เช่น โอนจากบัญชีร้านก๋วยเตี๋ยว (แสดงอย่างเดียว ไม่แตะการลงบัญชี) */
-const TR_NAME = (ent) => "โอนจากบัญชี" + (ENT_NAME[ent] || "ส่วนตัว");
+/* 20 ธ.ค. 2569 (DB 53): "บัญชีซัน" จริงๆ = บัญชีโรงงาน (1020-FT) */
+const TR_NAME = (ent) => "โอนจากบัญชี" + (ent === "FT" ? "โรงงาน" : ENT_NAME[ent] || "ส่วนตัว");
 /* 19 ธ.ค. 2569 11:33 (บอสหนึ่ง "แก้เลย"): ตัวเลือก "โอน" + เลือกบัญชีที่โอน ร้าน/ส่วนตัว · ร้านอื่น = ตั้งหนี้ระหว่างร้าน (DB 48) · ส่วนตัว = paid_entity null (เงินบอส เหมือนกองกลาง)
    ค่าตั้งต้น = บัญชีร้านตาม คชจ.ของ · คลังกลาง/บ้าน = บัญชีที่เลือกครั้งล่าสุด (จำในเครื่อง wh-tr-ent) */
 const ME = "ME";
-const TR_ACCS = [["LS", "บัญชีร้านลาบ"], ["NS", "บัญชีร้านก๋วยเตี๋ยว"], ["GBS", "บัญชีซัน"], ["GBK", "บัญชีเกด"], [ME, "บัญชีส่วนตัว"]];
+const TR_ACCS = [["LS", "บัญชีร้านลาบ"], ["NS", "บัญชีร้านก๋วยเตี๋ยว"], ["FT", "บัญชีโรงงาน"], ["GBK", "บัญชีเกด"], [ME, "บัญชีส่วนตัว"]];
 const lastTr = () => { try { const v = localStorage.getItem("wh-tr-ent"); return TR_ACCS.some(([k]) => k === v) ? v : null; } catch { return null; } };
 const keepTr = (v) => { try { localStorage.setItem("wh-tr-ent", v); } catch { /* ไม่เป็นไร */ } };
-const trAcc = (loc, ent) => (ent === ME ? ME : ent || LOC_ENT[loc] || lastTr() || "LS");
+const trAcc = (loc, ent) => { if (ent === ME) return ME; const v = ent || LOC_ENT[loc] || lastTr() || "LS"; return v === "GBS" ? "FT" : v; };  // ซันไม่มีบัญชีเอง → บัญชีโรงงาน
 const payName = (pf, ent) => (pf === "transfer" ? TR_NAME(ent) : PAID_NAME[pf] + (ent && !noEnt(pf) ? " " + ENT_NAME[ent] : ""));
 const paidTxt = (p) => payName(p.paid_from, p.paid_entity);
 
@@ -478,7 +479,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
                 value={icGiver(editing ? defLoc : v.loc, editing ? it.def_paid_entity : v.ent)}
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
                 {ENTS.filter(([k]) => k !== LOC_ENT[editing ? defLoc : v.loc]).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
-            {!editing && v.paid === "transfer" && <select className={"qs" + (trAcc(v.loc, v.ent) !== (LOC_ENT[v.loc] || trAcc(v.loc, v.ent)) ? " chg" : "")} aria-label="โอนจากบัญชี" disabled={lock} value={trAcc(v.loc, v.ent)}
+            {!editing && v.paid === "transfer" && <select className={"qs" + (trAcc(v.loc, v.ent) !== (LOC_ENT[v.loc] ? trAcc(v.loc, null) : trAcc(v.loc, v.ent)) ? " chg" : "")} aria-label="โอนจากบัญชี" disabled={lock} value={trAcc(v.loc, v.ent)}
                 onChange={(e) => { const x = e.target.value; if (!LOC_ENT[v.loc]) keepTr(x); setD(it.id, "ent", x); commit(it, { ent: x }); }}>
                 {TR_ACCS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
             {!noEnt(editing ? defPaid : v.paid) && (editing ? defPaid : v.paid) !== IC && (editing || v.paid !== "transfer") && (editing ? defLoc : v.loc) === "main" &&
@@ -2943,19 +2944,20 @@ function HomePage({ date }) {
    แก้ในแท็บนี้ได้: ชื่อธนาคาร · เลขบัญชี 4 ตัวท้าย · ยอดตั้งต้น (เลือกวันได้ ตั้งต้น 1 ธ.ค.) · ยอดที่จดของบัญชี Grab/ไทยช่วยไทย
    ยอดที่จดของบัญชีลูกค้าโอน (1020) มาจากการ์ดยอดโอนหน้าร้าน → แก้ที่หน้าร้าน (ยอดนี้ใช้คิดยอดขายเงินโอน) */
 const BANK_KIND = { "1020": "บัญชีลูกค้าโอน", "1021": "บัญชี Grab", "1022": "บัญชีไทยช่วยไทย" };
-const BANK_SHOP = { LS: "", NS: "ns/", GBS: "gb/?ent=GBS", GBK: "gb/?ent=GBK" };
+const BANK_SHOP = { LS: "", NS: "ns/", GBS: "gb/?ent=GBS", GBK: "gb/?ent=GBK", FT: "ft/" };
 const BANK_ENT_ORDER = ["LS", "NS", "GBS", "GBK", "FT"];
 const BANK_OPEN_DEF = "2026-12-01";
 const bankEnt = (code) => String(code).split("-")[1] || "";
 const bankTitle = (code) => { const k = String(code).slice(0, 4), e = bankEnt(code);
-  return (ENT_NAME[e] || e) + " · " + (k === "1020" && (e === "GBS" || e === "GBK") ? "บัญชีธนาคาร" : BANK_KIND[k] || "บัญชีธนาคาร"); };
-const isCardAcc = (code) => String(code).startsWith("1020-");   // ยอดที่จดมาจากการ์ดยอดโอนหน้าร้าน
+  return (ENT_NAME[e] || e) + " · " + (k === "1020" && e === "FT" ? "บัญชีโรงงาน" : k === "1020" && (e === "GBS" || e === "GBK") ? "บัญชีธนาคาร" : BANK_KIND[k] || "บัญชีธนาคาร"); };
+const isCardAcc = (code) => String(code).startsWith("1020-") && code !== "1020-FT";   // 1020-FT ไม่มีการ์ดหน้าร้าน → จดยอดเองในแท็บนี้
 const sgn = (n) => (n > 0 ? "+" : "") + fmt(n, 2);
 /* ลิงก์ "แก้" ของรายการในประวัติ (path ไม่รวมโฟลเดอร์หลัก) · null = ไม่มีที่แก้ (ใบลงมือ) */
 function bankEditPath(r) {
   if (r.src_kind === "purchase" && r.source_id) return "wh/?tab=buy&find=" + r.source_id;
   if (r.src_kind === "icpay") return "wh/?tab=ic";
   if (String(r.voucher_no || "").startsWith("IC-")) return null;
+  if (r.source_type === "gb_tr_ft") return BANK_SHOP.GBS;   // ลูกค้าซันโอนเข้าบัญชีโรงงาน → แก้ที่หน้าซัน
   return BANK_SHOP[r.entity] ?? null;
 }
 const bankLabel = (r) => (r.description === "บันทึกรายได้ประจำวัน" ? (A(r.amt) >= 0 ? "ยอดขายเงินโอน (ลูกค้าโอนเข้า)" : "ปรับยอดขายเงินโอน") : r.description || r.voucher_no || "รายการ");

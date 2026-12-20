@@ -6,5 +6,7 @@ values ('1020-FT','FT','เงินฝากธนาคาร (บัญชี
 on conflict (code) do nothing;
 update public.accounts set is_active = false, notes = coalesce(notes,'') || ' · เลิกใช้ 20 ธ.ค. 2569 → 1020-FT (บัญชีโรงงาน)' where code = '1020-GBS';
 update public.inv_entity_accounts set bank_account = '1020-FT' where entity = 'FT';
+-- บัญชีเดียวกันจริง → เปลี่ยนรหัสแถว (ไม่ใช้ delete)
+update public.bank_accounts set code = '1020-FT', updated_at = now() where code = '1020-GBS'
+  and not exists (select 1 from public.bank_accounts where code = '1020-FT');
 insert into public.bank_accounts(code) values ('1020-FT') on conflict (code) do nothing;
-delete from public.bank_accounts where code = '1020-GBS';
