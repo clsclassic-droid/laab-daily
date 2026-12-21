@@ -396,7 +396,8 @@ async function fetchSavedDatesSummary() {
 }
 
 /* ใบสำคัญที่ลงวันที่เดียวกันได้ แต่ไม่ได้มาจากหน้าบันทึกรายวัน — ห้ามลบ/เขียนทับจากหน้ารายวัน */
-const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count,wage_ic)";   // wage_ic = ลิ้นชักร้านนี้จ่ายค่าแรงแทนร้านอื่น (DB 49 · 19 ธ.ค. 2569) // wh_* = จากหน้าซื้อของ/คลังกลาง (ลบวันร้านลาบต้องไม่ลบ) · shop_count = ใบปรับต้นทุนจากการนับของเหลือ (15 ธ.ค. 2569)
+const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count,wage_ic,vat_accrual,vat_payment)";   // vat_* = ตั้ง/จ่าย VAT จากหน้าคลังกลาง (21 ธ.ค. 2569: เดิมหน้ารายวันลบใบจ่าย VAT ของก๋วยเตี๋ยว 15 ธ.ค. ทิ้ง)
+//   // wage_ic = ลิ้นชักร้านนี้จ่ายค่าแรงแทนร้านอื่น (DB 49 · 19 ธ.ค. 2569) // wh_* = จากหน้าซื้อของ/คลังกลาง (ลบวันร้านลาบต้องไม่ลบ) · shop_count = ใบปรับต้นทุนจากการนับของเหลือ (15 ธ.ค. 2569)
 /* ใบปรับยอดที่ลงมือ (เลขใบขึ้นต้น IC-) ห้ามหน้ารายวันลบ/เขียนทับ ไม่ว่า source_type อะไร */
 const MANUAL_VOUCHER = "IC-%";
 

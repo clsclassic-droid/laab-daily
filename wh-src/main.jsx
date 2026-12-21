@@ -2213,16 +2213,19 @@ function ExportCard({ data }) {
 
 /* ── เมนูภาพรวม: ทุกกิจการเดือนที่เลือก (จากสมุดบัญชี) + คลังกลาง ── */
 function OverviewTab({ data, setTab, setMsg }) {
-  const [ov, setOv] = useState(null), [err, setErr] = useState(""), [ic, setIc] = useState({});
+  const [ov, setOv] = useState(null), [err, setErr] = useState(""), [ic, setIc] = useState({}), [vat, setVat] = useState({});
   // 11 ธ.ค. 2569: ติ๊ก "ตัดยอดระหว่างร้านออก" (จำไว้ในเครื่อง)
   const [icOn, setIcOn] = useState(() => { try { return localStorage.getItem("wh-ov-ic") === "1"; } catch { return false; } });
   const toggleIc = (v) => { setIcOn(v); try { localStorage.setItem("wh-ov-ic", v ? "1" : "0"); } catch {} };
   const from = monthStart(data.date), to = monthEnd(data.date);
   useEffect(() => {
-    let live = true; setOv(null); setErr(""); setIc({});
-    Promise.all([supabase.rpc("wh_overview", { p_from: from, p_to: to }), supabase.rpc("wh_overview_ic", { p_from: from, p_to: to })]).then(([a, b]) => {
+    let live = true; setOv(null); setErr(""); setIc({}); setVat({});
+    // 21 ธ.ค. 2569 บอสหนึ่ง "แบบใหม่": VAT ซื้อ/ขายของเดือน จาก wh_vat_status (ตั้ง VAT ขายใหม่ก่อน) → เรียกก่อน wh_overview ให้ยอดขายตรงใบ VA ล่าสุด
+    supabase.rpc("wh_vat_status", { p_period: from.slice(0, 7) }).then((v) => Promise.all([v,
+      supabase.rpc("wh_overview", { p_from: from, p_to: to }), supabase.rpc("wh_overview_ic", { p_from: from, p_to: to })])).then(([v, a, b]) => {
       if (!live) return;
-      if (a.error || b.error) return setErr(errText(a.error || b.error));
+      if (v.error || a.error || b.error) return setErr(errText(v.error || a.error || b.error));
+      setVat(Object.fromEntries((v.data || []).map((r) => [r.entity, { o: r2(A(r.out_month)), i: r2(A(r.in_month)) }])));
       setOv(a.data || []); setIc(Object.fromEntries((b.data || []).map((r) => [r.entity, { s: r2(A(r.ic_sales)), c: r2(A(r.ic_cost)) }])));
     });
     return () => { live = false; };
@@ -2231,13 +2234,17 @@ function OverviewTab({ data, setTab, setMsg }) {
   const rows = ENT_ORDER.map(([e, n]) => {
     const r = by[e];
     if (!r) return { e, n, none: true };
-    const sales = r2(A(r.sales) + A(r.vat_out)), cost = r2(A(r.cost)), exp = r2(A(r.expense));
-    return { e, n, sales, cost, exp, profit: r2(sales - cost - exp) };
+    // ต้นทุนรวม VAT ซื้อ · VAT ต้องจ่าย = VAT ขาย − VAT ซื้อ (เดือนนี้) · กำไรหลังหัก VAT = กำไรก่อนหัก − VAT ต้องจ่าย
+    const v = vat[e] || { o: 0, i: 0 };
+    const sales = r2(A(r.sales) + A(r.vat_out)), cost = r2(A(r.cost) + v.i), exp = r2(A(r.expense));
+    const profit = r2(sales - cost - exp), vdue = r2(v.o - v.i);
+    return { e, n, sales, cost, exp, profit, vdue, after: r2(profit - vdue) };
   });
-  const T = rows.filter((r) => !r.none).reduce((t, r) => ({ sales: t.sales + r.sales, cost: t.cost + r.cost, exp: t.exp + r.exp, profit: t.profit + r.profit }), { sales: 0, cost: 0, exp: 0, profit: 0 });
+  const T = rows.filter((r) => !r.none).reduce((t, r) => ({ sales: t.sales + r.sales, cost: t.cost + r.cost, exp: t.exp + r.exp, profit: t.profit + r.profit,
+    vdue: t.vdue + r.vdue, after: t.after + r.after }), { sales: 0, cost: 0, exp: 0, profit: 0, vdue: 0, after: 0 });
   const icS = r2(Object.values(ic).reduce((t, x) => t + x.s, 0)), icC = r2(Object.values(ic).reduce((t, x) => t + x.c, 0));
   const icShow = icOn && (icS || icC);
-  const Sub = ({ t, s, c }) => <tr className="muted small"><td style={{ paddingLeft: "1.2em" }}>↳ {t}</td><td className="r">{s != null ? fmt(s, 2) : ""}</td><td className="r">{c != null ? fmt(c, 2) : ""}</td><td></td><td></td></tr>;
+  const Sub = ({ t, s, c }) => <tr className="muted small"><td style={{ paddingLeft: "1.2em" }}>↳ {t}</td><td className="r">{s != null ? fmt(s, 2) : ""}</td><td className="r">{c != null ? fmt(c, 2) : ""}</td><td></td><td></td><td></td><td></td></tr>;
   const flow = monthFlow(data);
   const stockVal = r2(data.stock.reduce((t, s) => t + A(s.value), 0));
   const debt = r2(data.credits.reduce((t, p) => t + Math.max(0, A(p.amount) - (data.paidBy[p.id] || 0)), 0));
@@ -2263,20 +2270,23 @@ function OverviewTab({ data, setTab, setMsg }) {
         <label className="chk" style={{ margin: 0 }}><input type="checkbox" checked={icOn} onChange={(x) => toggleIc(x.target.checked)} /> ตัดยอดระหว่างร้านออก</label></div>
         {err ? <p className="red">โหลดไม่ได้: {err}</p> : !ov ? <p className="muted">กำลังโหลด…</p> : (
           <div className="scroll"><table className="grid">
-            <thead><tr><th>กิจการ</th><th>ยอดขาย (รวม VAT)</th><th>ต้นทุน</th><th>ค่าใช้จ่าย</th><th>กำไรเบื้องต้น</th></tr></thead>
+            <thead><tr><th>กิจการ</th><th>ยอดขาย (รวม VAT)</th><th>ต้นทุน<div className="small muted">รวม VAT ซื้อ</div></th><th>ค่าใช้จ่าย</th><th>กำไรก่อนหัก VAT</th>
+              <th>VAT ต้องจ่าย<div className="small muted">ขาย − ซื้อ</div></th><th>กำไรหลังหัก VAT</th></tr></thead>
             <tbody>{rows.map((r) => r.none ? (
-              <tr key={r.e} className="muted"><td>{r.n}</td><td colSpan={4}>ยังไม่มีรายการเดือนนี้</td></tr>
+              <tr key={r.e} className="muted"><td>{r.n}</td><td colSpan={6}>ยังไม่มีรายการเดือนนี้</td></tr>
             ) : (
               <Fragment key={r.e}><tr><td>{r.n}</td><td className="r">{fmt(r.sales, 2)}</td><td className="r">{fmt(r.cost, 2)}</td><td className="r">{fmt(r.exp, 2)}</td>
-                <td className={"r b" + (r.profit < 0 ? " red" : "")}>{fmt(r.profit, 2)}</td></tr>
+                <td className={"r" + (r.profit < 0 ? " red" : "")}>{fmt(r.profit, 2)}</td><td className="r">{fmt(r.vdue, 2)}</td>
+                <td className={"r b" + (r.after < 0 ? " red" : "")}>{fmt(r.after, 2)}</td></tr>
                 {icShow && ic[r.e]?.s ? <><Sub t="ขายให้ร้านในเครือ" s={ic[r.e].s} /><Sub t="ขายลูกค้าข้างนอก" s={r2(r.sales - ic[r.e].s)} /></> : null}
                 {icShow && ic[r.e]?.c ? <><Sub t="ต้นทุนจากร้านในเครือ" c={ic[r.e].c} /><Sub t="ต้นทุนข้างนอก" c={r2(r.cost - ic[r.e].c)} /></> : null}
               </Fragment>))}
-              {icShow && <tr className="muted"><td>หักยอดระหว่างร้าน</td><td className="r">{fmt(-icS, 2)}</td><td className="r">{fmt(-icC, 2)}</td><td></td><td className="r">{Math.abs(icS - icC) > 0.004 ? fmt(r2(icC - icS), 2) : ""}</td></tr>}</tbody>
-            <tfoot><tr><td>{icShow ? "รวม (ยอดจริง)" : "รวม"}</td><td className="r">{fmt(r2(T.sales - (icShow ? icS : 0)), 2)}</td><td className="r">{fmt(r2(T.cost - (icShow ? icC : 0)), 2)}</td><td className="r">{fmt(r2(T.exp), 2)}</td><td className="r b">{fmt(r2(T.profit + (icShow ? icC - icS : 0)), 2)}</td></tr></tfoot>
+              {icShow && <tr className="muted"><td>หักยอดระหว่างร้าน</td><td className="r">{fmt(-icS, 2)}</td><td className="r">{fmt(-icC, 2)}</td><td></td><td className="r">{Math.abs(icS - icC) > 0.004 ? fmt(r2(icC - icS), 2) : ""}</td><td></td><td className="r">{Math.abs(icS - icC) > 0.004 ? fmt(r2(icC - icS), 2) : ""}</td></tr>}</tbody>
+            <tfoot><tr><td>{icShow ? "รวม (ยอดจริง)" : "รวม"}</td><td className="r">{fmt(r2(T.sales - (icShow ? icS : 0)), 2)}</td><td className="r">{fmt(r2(T.cost - (icShow ? icC : 0)), 2)}</td><td className="r">{fmt(r2(T.exp), 2)}</td><td className="r">{fmt(r2(T.profit + (icShow ? icC - icS : 0)), 2)}</td>
+              <td className="r">{fmt(r2(T.vdue), 2)}</td><td className="r b">{fmt(r2(T.after + (icShow ? icC - icS : 0)), 2)}</td></tr></tfoot>
           </table></div>)}
-        <p className="small muted">จากสมุดบัญชีของแต่ละร้าน (ลงจากหน้าร้าน + หน้าคลังกลาง) · กำไรเบื้องต้น = ยอดขายรวม VAT − ต้นทุน − ค่าใช้จ่าย ยังไม่หัก VAT ขาย/ภาษี
-          · โรงลูกชิ้นยังไม่มีต้นทุนก่อน พ.ย. 69 · ลูกชิ้นปิ้งยังไม่หักต้นทุนลูกชิ้น · ร้านลาบดูกำไรหลัง VAT ที่แดชบอร์ดร้านลาบ · ไม่แสดงเงินคงเหลือ เพราะบัญชียังไม่มียอดเงินตั้งต้น</p>
+        <p className="small muted">จากสมุดบัญชีของแต่ละร้าน (ลงจากหน้าร้าน + หน้าคลังกลาง) · ต้นทุนรวม VAT ซื้อ · VAT ต้องจ่าย = VAT ขาย − VAT ซื้อของเดือนนี้ (VAT ในบัญชีเริ่ม ธ.ค. 69 · โรงลูกชิ้นไม่คิด VAT ของที่ส่งร้านในชื่อเดียวกัน) · ยังไม่หักภาษีเงินได้
+          · โรงลูกชิ้นยังไม่มีต้นทุนก่อน พ.ย. 69 · ลูกชิ้นปิ้งยังไม่หักต้นทุนลูกชิ้น · ไม่แสดงเงินคงเหลือ เพราะบัญชียังไม่มียอดเงินตั้งต้น</p>
       </div>
       <ExportCard data={data} />
     </>
@@ -2776,8 +2786,11 @@ function FixedTab({ date, setMsg }) {
 
 /* ── จ่าย VAT (ภ.พ.30) — 6 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" (sql/23_vat.sql) ──
    ร้านลาบ/ก๋วยเตี๋ยว/FT: เปิดกล่องนี้ = ตั้ง VAT ขายสิ้นเดือนใหม่ (ใบ VA ยอดขาย×7/107, ตั้งแต่ ธ.ค. 69) · ซัน/เกด แยก VAT ตอนปิดยอดอยู่แล้ว
-   ต้องจ่าย = ภาษีขาย − ภาษีซื้อ สะสม ณ สิ้นเดือน (หลังหักเดือนที่จ่ายแล้ว) · จ่ายไม่ตรง → ส่วนต่างลง 6380 ปรับปรุง VAT */
-const VATPAY_ENTS = [["NS", "ก๋วยเตี๋ยว", true], ["LS", "ร้านลาบ", true], ["FT", "โรงลูกชิ้น", false], ["GBS", "ซัน", false], ["GBK", "เกด", false]];
+   ต้องจ่าย = ภาษีขาย − ภาษีซื้อ สะสม ณ สิ้นเดือน (หลังหักเดือนที่จ่ายแล้ว) · จ่ายไม่ตรง → ส่วนต่างลง 6380 ปรับปรุง VAT
+   21 ธ.ค. 2569 บอสหนึ่งเลือก "แบบใหม่" (sql/56_vat_group.sql): แยกตามชื่อผู้เสียภาษี — ก๋วยเตี๋ยว+โรงลูกชิ้น+ซัน+เกด ยื่นใบเดียว
+   (เงินออกจากร้านก๋วยเตี๋ยว ร้านอื่นในกลุ่มค้างร้านก๋วยเตี๋ยว) · ร้านลาบยื่นแยก · โรงลูกชิ้นคิด VAT ขายเฉพาะขายข้างนอก */
+const VAT_GROUPS = [["NS", "ชื่อร้านก๋วยเตี๋ยว", [["NS", "ก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]]],
+  ["LS", "ชื่อร้านลาบ", [["LS", "ร้านลาบ"]]]];
 function VatCard({ period, date, setMsg }) {
   const [rows, setRows] = useState(null), [err, setErr] = useState(""), [pay, setPay] = useState(null), [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
@@ -2789,60 +2802,68 @@ function VatCard({ period, date, setMsg }) {
   const by = Object.fromEntries((rows || []).map((r) => [r.entity, r]));
   const due = (r) => r2(Math.max(0, A(r.out_bal) - A(r.in_bal)));
   const carry = (r) => r2(Math.max(0, A(r.in_bal) - A(r.out_bal)));
-  const save = async () => {
+  const sum = (ms, f) => r2(ms.reduce((t, [e]) => t + (by[e] ? f(by[e]) : 0), 0));
+  const save = async (gdue) => {
     if (!(A(pay.amt) >= 0) || pay.amt === "") return setErr("ใส่ยอดที่จ่าย (จ่าย 0 ได้)");
     setBusy(true); setErr("");
     try {
-      chk(await supabase.rpc("wh_vat_pay", { p_ent: pay.e, p_period: period, p_date: pay.date, p_amount: A(pay.amt), p_method: pay.method, p_note: pay.note }));
+      chk(await supabase.rpc("wh_vat_pay_group", { p_ent: pay.e, p_period: period, p_date: pay.date, p_amount: A(pay.amt), p_method: pay.method, p_note: pay.note }));
       setPay(null); setMsg("บันทึกจ่าย VAT และลงบัญชีแล้ว"); await load();
     } catch (e) { setErr(errText(e)); }
     setBusy(false);
   };
-  const del = async (r, name) => {
+  const del = async (head, name) => {
     if (!window.confirm(`ลบการจ่าย VAT ${name} เดือน ${period} ? (ใบบัญชีจ่าย VAT จะถูกลบ)`)) return;
     setBusy(true); setErr("");
-    try { chk(await supabase.rpc("wh_vat_unpay", { p_id: r.pay_id })); setMsg("ลบแล้ว"); await load(); }
+    try { chk(await supabase.rpc("wh_vat_unpay_group", { p_ent: head, p_period: period })); setMsg("ลบแล้ว"); await load(); }
     catch (e) { setErr(errText(e)); }
     setBusy(false);
   };
   return (
-    <div className="card">
+    <div className="card" id="vat-card">
       <h2>VAT (ภ.พ.30) เดือน {period}</h2>
       {err && <p className="red">{err}</p>}
       {!rows ? <p className="muted">กำลังคำนวณ…</p> : (
         <div className="scroll"><table className="grid">
-          <thead><tr><th>ร้าน</th><th>VAT ขาย<div className="small muted">เดือนนี้</div></th><th>VAT ซื้อ<div className="small muted">เดือนนี้</div></th>
+          <thead><tr><th>ผู้เสียภาษี</th><th>VAT ขาย<div className="small muted">เดือนนี้</div></th><th>VAT ซื้อ<div className="small muted">เดือนนี้</div></th>
             <th>ต้องจ่าย<div className="small muted">สะสม</div></th><th>จ่ายแล้ว</th><th></th></tr></thead>
-          <tbody>{VATPAY_ENTS.map(([e, name, reg]) => {
-            const r = by[e]; if (!r) return null;
-            const open = pay && pay.e === e;
+          <tbody>{VAT_GROUPS.map(([head, gname, ms]) => {
+            const h = by[head]; if (!h) return null;
+            const gdue = sum(ms, due), gcarry = sum(ms, carry), multi = ms.length > 1;
+            const later = ms.some(([e]) => by[e]?.later_paid);
+            const open = pay && pay.e === head;
             return (
-              <React.Fragment key={e}>
-                <tr><td>{name}{!reg && <div className="small muted">ยังไม่จด VAT · กันเงินไว้</div>}</td>
-                  <td className="r">{fmt(r.out_month, 2)}</td><td className="r">{fmt(r.in_month, 2)}</td>
-                  <td className={"r b" + (due(r) > 0 && r.paid == null ? " red" : "")}>{fmt(due(r), 2)}
-                    {carry(r) > 0 && <div className="small muted">เครดิตยกไป {fmt(carry(r), 2)}</div>}</td>
-                  <td className="r">{r.paid != null ? <>{fmt(r.paid, 2)}<div className="small muted">{dm(r.pay_date)}{r.payment_method === "transfer" ? " · โอน" : " · สด"}</div></> : "—"}</td>
-                  <td className="nw">{r.later_paid ? <span className="small muted">จ่ายเดือนหลังแล้ว</span> : <>
-                    <button className="link" disabled={busy} onClick={() => { setErr(""); setPay(open ? null : { e, amt: String(r.paid != null ? A(r.paid) : due(r)), date: r.pay_date || date, method: r.payment_method || "transfer", note: r.note || "" }); }}>{r.paid != null ? "แก้" : "จ่าย"}</button>
-                    {r.paid != null && <button className="link red" disabled={busy} onClick={() => del(r, name)}>ลบ</button>}</>}</td></tr>
+              <React.Fragment key={head}>
+                <tr className="vat-head"><td className="b">{gname}{multi && <div className="small muted">ยื่นรวม {ms.map(([, n]) => n).join(" · ")}</div>}</td>
+                  <td className="r">{fmt(sum(ms, (r) => A(r.out_month)), 2)}</td><td className="r">{fmt(sum(ms, (r) => A(r.in_month)), 2)}</td>
+                  <td className={"r b" + (gdue > 0 && h.paid == null ? " red" : "")}>{fmt(gdue, 2)}
+                    {gcarry > 0 && <div className="small muted">เครดิตยกไป {fmt(gcarry, 2)}</div>}</td>
+                  <td className="r">{h.paid != null ? <>{fmt(h.paid, 2)}<div className="small muted">{dm(h.pay_date)}{h.payment_method === "transfer" ? " · โอน" : " · สด"}</div></> : "—"}</td>
+                  <td className="nw">{later ? <span className="small muted">จ่ายเดือนหลังแล้ว</span> : <>
+                    <button className="link" disabled={busy} onClick={() => { setErr(""); setPay(open ? null : { e: head, amt: String(h.paid != null ? A(h.paid) : gdue), date: h.pay_date || date, method: h.payment_method || "transfer", note: h.note || "" }); }}>{h.paid != null ? "แก้" : "จ่าย"}</button>
+                    {h.paid != null && <button className="link red" disabled={busy} onClick={() => del(head, gname)}>ลบ</button>}</>}</td></tr>
+                {multi && ms.map(([e, n]) => { const r = by[e]; if (!r) return null; return (
+                  <tr key={e} className="muted small"><td style={{ paddingLeft: "1.2em" }}>↳ {n}{e === "FT" && <div className="small">ไม่รวมที่ส่งร้านในเครือ</div>}</td>
+                    <td className="r">{fmt(r.out_month, 2)}</td><td className="r">{fmt(r.in_month, 2)}</td><td className="r">{fmt(due(r), 2)}</td><td></td><td></td></tr>); })}
                 {open && <tr><td colSpan={6} style={{ background: "var(--warn)" }}>
                   <div className="row">
                     <label>วันที่จ่าย<input type="date" value={pay.date} onChange={(ev) => setPay({ ...pay, date: ev.target.value })} /></label>
                     <label>จ่ายจริง (บาท)<Num value={pay.amt} onChange={(v) => setPay({ ...pay, amt: v })} w="7em" /></label>
                     <label>จ่ายจาก<select value={pay.method} onChange={(ev) => setPay({ ...pay, method: ev.target.value })}>
-                      <option value="transfer">เงินโอน (บัญชีร้าน)</option><option value="cash">เงินสด (ลิ้นชักร้าน)</option></select></label>
+                      <option value="transfer">เงินโอน (บัญชี{multi ? "ร้านก๋วยเตี๋ยว" : "ร้าน"})</option><option value="cash">เงินสด (ลิ้นชัก{multi ? "ร้านก๋วยเตี๋ยว" : "ร้าน"})</option></select></label>
                     <label style={{ flex: "1 1 120px" }}>หมายเหตุ<input value={pay.note} onChange={(ev) => setPay({ ...pay, note: ev.target.value })} style={{ width: "100%" }} /></label>
                   </div>
-                  {A(pay.amt) !== due(r) && pay.amt !== "" && <p className="small muted">ต่างจากที่ระบบคิด {fmt(r2(A(pay.amt) - due(r)), 2)} บาท → ลงบัญชี "ปรับปรุง VAT" ของร้านนี้ (เช่น ค่าปรับ/เงินเพิ่ม หรือ VAT ซื้อที่ระบบไม่มี)</p>}
-                  <div className="row"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกจ่าย VAT"}</button>
+                  {A(pay.amt) !== gdue && pay.amt !== "" && <p className="small muted">ต่างจากที่ระบบคิด {fmt(r2(A(pay.amt) - gdue), 2)} บาท → ลงบัญชี "ปรับปรุง VAT" ของร้าน{multi ? "ก๋วยเตี๋ยว" : "นี้"} (เช่น ค่าปรับ/เงินเพิ่ม หรือ VAT ซื้อที่ระบบไม่มี)</p>}
+                  {multi && <p className="small muted">เงินออกจากร้านก๋วยเตี๋ยว · ส่วนของโรงลูกชิ้น/ซัน/เกด ขึ้นเป็นหนี้ระหว่างร้าน (ค้างร้านก๋วยเตี๋ยว)</p>}
+                  <div className="row"><button disabled={busy} onClick={() => save(gdue)}>{busy ? "กำลังบันทึก…" : "บันทึกจ่าย VAT"}</button>
                     <button className="ghost" onClick={() => setPay(null)}>ยกเลิก</button></div>
                 </td></tr>}
               </React.Fragment>);
           })}</tbody>
         </table></div>)}
-      <p className="small muted">VAT ขาย = ยอดขายรวม VAT × 7/107 (ตั้งให้อัตโนมัติทุกครั้งที่เปิดกล่องนี้ ตั้งแต่ ธ.ค. 69) · VAT ซื้อ = จากใบกำกับที่จดในหน้าซื้อของ ·
-        ถ้ายอดที่ยื่นจริงต่างจากระบบ (เช่น มี VAT ซื้อที่ไม่ได้กรอกในหน้าซื้อของ) ส่วนต่างลง "ปรับปรุง VAT" ให้เอง · ร้านที่ยังไม่จด: ยอดสะสมไว้ ใช้คุยกับนักบัญชี</p>
+      <p className="small muted">แยกตามชื่อผู้เสียภาษี: ก๋วยเตี๋ยว โรงลูกชิ้น ซัน เกด ชื่อเดียวกัน ยื่นใบเดียว · ร้านลาบยื่นแยก ·
+        VAT ขาย = ยอดขายรวม VAT × 7/107 (ตั้งให้อัตโนมัติทุกครั้งที่เปิดกล่องนี้ ตั้งแต่ ธ.ค. 69) · โรงลูกชิ้นไม่คิด VAT ของที่ส่งร้านในชื่อเดียวกัน (ก๋วยเตี๋ยว/ส.1/ซัน/เกด) ·
+        VAT ซื้อ = จากใบกำกับที่จดในหน้าซื้อของ · ยื่นจริงต่างจากระบบ → ส่วนต่างลง "ปรับปรุง VAT" ให้เอง</p>
     </div>
   );
 }
