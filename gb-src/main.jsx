@@ -2,7 +2,7 @@ import "../shared/tokens.js";
 // หน้า "ลูกชิ้นปิ้ง" (ซัน = GBS, เกด = GBK) — 5 เมนู: ย้ายของ · ขาย · รายจ่าย · สรุป · สินค้า
 // ข้อมูลอยู่ใน Supabase: inv_* (สินค้า/ย้ายของ/นับของ) · daily_sales · cash_counts · items+daily_purchases · journal_*
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
-import SiteNav, { initialDate, initialParam, siteLink } from "../shared/site-nav.jsx";
+import SiteNav, { NavDate, initialDate, initialParam, siteLink } from "../shared/site-nav.jsx";
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
@@ -1289,17 +1289,12 @@ function App() {
   const p = { day, ent, reload, setMsg };
   return (
     <>
-      <SiteNav current={ent.toLowerCase()} date={date} />
-      
-      <header>
-        <h1>ลูกชิ้นปิ้ง</h1>
-      </header>
-      <div className="bar">
-        <button className="ghost sm" onClick={() => setDate(addDays(date, -1))}>‹</button>
-        <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
-        <button className="ghost sm" onClick={() => setDate(addDays(date, 1))}>›</button>
-        {tab !== "move" && <div className="seg">{Object.entries(SHOPS).map(([k, s]) => <button key={k} className={ent === k ? "on" : ""} onClick={() => setEnt(k)}>{s.name}</button>)}</div>}
-      </div>
+      {/* 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": วันที่ขึ้นแถวแท็บกิจการ (แบบคลังกลาง) · เอาหัว "ลูกชิ้นปิ้ง" ออก */}
+      <SiteNav current={ent.toLowerCase()} date={date}
+        right={<NavDate date={date} onShift={(n) => setDate(addDays(date, n))} onPick={setDate} />} />
+      {tab !== "move" && <div className="bar">
+        <div className="seg">{Object.entries(SHOPS).map(([k, s]) => <button key={k} className={ent === k ? "on" : ""} onClick={() => setEnt(k)}>{s.name}</button>)}</div>
+      </div>}
       {pending.length > 0 && <div className="warn" style={{ margin: "8px 12px" }}>⚠ ยังไม่ปิดยอด: {pending.map((x, i) => <React.Fragment key={x.ent + x.date}>{i > 0 && " · "}
         <button className="link b" onClick={() => { setEnt(x.ent); setDate(x.date); setTab("sell"); }}>{SHOPS[x.ent].name} {thShort(x.date)}</button></React.Fragment>)}</div>}
       <nav className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</nav>

@@ -42,6 +42,19 @@ const Filler = ({ grow, children }) => (
     borderBottom: "1px solid " + LINE, boxSizing: "border-box" }}>{children}</span>
 );
 
+// วันที่ ‹ › ไม่มีกรอบ สำหรับวางปลายแถวแท็บ (21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": หน้าซัน/เกด และร้านลาบ/ก๋วยเตี๋ยว เหมือนคลังกลาง)
+export function NavDate({ date, onShift, onPick }) {
+  const b = { background: "none", border: 0, color: INK, fontSize: 22, padding: "0 8px", minHeight: 44, cursor: "pointer", fontFamily: "var(--font, inherit)" };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", margin: "0 0 2px 2px" }}>
+      <button type="button" style={b} onClick={() => onShift(-1)} aria-label="วันก่อนหน้า">‹</button>
+      <input type="date" value={date} onChange={(e) => e.target.value && onPick(e.target.value)}
+        style={{ border: 0, background: "none", minHeight: 44, padding: "6px 2px", fontSize: 16, fontWeight: 600, color: INK,
+          maxWidth: "8.8em", textAlign: "center", fontFamily: "var(--font, inherit)", width: "auto" }} />
+      <button type="button" style={b} onClick={() => onShift(1)} aria-label="วันถัดไป">›</button>
+    </span>);
+}
+
 // right = ของที่วางปลายแถว (21 ธ.ค. 2569: คลังกลางวางวันที่ ‹ › ไม่มีกรอบ) · มี right → แท็บแคบลงเล็กน้อยให้พอดี iPad
 export default function SiteNav({ current, date, pageBg = "#FBFAF6", right = null }) {
   // เก็บวันที่ (และ ent ของลูกชิ้นปิ้ง) ไว้ในที่อยู่เว็บ → รีเฟรชแล้วอยู่วันเดิม

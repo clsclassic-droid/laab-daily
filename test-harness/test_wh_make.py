@@ -39,7 +39,7 @@ with sync_playwright() as p:
     t = card.inner_text()
     check("เลือกโอเลี้ยง → ใส่สูตรครั้งล่าสุด (น้ำตาล 2 · ผง 1) + คนทำ แม่อ้อย", "ใส่วัตถุดิบตามครั้งล่าสุด" in t and card.locator(".mkin input.num").count() == 2
           and card.locator(".mkin input.num").nth(0).input_value() == "2" and card.locator("input[placeholder='เช่น แม่อ้อย']").input_value() == "แม่อ้อย", t)
-    check("เก็บไว้ที่ ร้านก๋วยเตี๋ยว (ตามครั้งก่อน)", "on" in card.locator(".chip", has_text="ร้านก๋วยเตี๋ยว").get_attribute("class"))
+    check("เก็บไว้ที่ ร้านก๋วยเตี๋ยว (ตามครั้งก่อน)", "on" in card.locator(".segbar button", has_text="ร้านก๋วยเตี๋ยว").get_attribute("class"))
     card.locator("label.mkrow", has_text="ได้").locator("input").fill("30")
     # เพิ่มน้ำดื่ม 6 ขวด
     card.locator(".mkin input:not(.num)").last.fill("น้ำดื่ม"); pg.wait_for_timeout(150)

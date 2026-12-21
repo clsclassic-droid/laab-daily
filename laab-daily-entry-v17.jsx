@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { supabase, ENTITY } from "./supabaseClient.js";
-import SiteNav, { initialDate, siteLink } from "./shared/site-nav.jsx";
+import SiteNav, { NavDate, initialDate, siteLink } from "./shared/site-nav.jsx";
 import SearchBox from "./shared/search-box.jsx";
 import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "./shared/bank-calc.js";   // 19 ธ.ค. 2569
 import ShopCount from "./shared/shop-count.jsx";   // นับของเหลือที่ร้าน (15 ธ.ค. 2569)
@@ -4142,7 +4142,9 @@ function LaabEntryApp({ userEmail }) {
   /* ═══════════ หน้าจอ ═══════════ */
   return (
     <>
-    <SiteNav current={ENTITY.toLowerCase()} date={date} />
+    {/* 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": วันที่ ‹ › ขึ้นแถวแท็บกิจการ (แบบคลังกลาง) · หัวหน้าเหลือแค่ปุ่ม แดชบอร์ด/วันที่บันทึกไว้ ชิดขวา · ผู้ใช้/ออกจากระบบ ล่างสุด */}
+    <SiteNav current={ENTITY.toLowerCase()} date={date}
+      right={view === "daily" ? <NavDate date={date} onShift={shiftDay} onPick={setDate} /> : null} />
     <div className="wrap">
       <style>{`
 .wrap{--paper:var(--bg);--soft:var(--muted);--rule:var(--input-line);--margin:var(--red);--ok:var(--green);
@@ -4151,7 +4153,7 @@ function LaabEntryApp({ userEmail }) {
 .wrap *{box-sizing:border-box}
 .wrap button,.wrap input,.wrap select,.wrap textarea{font-family:inherit}
 .hdr{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;justify-content:space-between;
- border-bottom:2px solid var(--ink);padding-bottom:10px;margin-bottom:16px}
+ margin:-6px 0 12px}
 .hdr h1{font-size:19px;font-weight:700;margin:0}
 .hdr .sub{font-size:13.5px;color:var(--soft);margin-left:10px;font-weight:400}
 .dright{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
@@ -4609,10 +4611,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
       <datalist id="vlist">{Object.keys(vendors).map((v) => <option key={v} value={v} />)}</datalist>
 
       <div className="hdr">
-        <h1>{SHOP}<span className="sub">บันทึกรายวัน · สาขา {ENTITY} · v17</span></h1>
-        <div className="dright">
-          <span className="userchip">{userEmail}</span>
-          <button className="navb" onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button>
+        <div className="dright" style={{ marginLeft: "auto" }}>
           {view !== "daily" && (
             <button className="navb" onClick={() => { setView("daily"); loadDay(date, catalog); }}>← กลับไปบันทึกประจำวัน</button>
           )}
@@ -4620,10 +4619,6 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
           {/* 18 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": เอาปุ่มเจ้าหนี้ออก — หนี้ก่อน 1 ธ.ค. จ่ายคืนแล้ว (IC-691130-PAY) · หลัง 1 ธ.ค. ใช้หน้าหนี้ระหว่างร้าน */}
           {view === "daily" && (
             <React.Fragment>
-              <button className="navb" onClick={() => shiftDay(-1)} aria-label="วันก่อนหน้า">‹</button>
-              <span className="dtext">{thDate(date)}</span>
-              <button className="navb" onClick={() => shiftDay(1)} aria-label="วันถัดไป">›</button>
-              <input className="dateinput" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
               <button className="navb wide" onClick={openDaysPanel}>วันที่บันทึกไว้</button>
             </React.Fragment>
           )}
@@ -5422,6 +5417,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
       )}
       {view === "dashboard" && <Dashboard />}
       {view === "payables" && <Payables />}
+      <p className="userchip" style={{ marginTop: 24 }}>ผู้ใช้: {userEmail} · <button className="navb" style={{ minHeight: 32, padding: "2px 9px" }} onClick={() => supabase.auth.signOut()}>ออกจากระบบ</button></p>
     </div>
     </>
   );

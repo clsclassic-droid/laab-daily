@@ -1763,9 +1763,10 @@ function ItemHistory({ item, date }) {
    ฐานข้อมูล wh_make_save: วัตถุดิบออกจากคลังกลาง (ไม่ลงบัญชี) → สินค้าที่ได้เข้าคลังกลาง ราคาทุน = มูลค่าวัตถุดิบ ÷ จำนวน
    → เก็บไว้ที่ร้าน = ย้ายไปร้านทันที (ต้นทุนร้านตามราคาทุนของที่ทำครั้งนี้) · จำสูตร = วัตถุดิบชุดล่าสุดของสินค้านั้น */
 const MAKE_TO = [["ns", "ร้านก๋วยเตี๋ยว"], ["ls", "ร้านลาบ"], ["main", "คลังกลาง"]];
-function ItemPick({ data, value, onPick, exclude, ph }) {
+function ItemPick({ data, value, onPick, exclude, ph, text, onText }) {
   const it = value ? data.itemById[value] : null;
-  const [q, setQ] = useState("");
+  const [q0, setQ0] = useState("");
+  const q = onText ? text || "" : q0, setQ = onText || setQ0;   // 21 ธ.ค.: ส่ง text/onText มา = ชื่อที่พิมพ์ค้างอยู่ในร่าง ไม่หายตอนสลับแท็บ
   if (it) return (
     <span className="mkpick on"><b>{it.name}</b> <button type="button" className="link" onClick={() => { setQ(""); onPick(null); }}>เปลี่ยน</button></span>);
   const qs = q.trim();
@@ -1779,8 +1780,15 @@ function ItemPick({ data, value, onPick, exclude, ph }) {
     </span>);
 }
 const emptyMake = () => ({ id: null, item: null, qty: "", to: "ns", maker: "", note: "", inputs: [{ item: null, qty: "" }] });
+/* 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": จำร่างฟอร์มทำของในเครื่อง (localStorage "wh-make-draft") — สลับแท็บ/ปิดหน้าแล้วกลับมายังอยู่
+   ลบร่างเมื่อบันทึกสำเร็จ หรือกด ยกเลิก/ปิด · ร่างรายการแก้ (มี id) ไม่จำ */
+const MAKE_DRAFT = "wh-make-draft";
+const loadMakeDraft = () => { try { const d = JSON.parse(localStorage.getItem(MAKE_DRAFT) || "null"); return d && !d.id && Array.isArray(d.inputs) ? d : null; } catch { return null; } };
 function MakeCard({ data, reload, setMsg }) {
-  const [f, setF] = useState(null), [busy, setBusy] = useState(false), [err, setErr] = useState(""), [hint, setHint] = useState("");
+  const [f, setF] = useState(loadMakeDraft), [busy, setBusy] = useState(false), [err, setErr] = useState(""), [hint, setHint] = useState("");
+  useEffect(() => {
+    try { if (!f) localStorage.removeItem(MAKE_DRAFT); else if (!f.id) localStorage.setItem(MAKE_DRAFT, JSON.stringify(f)); } catch { /* เครื่องไม่ให้จำ */ }
+  }, [f]);
   const avg = (id) => A(data.stockById[id]?.avg_cost);
   const have = (id) => A(data.stockById[id]?.qty);
   const lines = f ? f.inputs.filter((x) => x.item && A(x.qty) > 0) : [];
@@ -1843,11 +1851,12 @@ function MakeCard({ data, reload, setMsg }) {
         <button type="button" className={f && !f.id ? "ghost" : ""} style={{ marginLeft: "auto" }} onClick={openNew}>{f && !f.id ? "ปิด" : "+ ทำของ"}</button></div>
       {f && <div className="mkform">
         {f.id && <p className="warn small" style={{ margin: "4px 0" }}>กำลังแก้รายการทำของวันนี้</p>}
-        <div className="mkrow"><span className="mkl">สินค้าที่ทำ</span><ItemPick data={data} value={f.item} onPick={pickProduct} exclude={f.inputs.map((x) => x.item)} ph="เช่น โอเลี้ยง" /></div>
+        <div className="mkrow"><span className="mkl">สินค้าที่ทำ</span><ItemPick data={data} value={f.item} onPick={pickProduct} exclude={f.inputs.map((x) => x.item)} ph="เช่น โอเลี้ยง"
+          text={f.itemQ} onText={(v) => setF((o) => ({ ...o, itemQ: v }))} /></div>
         <label className="mkrow"><span className="mkl">ได้</span><input className="num" inputMode="decimal" placeholder="—" value={f.qty}
           onChange={(e) => setF({ ...f, qty: e.target.value.replace(/[^0-9.]/g, "") })} /> <span className="qu">{pu}</span></label>
-        <div className="mkrow"><span className="mkl">เก็บไว้ที่</span>{MAKE_TO.map(([k, t]) => (
-          <button key={k} type="button" className={"chip" + (f.to === k ? " on" : "")} onClick={() => setF({ ...f, to: k })}>{t}</button>))}</div>
+        <div className="mkrow"><span className="mkl">เก็บไว้ที่</span><div className="segbar" role="group" aria-label="เก็บไว้ที่">{MAKE_TO.map(([k, t]) => (
+          <button key={k} type="button" className={f.to === k ? "on" : ""} onClick={() => setF({ ...f, to: k })}>{t}</button>))}</div></div>
         <label className="mkrow"><span className="mkl">คนทำ</span><input value={f.maker} placeholder="เช่น แม่อ้อย" onChange={(e) => setF({ ...f, maker: e.target.value })} /></label>
         {hint && <p className="small muted" style={{ margin: "2px 0" }}>{hint}</p>}
         <div className="sthead" style={{ marginTop: 8 }}>วัตถุดิบ (ตัดจากคลังกลาง)</div>
@@ -1855,7 +1864,8 @@ function MakeCard({ data, reload, setMsg }) {
           const u = x.item ? data.itemById[x.item]?.unit || "" : "", c = x.item && A(x.qty) > 0 ? r2(A(x.qty) * avg(x.item)) : null;
           return (
             <div key={i} className="mkin">
-              <ItemPick data={data} value={x.item} onPick={(id) => setIn(i, { item: id })} exclude={[f.item, ...f.inputs.map((y) => y.item)]} ph="+ เพิ่มวัตถุดิบ…" />
+              <ItemPick data={data} value={x.item} onPick={(id) => setIn(i, { item: id })} exclude={[f.item, ...f.inputs.map((y) => y.item)]} ph="+ เพิ่มวัตถุดิบ…"
+                text={x.q} onText={(v) => setIn(i, { q: v })} />
               {x.item && <>
                 <input className="num" inputMode="decimal" placeholder="—" value={x.qty} onChange={(e) => setIn(i, { qty: e.target.value.replace(/[^0-9.]/g, "") })} />
                 <span className="qu">{u}</span>
@@ -1983,13 +1993,13 @@ function StockTab({ data, reload, setMsg }) {
           {s && A(s.value) ? <small className="muted"> · {fmt(s.value, 0)} บ.</small> : null}</div>
         {on && <div className="qopt sto">
           {op.editId && <p className="warn small" style={{ flexBasis: "100%", margin: "4px 0" }}>กำลังแก้รายการ{isWaste ? "ของเสีย" : "ย้าย"}วันนี้</p>}
-          {!isWaste && !op.editId && <div className="stto">ย้ายจาก {MOVE_FROM.map(([k, t]) => (
-            <button key={k} type="button" className={"chip" + ((op.from || "main") === k ? " on" : "")} onClick={() => pickFrom(k)}>{t}</button>))}
+          {!isWaste && !op.editId && <div className="stto">ย้ายจาก <div className="segbar" role="group" aria-label="ย้ายจาก">{MOVE_FROM.map(([k, t]) => (
+            <button key={k} type="button" className={(op.from || "main") === k ? "on" : ""} onClick={() => pickFrom(k)}>{t}</button>))}</div>
             <span className="small stfrom">{noCount ? <span className="muted">{LOC_NAME[fl]}: ไม่ได้นับสต๊อก</span>
               : <>{fl === "main" ? "คลังกลาง" : LOC_NAME[fl]}{hasQ ? <>มี <b className={hasQ < 0 ? "red" : ""}>{fmt(hasQ)}</b> {it.unit}</> : <span className="red">ไม่มี</span>}
                 {notClosed && <span className="red"> (ยังไม่ปิดยอด)</span>}{over && <b className="red"> · เกินที่มี ({fmt(hasQ)})</b>}</>}</span></div>}
-          {!isWaste && <div className="stto">ย้ายไป {moveToFor(fromShop ? op.from : "main").map(([k, t]) => (
-            <button key={k} type="button" className={"chip" + (op.to === k ? " on" : "")} onClick={() => setOp({ ...op, to: k })}>{t}</button>))}</div>}
+          {!isWaste && <div className="stto">ย้ายไป <div className="segbar" role="group" aria-label="ย้ายไป">{moveToFor(fromShop ? op.from : "main").map(([k, t]) => (
+            <button key={k} type="button" className={op.to === k ? "on" : ""} onClick={() => setOp({ ...op, to: k })}>{t}</button>))}</div></div>}
           <label className="stq">จำนวน<input inputMode="decimal" placeholder="—" value={op.qty} autoFocus
             onChange={(e) => setOp({ ...op, qty: e.target.value.replace(/[^0-9.]/g, "") })} /><span className="qu">{it.unit}</span></label>
           <label className="stn">หมายเหตุ<input value={op.note} onChange={(e) => setOp({ ...op, note: e.target.value })} /></label>
@@ -2764,8 +2774,8 @@ function FixedTab({ date, setMsg }) {
         </>
       ) : (
         <>
-          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-            {FIXED_COLS.map(([c, n]) => <button key={c} type="button" className={"chip" + (ent === c ? " on" : "")} onClick={() => setEnt(c)}>{n}{colDone(c) ? " ✓" : ""}</button>)}
+          <div className="segbar" role="group" aria-label="เลือกกิจการ">
+            {FIXED_COLS.map(([c, n]) => <button key={c} type="button" className={ent === c ? "on" : ""} onClick={() => setEnt(c)}>{n}{colDone(c) ? " ✓" : ""}</button>)}
           </div>
           <div className="bar" style={{ marginTop: 12 }}><b>{FIXED_COLS.find(([c]) => c === ent)[1]}</b>
             <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(colTotal(ent), 2)}</b></span></div>
