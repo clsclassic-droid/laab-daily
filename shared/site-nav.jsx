@@ -38,7 +38,8 @@ export function initialParam(name, allowed, fallback) {
 
 // ช่องว่างซ้าย/ขวาของแถบ มีเส้นล่าง (เส้นใต้แท็บต่อกันตลอดแถว)
 const Filler = ({ grow, children }) => (
-  <span style={{ flex: grow ? "1 0 auto" : "0 0 10px", alignSelf: "stretch", display: "flex", alignItems: "center", justifyContent: "flex-end",
+  <span style={{ flex: grow ? "1 0 auto" : children ? "0 0 auto" : "0 0 10px", alignSelf: "stretch", display: "flex", alignItems: "center",
+    justifyContent: "flex-start", paddingRight: children ? 6 : 0,
     borderBottom: "1px solid " + LINE, boxSizing: "border-box" }}>{children}</span>
 );
 
@@ -55,7 +56,7 @@ export function NavDate({ date, onShift, onPick }) {
     </span>);
 }
 
-// right = ของที่วางปลายแถว (21 ธ.ค. 2569: คลังกลางวางวันที่ ‹ › ไม่มีกรอบ) · มี right → แท็บแคบลงเล็กน้อยให้พอดี iPad
+// right = ของที่วางหน้าสุดของแถว (ชื่อเดิม right — 21 ธ.ค. 19:31 ย้ายไปซ้ายบน: วันที่ ‹ › ไม่มีกรอบ) · มี right → แท็บแคบลงเล็กน้อยให้พอดี iPad
 export default function SiteNav({ current, date, pageBg = "#FBFAF6", right = null }) {
   // เก็บวันที่ (และ ent ของลูกชิ้นปิ้ง) ไว้ในที่อยู่เว็บ → รีเฟรชแล้วอยู่วันเดิม
   useEffect(() => {
@@ -70,7 +71,8 @@ export default function SiteNav({ current, date, pageBg = "#FBFAF6", right = nul
   return (
     <nav aria-label="กิจการ" style={{ display: "flex", alignItems: "flex-end", overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none",
       WebkitOverflowScrolling: "touch", padding: "10px 0 0", margin: 0, background: pageBg, fontFamily: "inherit", position: "relative", zIndex: 5 }}>
-      <Filler />
+      {/* 21 ธ.ค. 2569 19:31 บอสหนึ่ง "แก้เลย": วันที่ย้ายไปหน้าสุดของแถว (ซ้ายบน) — มือถือแถวแท็บล้นจอ วันที่ท้ายแถวตกขอบขวาจนมองไม่เห็น */}
+      <Filler>{right}</Filler>
       {TABS.map(([k, name, path], i) => {
         const on = k === current;
         return (
@@ -86,7 +88,7 @@ export default function SiteNav({ current, date, pageBg = "#FBFAF6", right = nul
           </a>
         );
       })}
-      <Filler grow>{right}</Filler>
+      <Filler grow />
     </nav>
   );
 }
