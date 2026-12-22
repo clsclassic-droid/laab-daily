@@ -133,12 +133,11 @@
   .fxpay{position:relative;display:inline-flex;max-width:100%;box-sizing:border-box;white-space:nowrap} .fxpay>span{overflow:hidden;text-overflow:ellipsis} .fxpay select{position:absolute;inset:-9px -4px;width:calc(100% + 8px);height:calc(100% + 18px);min-height:0;min-width:0;opacity:0;padding:0;font-size:16px;cursor:pointer}   /* แตะป้าย = เปิดรายการเลือก */
   .fxpay.on{background:#2f6fdb;border-color:#2f6fdb;color:#fff}
   /* 22 ธ.ค. 2569: ตาราง iPad อ่านง่าย — เลขชิดขวาแนวเดียวกัน · เส้นคั่นแถวเส้นเดียว · วิธีจ่ายเป็นตัวหนังสือเล็กใต้ยอด
-     ล็อกหัวแถว (ชื่อกิจการ) + ย่อ/ขยายสองนิ้ว: ทุกขนาดคูณ --mz (useTableZoom) · เกิน 100% = เลื่อนในกรอบตัวเอง ล็อกชื่อรายการซ้ายด้วย */
-  .fxwrap{--z:var(--mz,1);--k:min(1,calc(var(--z) / .5));--f:max(calc(13.5px * var(--k)),calc(16px * var(--z)));--f2:max(calc(13px * var(--k)),calc(15px * var(--z)));--f3:max(calc(11.5px * var(--k)),calc(13px * var(--z)));touch-action:pan-x pan-y} .fxwrap.big{overflow:auto;max-height:82vh;overscroll-behavior:contain} .fxzoom{display:flex;justify-content:flex-end;margin:-4px 0 2px}
+     ล็อกหัวแถว (ชื่อกิจการ) · ย่อด้วยสองนิ้ว = ย่อทั้งหน้า (shared/page-zoom.js) */
+  .fxwrap{--z:var(--mz,1);--k:min(1,calc(var(--z) / .5));--f:max(calc(13.5px * var(--k)),calc(16px * var(--z)));--f2:max(calc(13px * var(--k)),calc(15px * var(--z)));--f3:max(calc(11.5px * var(--k)),calc(13px * var(--z)));}
   .fxt{border-collapse:separate;border-spacing:0;width:calc(100% * max(1,var(--z)))} .fxwrap .fxt thead th:first-child{width:calc(150px * max(.85,var(--z)))}
   .fxwrap .fxt th,.fxwrap .fxt td{padding:0 calc(6px * var(--z));vertical-align:top;text-align:right;border-bottom:1px solid #e9e6de} .fxwrap .fxt tbody th{text-align:left;line-height:calc(42px * var(--z));font-size:var(--f)}
   .fxwrap .fxt thead th{position:sticky;top:0;z-index:3;background:var(--card);padding:calc(8px * var(--z)) calc(6px * var(--z));vertical-align:bottom;font-size:var(--f2);border-bottom:1px solid #bdb9ae} .fxwrap .fxt thead th.fxhome{background:#f6f2fb}
-  .fxwrap.big .fxt tbody th{position:sticky;left:0;z-index:2;background:var(--card)} .fxwrap.big .fxt tbody tr.fxsubrow th{background:#fcfbf7} .fxwrap.big .fxt thead th:first-child{left:0;z-index:4}
   .fxwrap .fxt .fxc{gap:0;padding-bottom:0} .fxwrap .fxt .fxc input.num,.fxwrap .fxt .fxsub .fxsv{height:calc(42px * var(--z));min-height:0;line-height:calc(42px * var(--z));padding:0;border:0;font-size:var(--f);color:var(--ink,#1f2a24);font-variant-numeric:tabular-nums}
   .fxwrap .fxt .fxc input.num::placeholder{font-size:var(--f3);color:#a9a9a2;opacity:1} .fxwrap .fxt .fxc input.num.zero:not(:focus){color:#a9a9a2} .fxwrap .fxt .fxsv .muted{color:#a9a9a2}
   .fxwrap .fxt .fxc input.num:focus{padding:0 6px;margin:0 -6px;flex-basis:calc(100% + 12px);font-size:max(16px,calc(16px * var(--z)))}   /* ต่ำกว่า 16 = iPad ซูมทั้งหน้าเอง */
@@ -149,7 +148,6 @@
   .fxwrap .fxt .fxsum td,.fxwrap .fxt .fxsum th{border-top:2px solid var(--ink,#1f2a24);border-bottom:0;padding-top:0;font-size:var(--f);line-height:calc(44px * var(--z));font-weight:700;font-variant-numeric:tabular-nums}
   .fxwrap .fxt tr.fxsubrow th{line-height:calc(42px * var(--z));font-size:var(--f2);padding-left:calc(28px * var(--z))} .fxwrap .fxt tr.fxsubrow .fxm{margin-top:0;padding-bottom:0} .fxwrap .fxt tr.fxtaxrow .fxm{margin-top:calc(-10px * var(--z));padding-bottom:calc(8px * var(--z))} .fxwrap .fxt tr.fxtaxrow th{line-height:1.3;padding-top:calc(11px * var(--z));padding-bottom:calc(8px * var(--z))}
   .fxwrap .fxt .fxx{font-size:var(--f3)} .fxwrap .fxt .fxaddbtn{margin:0;min-height:0}
-  .fxzoom .text-zoom{display:flex;align-items:center} .fxzoom .text-zoom button{background:transparent;border:0;color:var(--ink,#1f2a24);font-weight:500;font-size:15px;min-height:40px;padding:0 14px} .fxzoom .text-zoom span{font-size:14px;color:var(--muted);min-width:42px;text-align:center}
   .fxr{display:flex;align-items:center;gap:8px;padding:2px 0;border-bottom:1px solid #f0f0f0} .fxr>span:first-child{flex:1;font-size:17px}
   .fxhome{background:#f6f2fb} .fxt thead th.fxhome{border-radius:8px 8px 0 0}
   .fxsub .fxsv{flex:1;text-align:right;padding:2px 4px;font-variant-numeric:tabular-nums;min-height:36px;line-height:32px}

@@ -1297,7 +1297,7 @@ function App() {
   return (
     <>
       {/* 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": วันที่ขึ้นแถวแท็บกิจการ (แบบคลังกลาง) · เอาหัว "ลูกชิ้นปิ้ง" ออก */}
-      <SiteNav current={ent.toLowerCase()} date={date}
+      <SiteNav current={ent.toLowerCase()} page={tab} date={date}
         right={<NavDate date={date} onShift={(n) => setDate(addDays(date, n))} onPick={setDate} />} />
       {tab !== "move" && <div className="bar">
         <div className="seg">{Object.entries(SHOPS).map(([k, s]) => <button key={k} className={ent === k ? "on" : ""} onClick={() => setEnt(k)}>{s.name}</button>)}</div>

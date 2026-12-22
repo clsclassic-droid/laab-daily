@@ -1148,7 +1148,7 @@ const WG_CSS = `
 .wg-mon{display:flex;align-items:center;gap:4px}.wg-mon b{padding:0 6px}
 .wg-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--muted);margin:4px 0 8px}
 .wg-legend i{font-style:normal;font-weight:600;padding:0 5px;border-radius:5px;margin-right:3px}
-.wg-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff;max-height:70vh}
+.wg-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff;max-height:calc(70vh / var(--pz,1))}
 .wg-wrap table{border-collapse:separate;border-spacing:0;font-size:15px;width:max-content;min-width:100%}
 .wg-wrap th,.wg-wrap td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:0;text-align:center;white-space:nowrap}
 .wg-wrap thead th{position:sticky;top:0;background:var(--field);z-index:2;padding:6px 8px;font-weight:600}
@@ -2616,7 +2616,7 @@ function FixedTab({ date, setMsg }) {
   const [wide, setWide] = useState(() => window.innerWidth >= 720), [ent, setEnt] = useState("NS");
   const [newSub, setNewSub] = useState({ name: "", owner: "NS", amt: "" });
   // 30 พ.ย. 17:11: รายการย่อย Subscribe อยู่ใต้แถวในตาราง · subOpen null = เครื่องนี้ยังไม่เคยกด (กางถ้ายังกรอกไม่ครบ) · addOpen = เปิดช่องเพิ่มรายการ
-  const fz = useTableZoom("wh-fx-zoom"), [subOpen, setSubOpen] = useState(() => loadOpen("wh-fx-sub")), [taxOpen, setTaxOpen] = useState(() => loadOpen("wh-fx-tax") ?? false), [addOpen, setAddOpen] = useState(false);
+  const [subOpen, setSubOpen] = useState(() => loadOpen("wh-fx-sub")), [taxOpen, setTaxOpen] = useState(() => loadOpen("wh-fx-tax") ?? false), [addOpen, setAddOpen] = useState(false);
   useEffect(() => { setAddOpen(false); }, [period]);
   useEffect(() => { const f = () => setWide(window.innerWidth >= 720); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   const load = useCallback(async () => {
@@ -2830,8 +2830,7 @@ function FixedTab({ date, setMsg }) {
       {err && <p className="red">{err}</p>}
       {wide ? (
         <>
-          <div className="fxzoom"><ZoomControls zoom={fz.zoom} setZoom={fz.setZoom} /></div>
-          <div className={"fxwrap" + (fz.zoom > 1 ? " big" : "")} ref={fz.ref} style={fz.style}><table className="fxt">
+          <div className="fxwrap"><table className="fxt">
             <thead><tr><th></th>{FIXED_COLS.map(([c, n]) => <th key={c} className={c === HOME ? "fxhome" : ""}>{n}{colDone(c) ? " ✓" : ""}</th>)}</tr></thead>
             <tbody>
               {FIXED_BASE.map(([b, label]) => (
@@ -3487,7 +3486,7 @@ function App() {
   return (
     <>
       {/* 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": วันที่ขึ้นไปแถวแท็บกิจการ (ไม่มีกรอบ) · สำรองข้อมูลอยู่ล่างสุด · ภาพรวมไม่มีการ์ดลงงานวันนี้ (ซ้ำเมนู) */}
-      <SiteNav current="wh" date={date} right={<div className="datepill navdate">
+      <SiteNav current="wh" page={tab} date={date} right={<div className="datepill navdate">
           <button onClick={() => setDate(addDays(date, -1))} aria-label="วันก่อน">‹</button>
           <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
           <button onClick={() => setDate(addDays(date, 1))} aria-label="วันถัดไป">›</button>

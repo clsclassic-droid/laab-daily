@@ -4151,7 +4151,7 @@ function LaabEntryApp({ userEmail }) {
   return (
     <>
     {/* 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": วันที่ ‹ › ขึ้นแถวแท็บกิจการ (แบบคลังกลาง) · หัวหน้าเหลือแค่ปุ่ม แดชบอร์ด/วันที่บันทึกไว้ ชิดขวา · ผู้ใช้/ออกจากระบบ ล่างสุด */}
-    <SiteNav current={ENTITY.toLowerCase()} date={date}
+    <SiteNav current={ENTITY.toLowerCase()} page={view} date={date}
       right={view === "daily" ? <NavDate date={date} onShift={shiftDay} onPick={setDate} /> : null} />
     <div className="wrap">
       <style>{`

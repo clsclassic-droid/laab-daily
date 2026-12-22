@@ -2,7 +2,8 @@
 // 13 พ.ย. 11:46 บอสวาดให้ดู → แท็บแบบแฟ้มเอกสาร (1ข: มีแค่เส้นใต้แท็บ เนื้อหาเต็มจอ · 2ก: สำรองข้อมูลเป็นลิงก์เล็กด้านขวา)
 // ใช้: <SiteNav current="wh|ls|ft|gbs|gbk|ns|home" date="YYYY-MM-DD" pageBg="#FBFAF6" />  · pageBg = สีพื้นส่วนที่อยู่ใต้แถบ (แท็บที่เปิดจะกลืนกับพื้นนี้)
 // หน้าที่รับวันที่: initialDate() อ่าน ?d= จากลิงก์ · FT: ft-build/build.sh คัดไฟล์นี้ไปไว้ที่ src/site-nav.jsx ตอน build
-import React, { useEffect } from "react";
+import React, { useEffect, useLayoutEffect } from "react";
+import { setPageZoomKey } from "./page-zoom.js";   // จีบสองนิ้วย่อทั้งหน้า (22 ธ.ค. 2569)
 
 const TABS = [
   ["wh", "คลังกลาง", "wh/"],
@@ -57,7 +58,9 @@ export function NavDate({ date, onShift, onPick }) {
 }
 
 // right = ของที่วางหน้าสุดของแถว (ชื่อเดิม right — 21 ธ.ค. 19:31 ย้ายไปซ้ายบน: วันที่ ‹ › ไม่มีกรอบ) · มี right → แท็บแคบลงเล็กน้อยให้พอดี iPad
-export default function SiteNav({ current, date, pageBg = "#FBFAF6", right = null }) {
+// page = ชื่อเมนูในหน้า (จำขนาดย่อแยกต่อเมนู)
+export default function SiteNav({ current, date, pageBg = "#FBFAF6", right = null, page = "" }) {
+  useLayoutEffect(() => { setPageZoomKey(current + ":" + page); }, [current, page]);
   // เก็บวันที่ (และ ent ของลูกชิ้นปิ้ง) ไว้ในที่อยู่เว็บ → รีเฟรชแล้วอยู่วันเดิม
   useEffect(() => {
     if (!okDate(date)) return;

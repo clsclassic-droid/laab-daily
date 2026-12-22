@@ -1,4 +1,4 @@
-# ทดสอบ (22 ธ.ค. 2569 18:43): ตาราง คชจ.คงที่ แบบใหม่ — ลูกน้ำ/แก้เลข · ล็อกหัวแถว · ย่อขยายสองนิ้ว · ชื่อหัวข้อชิดซ้าย
+# ทดสอบ (22 ธ.ค. 2569 18:43): ตาราง คชจ.คงที่ แบบใหม่ — ลูกน้ำ/แก้เลข · ล็อกหัวแถว · จีบ = ย่อทั้งหน้า · ชื่อหัวข้อชิดซ้าย
 import re
 from playwright.sync_api import sync_playwright
 from common import *
@@ -28,14 +28,11 @@ with sync_playwright() as p:
     check("ชื่อหัวข้อชิดซ้ายตรงกันทุกแถว", len(set(xs)) == 1, xs)
     pg.locator("table.fxt button.fxtog", has_text="ภาษี").click(); pg.set_viewport_size({"width": 820, "height": 700}); pg.evaluate("window.scrollTo(0,600)"); pg.wait_for_timeout(200)
     check("เลื่อนลง หัวแถวค้างบนสุด", pg.evaluate("scrollY") > 300 and abs(pg.evaluate(HDR)) < 1, (pg.evaluate("scrollY"), pg.evaluate(HDR)))
-    pg.evaluate("window.scrollTo(0,0)"); pg.evaluate(PINCH, 1.4); pg.wait_for_timeout(300)
-    pg.locator(".fxwrap").evaluate("e=>{e.scrollTop=250;e.scrollLeft=150}"); pg.wait_for_timeout(200)
-    off = pg.evaluate("(()=>{const w=document.querySelector('.fxwrap').getBoundingClientRect(),h=document.querySelector('.fxt thead th:nth-child(3)').getBoundingClientRect(),l=document.querySelector('.fxt tbody th').getBoundingClientRect();return [h.top-w.top,l.left-w.left]})()")
-    check("กาง 140% ล็อกหัวแถว + ชื่อรายการ", "140%" in pg.locator(".fxzoom").inner_text() and all(abs(o) < 1 for o in off), off)
+    pg.evaluate("window.scrollTo(0,0)"); check("ไม่มีปุ่มย่อของตาราง (ย่อทั้งหน้าแทน)", pg.locator(".text-zoom").count() == 0)
     check("หน้าไม่ล้น", pg.evaluate("document.documentElement.scrollWidth") <= 820)
-    pg.reload(); ready(); check("จำขนาด", "140%" in pg.locator(".fxzoom").inner_text())
-    pg.evaluate(PINCH, 0.5); pg.wait_for_timeout(300); f = pg.evaluate("parseFloat(getComputedStyle(document.querySelector('.fxt tbody th')).fontSize)")
-    check("จีบ 70% ตัวหนังสือไม่ต่ำกว่า 13.5", "70%" in pg.locator(".fxzoom").inner_text() and f >= 13.4, f)
+    pg.evaluate(PINCH, 0.6); pg.wait_for_timeout(300); check("จีบบนตาราง = ย่อทั้งหน้า", pg.evaluate("document.querySelector('#app').style.zoom") == "0.6")
+    pg.evaluate("window.scrollTo(0,400)"); pg.wait_for_timeout(200); y = pg.evaluate("scrollY"); check("ย่ออยู่ หัวแถวยังค้างบนสุดเมื่อเลื่อน", y < 200 or abs(pg.evaluate(HDR)) < 1, (y, pg.evaluate(HDR)))
+    pg.evaluate("window.scrollTo(0,0)")
     cut = pg.evaluate("[...document.querySelectorAll('.fxt input.num')].filter(i=>i.value&&i.scrollWidth>i.clientWidth+1).map(i=>i.value)"); check("ยอดไม่โดนตัด", cut == [], cut)
     e.click(); check("ช่องที่พิมพ์ไม่ต่ำกว่า 16px (กัน iPad ซูมเอง)", e.evaluate("x=>parseFloat(getComputedStyle(x).fontSize)") >= 16)
     pg.set_viewport_size({"width": 390, "height": 900}); pg.wait_for_timeout(300); pg.locator(".fx .segbar button", has_text="ก๋วยเตี๋ยว").click(); pg.wait_for_timeout(200)
