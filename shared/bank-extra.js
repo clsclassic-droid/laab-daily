@@ -4,18 +4,21 @@
      ไม่มีวันที่โอน = นับวันสิ้นเดือน เท่ากับวันลงใบ
    คืน [{ title, amt }] — amt บวก = เงินออก · ลบ = เงินเข้า */
 export const BANK_EXTRA_SOURCES = ["vat_payment", "payroll", "bank_move"];
+const NAME = { LS: "ร้านลาบ", NS: "ก๋วยเตี๋ยว", FT: "โรงลูกชิ้น", GBS: "ซัน", GBK: "เกด", HOME: "บ้าน" };
+const payerOf = (r) => r.pay_entity || (r.entity === "GBS" ? "FT" : r.entity);
 const N = (v) => Number(v) || 0;
 const R2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const isMonthEnd = (d) => { const [y, m, x] = d.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate() === x; };
 
 export async function fetchBankExtras(supabase, ent, date) {
-  const acc = "1020-" + ent, cols = "account_code,amount,payment_method,pay_date,period";
+  const acc = "1020-" + ent, cols = "entity,account_code,amount,payment_method,pay_date,period,pay_entity,personal_bank_id";
   const get = async (q) => { const { data, error } = await q; if (error) throw error; return data || []; };
-  const [je, paid, noDate] = await Promise.all([
+  const [je, paid, noDate, home] = await Promise.all([
     get(supabase.from("journal_entries").select("id,description,source_type,journal_lines(account_code,debit,credit)")
       .eq("entity", ent).eq("entry_date", date).in("source_type", BANK_EXTRA_SOURCES)),
-    get(supabase.from("monthly_expenses").select(cols).eq("entity", ent).eq("pay_date", date)),
-    isMonthEnd(date) ? get(supabase.from("monthly_expenses").select(cols).eq("entity", ent).eq("period", date.slice(0, 7))) : [],
+    get(supabase.from("monthly_expenses").select(cols).eq("pay_date", date)),
+    isMonthEnd(date) ? get(supabase.from("monthly_expenses").select(cols).eq("period", date.slice(0, 7))) : [],
+    get(supabase.from("home_fixed").select("kind,amount,payment_method,pay_date,period,pay_entity,personal_bank_id").eq("pay_date", date).eq("pay_entity", ent)),
   ]);
   const out = [];
   for (const e of je) {
@@ -23,11 +26,12 @@ export async function fetchBankExtras(supabase, ent, date) {
     if (amt) out.push({ title: e.description || "รายการธนาคาร", amt });
   }
   const mon = (rows, tail) => {
-    const by = {};
-    for (const r of rows) if (r.payment_method !== "cash" && N(r.amount) > 0) by[r.period] = R2((by[r.period] || 0) + N(r.amount));
-    for (const [p, amt] of Object.entries(by)) out.push({ title: `คชจ.คงที่ เดือน ${p}${tail}`, amt });
+    const by = {};   // DB 62: นับเฉพาะที่โอนจากบัญชีร้านนี้ (รวมที่จ่ายแทนร้านอื่น/บ้าน) · บัญชีส่วนตัว/กองกลาง ไม่นับ
+    for (const r of rows) if (r.payment_method === "transfer" && !r.personal_bank_id && payerOf(r) === ent && N(r.amount) > 0) {
+      const k = `${r.entity === ent ? "" : `จ่ายแทน${NAME[r.entity] || r.entity} · `}คชจ.คงที่ เดือน ${r.period}${tail}`; by[k] = R2((by[k] || 0) + N(r.amount)); }
+    for (const [title, amt] of Object.entries(by)) out.push({ title, amt });
   };
-  mon(paid, "");
+  mon([...paid, ...home.map((r) => ({ ...r, entity: "HOME" }))], "");
   mon(noDate.filter((r) => !r.pay_date), " (ยังไม่ใส่วันที่โอน)");
   return out;
 }

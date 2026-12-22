@@ -398,7 +398,7 @@ async function fetchSavedDatesSummary() {
 }
 
 /* ใบสำคัญที่ลงวันที่เดียวกันได้ แต่ไม่ได้มาจากหน้าบันทึกรายวัน — ห้ามลบ/เขียนทับจากหน้ารายวัน */
-const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count,wage_ic,vat_accrual,vat_payment,bank_move)";   // vat_* = ตั้ง/จ่าย VAT จากหน้าคลังกลาง (21 ธ.ค. 2569: เดิมหน้ารายวันลบใบจ่าย VAT ของก๋วยเตี๋ยว 15 ธ.ค. ทิ้ง)
+const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count,wage_ic,vat_accrual,vat_payment,bank_move,monthly_pay)";   // vat_* = ตั้ง/จ่าย VAT จากหน้าคลังกลาง (21 ธ.ค. 2569: เดิมหน้ารายวันลบใบจ่าย VAT ของก๋วยเตี๋ยว 15 ธ.ค. ทิ้ง)
 //   // wage_ic = ลิ้นชักร้านนี้จ่ายค่าแรงแทนร้านอื่น (DB 49 · 19 ธ.ค. 2569) // wh_* = จากหน้าซื้อของ/คลังกลาง (ลบวันร้านลาบต้องไม่ลบ) · shop_count = ใบปรับต้นทุนจากการนับของเหลือ (15 ธ.ค. 2569)
 /* ใบปรับยอดที่ลงมือ (เลขใบขึ้นต้น IC-) ห้ามหน้ารายวันลบ/เขียนทับ ไม่ว่า source_type อะไร */
 const MANUAL_VOUCHER = "IC-%";
@@ -842,7 +842,7 @@ async function closePayrollDB(period, rows, journal) {
 /* ── ค่าใช้จ่ายรายเดือน (9 บัญชี นอกเหนือรายวัน) — ปิดยอดเป็นก้อนตอนสิ้นเดือน เหมือนค่าแรง ── */
 async function fetchMonthlyExpenses(period) {
   const { data, error } = await supabase.from("monthly_expenses")
-    .select("account_code,amount,payment_method,is_closed,has_tax_invoice")
+    .select("account_code,amount,payment_method,is_closed,has_tax_invoice,pay_entity,personal_bank_id")
     .eq("entity", ENTITY).eq("period", period);
   if (error) throw error;
   const m = {};
@@ -853,6 +853,9 @@ async function fetchMonthlyExpenses(period) {
 /* ปิดยอดค่าใช้จ่ายรายเดือน — เขียนใบสำคัญ ME-YYMM ลงวันสุดท้ายของเดือน */
 async function closeMonthlyExpensesDB(period, rows, journal) {
   const dateEnd = monthEnd(period);
+  /* 22 ธ.ค. 2569 (DB 62): จ่ายจากกองกลาง/บัญชีร้านอื่น/บัญชีส่วนตัว ลงใบได้ที่คลังกลางเท่านั้น — ปิดยอดจากหน้านี้จะลงผิดบัญชี */
+  const cur = Object.values(await fetchMonthlyExpenses(period));
+  if (cur.some((r) => A(r.amount) > 0 && (r.payment_method === "pool" || r.personal_bank_id || (r.pay_entity && r.pay_entity !== ENTITY)))) throw new Error("เดือนนี้มีค่าใช้จ่ายที่จ่ายจากกองกลางหรือบัญชีอื่น — ระบบลงบัญชีให้แล้วที่คลังกลาง เมนู คชจ.คงที่ ไม่ต้องปิดยอดที่หน้านี้");
   /* เคลียร์ journal_entry_id เดิมใน monthly_expenses ก่อน ป้องกันลบใบสำคัญเก่าไม่ได้เพราะติด foreign key */
   const { error: eClear } = await supabase.from("monthly_expenses")
     .update({ journal_entry_id: null })

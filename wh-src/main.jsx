@@ -2601,6 +2601,12 @@ const HOME_KIND = { 6110: "rent", 6120: "elec", 6130: "water", 6320: "net", 6360
 // 6 ธ.ค. 2569: ไม่ได้จ่ายทุกเดือน — ไม่บังคับ ✓ และไม่เติมจาก "ใช้ยอดเดือนก่อน" (ภาษีสรรพสามิต/บุคคลธรรมดา)
 const FIXED_OPTIONAL = new Set([SUB_BASE, "6340", "6360", "6370", "6371", "6372", "6373", "6374", "6390", "7010"]);
 const NO_COPY = new Set(["6370", "6371", "6372", "6373", "6390", "7010", "pit"]);   // ประกันสังคม (6374) เติมจากเดือนก่อนได้
+// จ่ายจากไหน (DB 62): "cash" · "pool" · "LS"/"NS"/"FT"/"GBK" = บัญชีร้าน · "ME:<id>" = บัญชีส่วนตัว · ว่าง = บัญชีร้านตัวเอง (ซันใช้บัญชีโรงงาน · บ้านแบบเก่า = ไม่รู้บัญชี)
+const NO_ACC = { pay_entity: null, personal_bank_id: null };
+const fixPay = (c, row) => { const m = row?.payment_method || "cash"; if (m !== "transfer") return m; if (row.personal_bank_id) return "ME:" + row.personal_bank_id; return row.pay_entity || (c === HOME ? ME : c === "GBS" ? "FT" : c); };
+const fixPatch = (v) => (v === "cash" || v === "pool" ? { payment_method: v, pay_date: null, ...NO_ACC } : { payment_method: "transfer", ...NO_ACC, ...(isMe(v) ? { personal_bank_id: meId(v) } : { pay_entity: v }) });
+const FIX_SHORT = { LS: "ลาบ", NS: "ก๋วยเตี๋ยว", FT: "โรงงาน", GBK: "เกด" };
+const fixPayShort = (v) => (v === "cash" ? "สด" : v === "pool" ? "กองกลาง" : "โอน·" + (FIX_SHORT[v] || (PBANKS.find((b) => b.id === meId(v))?.name || "ส่วนตัว").replace(/^บัญชี\s*/, "")));
 const prevPeriod = (p) => { const [y, m] = p.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 
 function FixedTab({ date, setMsg }) {
@@ -2617,7 +2623,7 @@ function FixedTab({ date, setMsg }) {
     setErr("");
     try {
       const codes = FIXED_ENTS.flatMap(([e]) => FIXED_BASE.map(([b]) => `${b}-${e}`));
-      const cols = "id,entity,account_code,amount,payment_method,is_closed,pay_date";
+      const cols = "id,entity,account_code,amount,payment_method,is_closed,pay_date,pay_entity,personal_bank_id", hcols = "id,kind,amount,payment_method,pay_date,pay_entity,personal_bank_id";
       const [accs, rows, prev, subs, sa, saP, hm, hmP] = await Promise.all([
         fetchAll("accounts", "code,name,entity", (q) => q.in("code", codes), "code"),
         fetchAll("monthly_expenses", cols, (q) => q.eq("period", period)),
@@ -2625,8 +2631,8 @@ function FixedTab({ date, setMsg }) {
         fetchAll("fixed_subs", "id,owner,name,default_amount,sort_order", (q) => q.eq("is_active", true), "sort_order"),
         fetchAll("fixed_sub_amounts", "id,sub_id,amount", (q) => q.eq("period", period)),
         fetchAll("fixed_sub_amounts", "id,sub_id,amount", (q) => q.eq("period", pPeriod)),
-        fetchAll("home_fixed", "id,kind,amount,payment_method", (q) => q.eq("period", period)),
-        fetchAll("home_fixed", "id,kind,amount,payment_method", (q) => q.eq("period", pPeriod)),
+        fetchAll("home_fixed", hcols, (q) => q.eq("period", period)),
+        fetchAll("home_fixed", hcols, (q) => q.eq("period", pPeriod)),
       ]);
       const by = (list, k) => Object.fromEntries(list.map((r) => [k(r), r]));
       setD({ has: new Set(accs.map((a) => a.code)), rowMap: by(rows, (r) => `${r.entity}|${r.account_code}`), prev,
@@ -2645,11 +2651,12 @@ function FixedTab({ date, setMsg }) {
     if (cur && cur.is_closed) return false;
     // 22 ธ.ค. 2569 (DB 60): จ่ายโอน = ต้องมีวันที่โอน (ค่าเริ่ม = วันที่เลือกอยู่บนหน้า) · สด = ไม่มี
     const how = patch.payment_method || cur?.payment_method || (code.startsWith(SUB_BASE) ? "transfer" : "cash");
-    if (how === "cash") patch = { ...patch, pay_date: null };
+    if (how !== "transfer") patch = { ...patch, pay_date: null, ...NO_ACC };
     else if (!("pay_date" in patch) && !cur?.pay_date) patch = { ...patch, pay_date: date };
     if (cur) chk(await supabase.from("monthly_expenses").update({ ...patch, updated_at: now() }).eq("entity", e).eq("period", period).eq("account_code", code));
     else chk(await supabase.from("monthly_expenses").insert({ entity: e, period, account_code: code, amount: patch.amount ?? 0,
-      payment_method: patch.payment_method || (code.startsWith(SUB_BASE) ? "transfer" : "cash"), has_tax_invoice: false, is_closed: false, pay_date: patch.pay_date ?? null, updated_at: now() }));
+      payment_method: patch.payment_method || (code.startsWith(SUB_BASE) ? "transfer" : "cash"), has_tax_invoice: false, is_closed: false, pay_date: patch.pay_date ?? null,
+      pay_entity: patch.pay_entity ?? null, personal_bank_id: patch.personal_bank_id ?? null, updated_at: now() }));
     return true;
   };
   const run = async (fn, ok = "บันทึกแล้ว") => {
@@ -2659,10 +2666,13 @@ function FixedTab({ date, setMsg }) {
   };
   // บันทึก 1 ช่องของร้าน → ลงบัญชีร้านนั้นทันที
   const saveEnt = (e, code, patch) => run(async () => { if (await writeMonthly(e, code, patch)) await post(e); }, "บันทึกและลงบัญชีแล้ว");
+  const postHome = async () => chk(await supabase.rpc("wh_post_home_fixed", { p_period: period }));   // โอนจากบัญชีร้าน = ลงใบร้านจ่ายแทน
   const saveHome = (kind, patch) => run(async () => {
     const cur = d.home[kind];
+    if (patch.payment_method === "transfer" && !cur?.pay_date) patch = { ...patch, pay_date: date };
     if (cur) chk(await supabase.from("home_fixed").update({ ...patch, updated_at: now() }).eq("period", period).eq("kind", kind));
     else chk(await supabase.from("home_fixed").insert({ period, kind, amount: patch.amount ?? 0, payment_method: patch.payment_method || "cash", updated_at: now() }));
+    await postHome();
   });
   // ยอด Subscribe ของร้าน = ผลรวมรายการย่อย → เขียน 6350-ร้าน แล้วลงบัญชี
   const syncSubs = async (owner, amtById) => {
@@ -2700,12 +2710,15 @@ function FixedTab({ date, setMsg }) {
     for (const p of d.prev) {
       if (onlyCol && p.entity !== onlyCol) continue;
       if (!(A(p.amount) > 0) || !d.has.has(p.account_code) || p.account_code.startsWith(SUB_BASE) || NO_COPY.has(p.account_code.slice(0, 4)) || d.rowMap[`${p.entity}|${p.account_code}`]) continue;
-      if (await writeMonthly(p.entity, p.account_code, { amount: A(p.amount), payment_method: p.payment_method })) { n++; touched.add(p.entity); }
+      if (await writeMonthly(p.entity, p.account_code, { amount: A(p.amount), payment_method: p.payment_method, pay_entity: p.pay_entity ?? null, personal_bank_id: p.personal_bank_id ?? null })) { n++; touched.add(p.entity); }
     }
+    let hn = 0;
     if (!onlyCol || onlyCol === HOME) for (const [kind, p] of Object.entries(d.homePrev)) {
       if (!(A(p.amount) > 0) || d.home[kind] || NO_COPY.has(kind)) continue;
-      chk(await supabase.from("home_fixed").insert({ period, kind, amount: A(p.amount), payment_method: p.payment_method, updated_at: now() })); n++;
+      chk(await supabase.from("home_fixed").insert({ period, kind, amount: A(p.amount), payment_method: p.payment_method, pay_entity: p.pay_entity ?? null, personal_bank_id: p.personal_bank_id ?? null,
+        pay_date: p.payment_method === "transfer" ? date : null, updated_at: now() })); n++; hn++;
     }
+    if (hn) await postHome();
     const fill = {};
     for (const s of d.subs) {
       if (onlyCol && s.owner !== onlyCol) continue;
@@ -2744,13 +2757,17 @@ function FixedTab({ date, setMsg }) {
         onSave(A(raw));
       }} />;
   };
-  const payChip = (method, locked, onToggle) => <button type="button" className={"fxpay" + (method === "transfer" ? " on" : "")} disabled={locked || busy}
-    onClick={onToggle}>{method === "transfer" ? "โอน" : "สด"}</button>;
+  // ป้ายจ่ายจากไหน (22 ธ.ค. 2569 DB 62): ป้ายเล็ก มีช่องเลือกของเครื่องซ้อนอยู่ข้างบน แตะครั้งเดียวได้รายการเลย
+  const payChip = (c, row, locked, save) => { const v = fixPay(c, row);
+    return <span className={"fxpay" + (v !== "cash" && v !== "pool" ? " on" : "")}><span>{fixPayShort(v)}</span>
+      <select aria-label={"จ่ายจาก " + (FIXED_COLS.find(([k]) => k === c) || [])[1]} value={v} disabled={locked || busy} onChange={(ev) => save(fixPatch(ev.target.value))}>
+        {c === HOME ? <option value="cash">เงินสด / กองกลาง</option> : <><option value="cash">เงินสดร้านนี้</option><option value="pool">กองกลาง</option></>}
+        <optgroup label="โอนจาก">{trAccs(v === "cash" || v === "pool" ? undefined : v).filter(([k]) => k !== ME || v === ME).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</optgroup></select></span>; };
 
   // วันที่โอนจริง — การ์ดยอดโอนหน้าร้านนับเงินออกวันนั้น
-  const payDate = (c, b, row) => row && row.payment_method !== "cash" && A(row.amount) > 0 ? (
-    <label className="fxpd small muted">โอนวันที่ <input type="date" value={row.pay_date || ""} disabled={busy || row.is_closed}
-      onChange={(ev) => { if (ev.target.value) saveEnt(c, codeOf(c, b), { pay_date: ev.target.value }); }} /></label>) : null;
+  const payDate = (c, b, row) => row && row.payment_method === "transfer" && A(row.amount) > 0 ? (
+    <label className="fxpd small muted"><span>วันที่ {row.pay_date ? dm(row.pay_date) : "—"}</span><input type="date" aria-label="โอนวันที่" onClick={(ev) => { try { ev.currentTarget.showPicker(); } catch { /* เครื่องเปิดปฏิทินเอง */ } }} value={row.pay_date || ""} disabled={busy || row.is_closed}
+      onChange={(ev) => { if (!ev.target.value) return; if (c === HOME) saveHome(HOME_KIND[b], { pay_date: ev.target.value }); else saveEnt(c, codeOf(c, b), { pay_date: ev.target.value }); }} /></label>) : null;
   const cell = (c, b) => {
     if (!avail(c, b)) return <span className="muted">—</span>;
     const key = `${c}|${b}`;
@@ -2758,18 +2775,18 @@ function FixedTab({ date, setMsg }) {
       const sum = subSum(c), row = c === HOME ? null : d.rowMap[`${c}|${codeOf(c, b)}`];
       return <span className="fxc fxsub"><span className="fxsv">{sum ? fmt(sum, 2) : <span className="muted">{subsOf(c).length ? "0" : "—"}</span>}</span>
         <span className="fxm">{sum > 0 && <span className="fxok">✓</span>}
-          {row && sum > 0 && payChip(row.payment_method, row.is_closed, () => saveEnt(c, codeOf(c, b), { payment_method: row.payment_method === "transfer" ? "cash" : "transfer" }))}</span>{payDate(c, b, row)}</span>;
+          {row && sum > 0 && payChip(c, row, row.is_closed, (x) => saveEnt(c, codeOf(c, b), x))}</span>{payDate(c, b, row)}</span>;
     }
     if (c === HOME) {
       const kind = HOME_KIND[b], cur = d.home[kind], filled = A(cur?.amount) > 0;
       return <span className="fxc">{amountInput(key, cur ? cur.amount : null, A(d.homePrev[kind]?.amount), false, (v) => saveHome(kind, { amount: v }))}
         <span className="fxm">{filled && <span className="fxok">✓</span>}
-          {filled && payChip(cur.payment_method, false, () => saveHome(kind, { payment_method: cur.payment_method === "transfer" ? "cash" : "transfer" }))}</span></span>;
+          {filled && payChip(c, cur, false, (x) => saveHome(kind, x))}</span>{payDate(c, b, cur)}</span>;
     }
     const code = codeOf(c, b), cur = d.rowMap[`${c}|${code}`], pv = d.prevMap[`${c}|${code}`], locked = !!(cur && cur.is_closed), filled = A(cur?.amount) > 0;
     return <span className="fxc">{amountInput(key, cur ? cur.amount : null, A(pv?.amount), locked, (v) => saveEnt(c, code, { amount: v }))}
       <span className="fxm">{filled && <span className="fxok">✓</span>}
-        {filled && payChip(cur.payment_method, locked, () => saveEnt(c, code, { payment_method: cur.payment_method === "transfer" ? "cash" : "transfer" }))}
+        {filled && payChip(c, cur, locked, (x) => saveEnt(c, code, x))}
         {locked && <span className="small muted">ปิดยอดแล้ว</span>}</span>{payDate(c, b, cur)}</span>;
   };
   // ช่องกรอกรายการย่อย Subscribe 1 รายการ (✓ + ✕ เลิกใช้)
@@ -2807,7 +2824,7 @@ function FixedTab({ date, setMsg }) {
     <div className="card fx">
       <div className="bar"><h2 style={{ margin: 0 }}>คชจ.คงที่ เดือน {period}</h2>
         <span className="muted small" style={{ marginLeft: "auto" }}>รวมร้าน <b>{fmt(shopTotal, 2)}</b> · บ้าน <b>{fmt(colTotal(HOME), 2)}</b> บาท</span></div>
-      <p className="small muted" style={{ margin: "4px 0 10px" }}>กรอกแล้วกดออกจากช่อง = บันทึกและลงบัญชีร้านนั้นทันที · ป้าย สด/โอน แตะเพื่อสลับ · บ้านไม่ลงบัญชีร้านไหน</p>
+      <p className="small muted" style={{ margin: "4px 0 10px" }}>กรอกแล้วกดออกจากช่อง = บันทึกและลงบัญชีร้านนั้นทันที · แตะป้าย "สด" เพื่อเลือกว่าจ่ายจากไหน · บ้านไม่เป็นค่าใช้จ่ายของร้านไหน</p>
       {err && <p className="red">{err}</p>}
       {wide ? (
         <>
@@ -3059,10 +3076,13 @@ function bankEditPath(r) {
   if (r.src_kind === "purchase" && r.source_id) return "wh/?tab=buy&find=" + r.source_id;
   if (r.src_kind === "shop") return PB_SHOP[r.entity] ?? null;
   if (r.src_kind === "icpay") return "wh/?tab=ic";
+  if (r.src_kind === "fixed") return "wh/?tab=fixed";
   if (String(r.voucher_no || "").startsWith("IC-")) return null;
   if (r.source_type === "gb_tr_ft") return BANK_SHOP.GBS;   // ลูกค้าซันโอนเข้าบัญชีโรงงาน → แก้ที่หน้าซัน
   return BANK_SHOP[r.entity] ?? null;
 }
+// คชจ.คงที่: เดือนที่กรอกอาจไม่ตรงเดือนที่โอน → เปิดเดือนที่กรอก
+const fixedDate = (r) => { const m = r.src_kind === "fixed" && /(\d{4}-\d{2}):/.exec(r.description || ""); return m && !r.entry_date.startsWith(m[1]) ? m[1] + "-01" : r.entry_date; };
 const bankLabel = (r) => (r.description === "บันทึกรายได้ประจำวัน" ? (A(r.amt) >= 0 ? "ยอดขายเงินโอน (ลูกค้าโอนเข้า)" : "ปรับยอดขายเงินโอน") : r.description || r.voucher_no || "รายการ");
 /* ดึงประวัติทีละ 1,000 แถวจนครบ + นับเทียบกับจำนวนจริง (ถ้าฐานข้อมูลบอกจำนวนมา) */
 async function fetchBankLedger(code, from, to) {
@@ -3407,7 +3427,7 @@ function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
                         <td className="r muted">{r.bal != null ? fmt(r.bal, 2) : "—"}</td>
                         <td className="nw">{r.src_kind === "manual" ? <button className="link red small" onClick={() => delMv(r)}>ลบ</button>
                           : r.src_kind === "bankmove" ? <button className="link red small bm-del" onClick={() => delBM(r)}>ลบ</button>
-                          : p != null ? <a className="link" href={siteLink(p, r.entry_date)}>แก้</a> : <span className="small muted">ลงมือ</span>}</td>
+                          : p != null ? <a className="link" href={siteLink(p, fixedDate(r))}>แก้</a> : <span className="small muted">ลงมือ</span>}</td>
                       </tr>; })}
                     {(rec || (dd.endBal != null && rs.length > 0)) && <tr className="bkday">
                       <td className="nw small muted">{dm(k)}</td>
