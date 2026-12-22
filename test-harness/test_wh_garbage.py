@@ -31,11 +31,12 @@ with sync_playwright() as p:
     real = [e for e in errs if "Warning:" not in e]; check("หน้าซื้อของไม่มี error", not real, real[:5]); b.close()
     b, pg, errs = open_page(p, seed, {}, "/wh/index.html?tab=fixed&d=" + D, "/tmp/th/wh.js", "**/wh/app.js*")
     pg.set_viewport_size({"width": 1100, "height": 900}); pg.wait_for_selector("text=คชจ.คงที่ เดือน"); pg.wait_for_timeout(500)
+    pg.locator("table.fxt button.fxtog", has_text="ภาษี / ค่าธรรมเนียม").click(); pg.wait_for_timeout(200)   # 22 ธ.ค. 2569: ยุบเป็นแถวเดียว เริ่มแบบซ่อน
     body = pg.inner_text("body")
     check("มีหัวข้อ ภาษี / ค่าธรรมเนียม", "ภาษี / ค่าธรรมเนียม" in body)
     for t in ["ภาษีสรรพสามิต", "ภาษีป้าย", "ภาษีที่ดินและสิ่งปลูกสร้าง", "ค่าต่อใบอนุญาต (อย. ฯลฯ)", "ค่าประกันสังคม", "ค่าปรับ"]:
         check("มีแถว " + t, t in body)
-    names = pg.locator("table.fxt tbody th").all_inner_texts()
+    names = pg.locator("table.fxt tbody th").all_inner_texts(); names = [n.lstrip("▾▸ \n").strip() for n in names]
     i = names.index("ภาษี / ค่าธรรมเนียม") if "ภาษี / ค่าธรรมเนียม" in names else -1
     check("หัวข้ออยู่ก่อนภาษีสรรพสามิต หลังค่าทำบัญชี", i > 0 and names[i - 1] == "ค่าทำบัญชี" and names[i + 1] == "ภาษีสรรพสามิต", names)
     cell = pg.locator("table.fxt tr", has_text="ภาษีป้าย").locator("input.num").first
@@ -43,6 +44,6 @@ with sync_playwright() as p:
     ins = [l for l in pg.evaluate("window.__log") if l["op"] == "insert" and l["table"] == "monthly_expenses"]
     check("กรอกภาษีป้าย ร้านลาบ → บัญชี 6371-LS", bool(ins) and ins[0]["rows"][0]["account_code"] == "6371-LS" and ins[0]["rows"][0]["amount"] == 1200, ins)
     pg.set_viewport_size({"width": 390, "height": 900}); pg.wait_for_timeout(400)
-    check("มือถือ: มีหัวข้อ", pg.locator("div.fxgrp").count() == 1)
+    check("มือถือ: มีหัวข้อ", pg.locator("div.fxtax").count() == 1)
     real = [e for e in errs if "Warning:" not in e and "rpc" not in e]; check("หน้า คชจ.คงที่ ไม่มี error", not real, real[:5]); b.close()
 print("\nสรุป:", "ผ่านทั้งหมด" if not fails else "ไม่ผ่าน: " + ", ".join(fails)); raise SystemExit(1 if fails else 0)

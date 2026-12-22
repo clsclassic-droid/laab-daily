@@ -2589,6 +2589,10 @@ const FIXED_BASE = [["6110", "ค่าเช่า"], ["6120", "ค่าไฟ
   // 14 ธ.ค. 2569 (บอสหนึ่ง "แก้เลย"): หัวข้อ "ภาษี / ค่าธรรมเนียม" เริ่มที่ FIXED_TAX_FROM (sql/36_garbage_taxes.sql)
   ["6370", "ภาษีสรรพสามิต"], ["6371", "ภาษีป้าย"], ["6372", "ภาษีที่ดินและสิ่งปลูกสร้าง"], ["6373", "ค่าต่อใบอนุญาต (อย. ฯลฯ)"], ["6374", "ค่าประกันสังคม"], ["6390", "ค่าปรับ"], ["7010", "ภาษีบุคคลธรรมดา"]];
 const FIXED_TAX_FROM = "6370", FIXED_TAX_TITLE = "ภาษี / ค่าธรรมเนียม";
+const isTaxBase = (b) => b >= FIXED_TAX_FROM;   // ทุกแถวตั้งแต่ภาษีสรรพสามิตลงไป = รายการย่อยของแถว "ภาษี / ค่าธรรมเนียม"
+// 22 ธ.ค. 2569: จำ ซ่อน/ไม่ซ่อน ล่าสุดของเครื่องนี้ (localStorage "wh-fx-sub" / "wh-fx-tax" = "1" กาง · "0" ซ่อน · ไม่มี = ยังไม่เคยกด)
+const loadOpen = (k) => { try { const v = localStorage.getItem(k); return v === "1" ? true : v === "0" ? false : null; } catch { return null; } };
+const keepOpen = (k, v) => { try { localStorage.setItem(k, v ? "1" : "0"); } catch { /* เครื่องไม่ให้จำ */ } };
 const SUB_BASE = "6350";
 const FIXED_ENTS = [["LS", "ร้านลาบ"], ["NS", "ก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
 const HOME = "HOME";
@@ -2605,9 +2609,9 @@ function FixedTab({ date, setMsg }) {
   const [draft, setDraft] = useState({}), [busy, setBusy] = useState(false);
   const [wide, setWide] = useState(() => window.innerWidth >= 720), [ent, setEnt] = useState("NS");
   const [newSub, setNewSub] = useState({ name: "", owner: "NS", amt: "" });
-  // 30 พ.ย. 17:11: รายการย่อย Subscribe อยู่ใต้แถวในตาราง · subOpen null = อัตโนมัติ (กางถ้ายังกรอกไม่ครบ) · addOpen = เปิดช่องเพิ่มรายการ
-  const [subOpen, setSubOpen] = useState(null), [addOpen, setAddOpen] = useState(false);
-  useEffect(() => { setSubOpen(null); setAddOpen(false); }, [period]);
+  // 30 พ.ย. 17:11: รายการย่อย Subscribe อยู่ใต้แถวในตาราง · subOpen null = เครื่องนี้ยังไม่เคยกด (กางถ้ายังกรอกไม่ครบ) · addOpen = เปิดช่องเพิ่มรายการ
+  const [subOpen, setSubOpen] = useState(() => loadOpen("wh-fx-sub")), [taxOpen, setTaxOpen] = useState(() => loadOpen("wh-fx-tax") ?? false), [addOpen, setAddOpen] = useState(false);
+  useEffect(() => { setAddOpen(false); }, [period]);
   useEffect(() => { const f = () => setWide(window.innerWidth >= 720); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   const load = useCallback(async () => {
     setErr("");
@@ -2790,9 +2794,14 @@ function FixedTab({ date, setMsg }) {
       <button type="button" className="sm" disabled={busy} onClick={() => { if (fixedOwner) newSub.owner = fixedOwner; addSub(); }}>เพิ่ม</button>
       <button type="button" className="ghost sm" onClick={() => setAddOpen(false)}>ยกเลิก</button>
     </div>) : <button type="button" className="link small fxaddbtn" onClick={() => setAddOpen(true)}>+ เพิ่มรายการ</button>;
-  const subToggle = (label) => <button type="button" className="fxtog" onClick={() => setSubOpen(!isSubOpen)} aria-expanded={isSubOpen}>
-    <span className="qa">{isSubOpen ? "▾" : "▸"}</span>{label}</button>;
+  const toggle = (label, on, set, key) => <button type="button" className="fxtog" onClick={() => { set(!on); keepOpen(key, !on); }} aria-expanded={on}>
+    <span className="qa">{on ? "▾" : "▸"}</span>{label}</button>;
+  const subToggle = (label) => toggle(label, isSubOpen, setSubOpen, "wh-fx-sub");
+  const taxToggle = () => toggle(FIXED_TAX_TITLE, taxOpen, setTaxOpen, "wh-fx-tax");
+  const taxCell = (c) => { const has = FIXED_BASE.some(([b]) => isTaxBase(b) && avail(c, b)), sum = r2(FIXED_BASE.reduce((t, [b]) => t + (isTaxBase(b) && avail(c, b) ? amountOf(c, b) : 0), 0));
+    return <span className="fxc fxsub"><span className="fxsv">{sum ? fmt(sum, 2) : <span className="muted">{has ? "0" : "—"}</span>}</span></span>; };
   const canCopy = true;
+  const firstTax = FIXED_BASE.find(([b]) => isTaxBase(b) && avail(ent, b))?.[0];   // มือถือ: แถวภาษีแรกที่กิจการนี้มี (บ้านมีแค่ภาษีบุคคลธรรมดา)
 
   return (<>
     <div className="card fx">
@@ -2807,9 +2816,9 @@ function FixedTab({ date, setMsg }) {
             <tbody>
               {FIXED_BASE.map(([b, label]) => (
                 <React.Fragment key={b}>
-                  {b === FIXED_TAX_FROM && <tr className="fxgrp"><th colSpan={FIXED_COLS.length + 1}>{FIXED_TAX_TITLE}</th></tr>}
-                  <tr><th>{b === SUB_BASE ? subToggle(label) : label}</th>
-                    {FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{cell(c, b)}</td>)}</tr>
+                  {b === FIXED_TAX_FROM && <tr className="fxtax"><th>{taxToggle()}</th>{FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{taxCell(c)}</td>)}</tr>}
+                  {(!isTaxBase(b) || taxOpen) && <tr className={isTaxBase(b) ? "fxsubrow fxtaxrow" : ""}><th>{b === SUB_BASE ? subToggle(label) : label}</th>
+                    {FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{cell(c, b)}</td>)}</tr>}
                   {b === SUB_BASE && isSubOpen && <>
                     {subOwners.flatMap(([c]) => subsOf(c)).map((s) => (
                       <tr key={s.id} className="fxsubrow"><th>{s.name}</th>
@@ -2832,8 +2841,8 @@ function FixedTab({ date, setMsg }) {
             <span style={{ marginLeft: "auto" }}>รวม <b>{fmt(colTotal(ent), 2)}</b></span></div>
           {FIXED_BASE.filter(([b]) => avail(ent, b)).map(([b, label]) => (
             <React.Fragment key={b}>
-              {b === FIXED_TAX_FROM && <div className="fxgrp">{FIXED_TAX_TITLE}</div>}
-              <div className="fxr"><span>{b === SUB_BASE ? subToggle(label) : label}</span>{cell(ent, b)}</div>
+              {b === firstTax && <div className="fxr fxtax"><span>{taxToggle()}</span>{taxCell(ent)}</div>}
+              {(!isTaxBase(b) || taxOpen) && <div className={"fxr" + (isTaxBase(b) ? " fxsr" : "")}><span>{b === SUB_BASE ? subToggle(label) : label}</span>{cell(ent, b)}</div>}
               {b === SUB_BASE && isSubOpen && <div className="fxsubm">{subList(ent)}{addForm(ent)}</div>}
             </React.Fragment>))}
           <button type="button" className="ghost sm" style={{ marginTop: 12, width: "100%" }} disabled={busy} onClick={() => copyPrev(ent)}>

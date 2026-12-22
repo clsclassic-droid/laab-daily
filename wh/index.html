@@ -119,7 +119,7 @@
   .chip{min-height:40px;padding:4px 12px;border:1px solid #c9c2d8;border-radius:20px;background:#fff;color:#4a3a6a;font:inherit;font-size:15px}
   .fxt{width:100%;border-collapse:collapse;table-layout:fixed} .fxt thead th:first-child{width:150px} .fxt th,.fxt td{padding:2px 4px;text-align:center;vertical-align:middle} .fxt tbody th{text-align:left;white-space:nowrap;font-weight:500}
   .fxt thead th{font-size:15px;border-bottom:1px solid #ddd;padding-bottom:6px} .fxt .fxsum td,.fxt .fxsum th{border-top:1px solid #ddd;font-weight:600;padding-top:8px}
-  .fxt .fxgrp th{text-align:left;font-weight:700;padding-top:14px;border-bottom:1px solid #ddd} .fxgrp:not(tr){font-weight:700;margin:14px 0 4px;padding-bottom:4px;border-bottom:1px solid #ddd}
+  .fxt tr:is(:not(.fxsubrow),.fxtaxrow) .fxc:not(.fxsub) input.num{flex:1 0 100%} .fxt tr:is(:not(.fxsubrow),.fxtaxrow) .fxm{margin-left:auto} .fxt tr.fxtaxrow th{white-space:normal;line-height:1.3}   /* ยอดเต็มช่อง ป้ายสด/โอนอยู่บรรทัดล่าง — เดิมเลขโดนตัด เช่น 2,579.81 เห็นแค่ 257 */
   /* ช่องไม่มีกรอบ (29 พ.ย.): เส้นประใต้ตัวเลข เหมือนแถวหน้าซื้อของ · ตอนพิมพ์ขึ้นกรอบฟ้า · ✓ และ สด/โอน อยู่ข้างตัวเลข */
   .fxc{display:flex;flex-wrap:wrap;align-items:center;gap:4px;width:100%}
   .fxc input{flex:1;min-width:0;width:0;text-align:right;border:0;border-bottom:1px dashed #bbb;border-radius:0;background:transparent;min-height:36px;padding:2px 4px;box-shadow:none}
@@ -202,7 +202,9 @@
   .bkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-bottom:8px}
   .bkcard{border:1px solid var(--line);border-radius:var(--r-card);padding:10px 12px;background:var(--card)}
   .bkgrid{grid-auto-flow:row dense} .bkmove{grid-column:1/-1;border:1px solid var(--ink);border-radius:var(--r-card);padding:14px;background:var(--card)} .bkmove h3{margin:0 0 10px;font-size:16px}
-  .bmg{display:flex;flex-wrap:wrap;gap:10px 14px;margin-top:10px} .bmg label{flex:1 1 150px;margin:0} .bmg input,.bmg select{width:100%}
+  .bmg{display:flex;flex-wrap:wrap;gap:10px 14px;margin-top:10px} .bmg label{flex:1 1 150px;margin:0} .bmg input,.bmg select{width:100%;height:var(--tap)}
+  /* 22 ธ.ค. 2569: iPad วาดช่องเลือกเตี้ยกว่าช่องวันที่ → ปิดหน้าตาเดิมของเครื่อง วาดลูกศรเอง ให้สูงเท่ากัน */
+  .bmg select{-webkit-appearance:none;appearance:none;padding-right:32px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2356665D' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 12px center}
   .bmres{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:12px} .bmres b{font-size:20px}
   .bmlist{border-top:1px solid var(--line);margin-top:12px;padding-top:10px} .bmlist>div{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
   .bkcard.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
