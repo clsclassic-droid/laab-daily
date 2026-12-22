@@ -450,7 +450,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
     const defVend = it.def_vendor_name || "";
     const changed = !editing && (v.loc !== defLoc || v.paid !== defPaid || !!v.inv !== !!it.def_tax_invoice || (v.vendor || "").trim() !== defVend);   // วันนี้ต่างจากค่าปกติ → จุดเหลือง
     const showOpt = editing || !!ex[it.id];   // ค่าปกติซ่อนไว้ — แตะชื่อเพื่อกาง
-    const stk = editing ? null : stockLine(it);
+    const stk = showOpt ? null : stockLine(it);   // กางแล้ว ยอดเหลืออยู่ใน ItemPeek
     const onSel = (k, x) => (editing ? saveDef(it, { loc: "def_for_loc", paid: "def_paid_from" }[k], x)
       : k === "loc" && v.paid === "transfer" && LOC_ENT[x] ? (setD(it.id, "loc", x), setD(it.id, "ent", undefined), commit(it, { loc: x, ent: undefined })) : (setD(it.id, k, x), commit(it, { [k]: x })));
     return (
@@ -469,7 +469,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
             {hasPack(it) && (f > 1 && qty > 0
               ? <> · {fmt(qty)} {it.buy_unit} = {fmt(n4(qty * f))} {it.unit}{price != null ? ` (${fmt(price / f, 2)}/${it.unit})` : ""}</>
               : <> · 1 {it.buy_unit} = {fmt(it.pack_qty)} {it.unit}</>)}</small>
-          {!editing && !lock && <span className="qmore">{showOpt ? "▴" : "⋯"}</span>}</div>
+          {!editing && <span className="qmore">{showOpt ? "▴" : "⋯"}</span>}</div>
         {showOpt && !lock && <div className="qopt">
         <label className={"qv" + ((editing ? it.def_tax_invoice : v.inv) ? " on" : "")}>
           <input type="checkbox" disabled={lock || (editing ? defPaid : v.paid) === IC} checked={editing ? !!it.def_tax_invoice : !!v.inv}
@@ -503,6 +503,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
                 {ENTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</span>
         </div></div>}
+        {showOpt && !editing && <ItemPeek it={it} data={data} q={stockQ[it.id]} />}
         {/* 16 ธ.ค. 2569: ช่องโหมดแก้ค่าปกติใส่ key — เดิม React ใช้ช่องกรอกซื้อ (จำนวน/ราคา/รวม) ตัวเดิมต่อ ค่าเก่าค้างในช่อง แตะออกแล้วบันทึกทับ */}
         {editing ? <div className="qm muted small">กำลังแก้ค่าปกติ · แตะชื่อเพื่อเปลี่ยนชื่อ · หน่วยเล็ก
             <input key={"eu-" + it.id} className="qpk" aria-label="หน่วยเล็ก" defaultValue={it.unit} onBlur={(e) => { const x = e.target.value.trim(); if (x && x !== it.unit) saveDef(it, "unit", x); }} />
@@ -1701,6 +1702,42 @@ const moveToFor = (from) => (from === "main" ? MOVE_TO : MOVE_TO.filter(([k]) =>
    ยอดยกมาต้นเดือน + คงเหลือคลังกลางหลังแต่ละรายการ (คิดแบบเดียวกับ inv_main_stock) · ดึงทีละ 1,000 แถว + นับเทียบ (fetchAll) */
 const HIST_KIND = { draw: "ย้าย", return: "คืน", transfer: "ส่งต่อ", adjust: "ปรับยอด/นับ", produce: "ผลิต", waste: "ของเสีย", use: "ใช้ทำของ" };
 const locName = (k) => (k ? LOC_NAME[k] || (k === "s1" ? "ส.1" : k) : "");
+/* ของเหลือ + ประวัติล่าสุด ใต้ชื่อสินค้าหน้ารายจ่าย (22 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 19:33)
+   ซื้อ/ย้าย/ของเสีย/ปรับยอด 5 รายการล่าสุด ถึงวันที่เลือก · "ดูประวัติทั้งหมด" = ตารางรายเดือน ItemHistory */
+const PEEK_N = 5, USED_LOC = ["ls", "ns", "factory"];   // ซื้อให้ร้านพวกนี้ตรง = นับว่าใช้หมดวันนั้น (ไม่มียอดเหลือ เว้นแต่นับของเหลือที่ร้าน)
+function ItemPeek({ it, data, q }) {
+  const [h, setH] = useState(null), [err, setErr] = useState(""), [all, setAll] = useState(false);
+  const noStock = serviceCat(data, it.category) || homeOnlyCat(data, it.category);
+  useEffect(() => {
+    let live = true; setErr("");
+    const top = (t, col, d) => supabase.from(t).select(col).eq("item_id", it.id).lte(d, data.date).order(d, { ascending: false }).order("created_at", { ascending: false }).limit(PEEK_N);
+    Promise.all([
+      top("inv_purchases", "id,purchase_date,qty,unit_price,amount,for_loc,paid_from,paid_entity,vendor_name,note,created_at", "purchase_date"),
+      top("inv_moves", "id,move_date,kind,qty,from_loc,to_loc,source,note,created_at", "move_date"),
+    ]).then(([p, m]) => { if (!live) return;
+      setH([...chk(p).map((x) => ({ id: "p" + x.id, d: x.purchase_date, t: x.created_at || "", x, buy: true })), ...chk(m).map((x) => ({ id: "m" + x.id, d: x.move_date, t: x.created_at || "", x }))]
+        .sort((a, b) => b.d.localeCompare(a.d) || b.t.localeCompare(a.t)).slice(0, PEEK_N));
+    }).catch((e) => live && setErr(errText(e)));
+    return () => { live = false; };
+  }, [it.id, data]);
+  const s = q || {}, inMain = !!data.stockById[it.id], places = STOCK_COLS.filter(([k]) => s[k] || (k === "main" && inMain));
+  const used = (h || []).some((e) => e.buy && USED_LOC.includes(e.x.for_loc) && !s[e.x.for_loc]);
+  const line = (e) => { const x = e.x;
+    if (e.buy) return x.paid_from === IC ? ["ย้าย", `${ENT_NAME[x.paid_entity] || x.paid_entity} → ${locName(x.for_loc)}`] : ["ซื้อ", `${x.vendor_name ? x.vendor_name + " → " : "ให้"}${locName(x.for_loc)}`];
+    return [x.source === "make" && x.kind === "produce" ? "ทำเอง" : HIST_KIND[x.kind] || x.kind, x.from_loc && x.to_loc ? `${locName(x.from_loc)} → ${locName(x.to_loc)}` : locName(x.to_loc || x.from_loc)]; };
+  return (
+    <div className="qpeek">
+      {!noStock && <div className="qpk-s"><span className="muted">เหลือในสต๊อก</span> {places.length ? places.map(([k, n], i) => <Fragment key={k}>{i > 0 && " · "}<b className={s[k] > 0 ? "" : "red"}>{n} {s[k] ? `${fmt(s[k])} ${it.unit}` : "หมด"}</b>
+        {data.gbClosed && k in data.gbClosed && !data.gbClosed[k] && <span className="red small"> (ยังไม่ปิดยอด)</span>}</Fragment>) : <b>ไม่มีสต๊อก</b>}
+        {used && <span className="small muted"> · ที่ซื้อให้ร้านตรง นับว่าใช้หมดแล้ว</span>}</div>}
+      {err ? <p className="red small">โหลดประวัติไม่ได้: {err}</p> : !h ? <p className="muted small">กำลังโหลดประวัติ…</p> : !h.length ? <p className="muted small">ยังไม่มีประวัติซื้อ/ย้าย</p> : !all && (
+        <table className="qpk-t"><tbody>{h.map((e) => { const [k, t] = line(e), minus = e.x.kind === "waste" || (e.x.kind === "adjust" && e.x.from_loc && !e.x.to_loc); return (
+          <tr key={e.id}><td className="nw muted">{dTH(e.d)}</td><td className={"nw b" + (k === "ซื้อ" ? "" : k === "ของเสีย" ? " red" : " mv")}>{k}</td><td>{t}{e.x.note ? <div className="small muted">{e.x.note}</div> : null}</td>
+            <td className="r nw"><b>{minus ? "−" : ""}{fmt(e.x.qty)}</b> {it.unit}</td><td className="r nw muted">{e.buy && e.x.unit_price != null ? "× " + fmt(e.x.unit_price, 2) : ""}</td><td className="r nw">{e.buy ? fmt(e.x.amount, 2) : ""}</td></tr>); })}</tbody></table>)}
+      {h && h.length > 0 && <button type="button" className="link small" onClick={() => setAll(!all)}>{all ? "ปิดประวัติทั้งหมด" : "ดูประวัติทั้งหมด"}</button>}
+      {all && <ItemHistory item={it} date={data.date} />}
+    </div>);
+}
 function ItemHistory({ item, date }) {
   const [mon, setMon] = useState(monthStart(date)), [h, setH] = useState(null), [err, setErr] = useState("");
   const shift = (n) => { const [y, m] = mon.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); setMon(d.toISOString().slice(0, 10)); };
@@ -1708,7 +1745,7 @@ function ItemHistory({ item, date }) {
     let live = true; setH(null); setErr("");
     const end = monthEnd(mon);
     Promise.all([
-      fetchAll("inv_purchases", "id,purchase_date,qty,unit_price,amount,vat_amount,for_loc,vendor_name,note,created_at", (q) => q.eq("item_id", item.id).lte("purchase_date", end)),
+      fetchAll("inv_purchases", "id,purchase_date,qty,unit_price,amount,vat_amount,for_loc,paid_from,paid_entity,vendor_name,note,created_at", (q) => q.eq("item_id", item.id).lte("purchase_date", end)),
       fetchAll("inv_moves", "id,move_date,kind,qty,from_loc,to_loc,source,note,created_at", (q) => q.eq("item_id", item.id).lte("move_date", end)),
     ]).then(([ps, ms]) => {
       if (!live) return;

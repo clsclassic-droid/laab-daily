@@ -30,6 +30,7 @@ with sync_playwright() as p:
         h0 = pg.evaluate("(document.querySelector('#app')||document.querySelector('#root')).getBoundingClientRect().height"); f.pinch(0.6); z = pg.evaluate(Z); h1 = pg.evaluate("(document.querySelector('#app')||document.querySelector('#root')).getBoundingClientRect().height")
         check(name + ": จีบแล้วย่อทั้งหน้า", 0.55 <= z <= 0.65, z); check(name + ": หน้าสั้นลง ไม่ล้นข้าง", h1 < h0 and pg.evaluate("document.documentElement.scrollWidth") <= 820, (h0, h1))
         chip = pg.locator("#page-zoom-chip"); check(name + ": ปุ่มคืนขนาดขึ้น", chip.is_visible() and "คืนขนาด" in chip.inner_text())
+        c = chip.bounding_box(); check(name + ": ปุ่มอยู่มุมขวาบน ไม่บังเนื้อหา", c["y"] < 60 and c["x"] > pg.evaluate("[...document.querySelectorAll('nav[aria-label=กิจการ] a')].pop().getBoundingClientRect().right") and c["x"] + c["width"] <= 820, c)
         pg.screenshot(path="/tmp/th/pz_%s.png" % (re.sub(r"\W", "", url.split("d=")[0]) + js))
         pg.reload(); pg.wait_for_selector("nav[aria-label=กิจการ]"); pg.wait_for_timeout(900); check(name + ": รีเฟรชแล้วยังจำขนาด", pg.evaluate(Z) == z, pg.evaluate(Z))
         f.pinch(0.3); check(name + ": ต่ำสุด 50%", pg.evaluate(Z) == 0.5, pg.evaluate(Z))
@@ -45,8 +46,18 @@ with sync_playwright() as p:
     check("แตะช่องกรอก = กลับ 100% + พร้อมพิมพ์ช่องเดิม", pg.evaluate(Z) == 1 and e.evaluate("x=>x===document.activeElement") and e.input_value() == "2579.81", (pg.evaluate(Z), e.input_value()))
     check("ช่องอยู่ในจอ", 0 <= r2["y"] <= 1060, r2)
     pg.locator("h2").first.click(); f.pinch(0.7); pg.locator("#page-zoom-chip").click(); check("กดปุ่มคืนขนาด", pg.evaluate(Z) == 1); pg.reload(); pg.wait_for_selector("table.fxt"); check("คืนแล้วจำ 100%", pg.evaluate(Z) == 1)
-    n = len(pg.evaluate("window.__log")); f.pinch(1.5); check("กางตอน 100% ไม่ยุ่ง (ซูมปกติของเครื่อง)", pg.evaluate(Z) == 1 and not pg.locator("#page-zoom-chip").count())
+    f.pinch(0.95); check("ย่อนิดเดียว = เด้งกลับ 100%", pg.evaluate(Z) == 1); f.pinch(1.5); check("กางตอน 100% ไม่ยุ่ง (ซูมปกติของเครื่อง)", pg.evaluate(Z) == 1 and not pg.locator("#page-zoom-chip").is_visible())
     b.close()
+    # จอกว้างเท่า iPad ของบอส (774) ทุกขนาดย่อ ปุ่มต้องไม่ลงมาบังเนื้อหา
+    b, pg, errs = open_page(p, FX, {}, "/wh/index.html?tab=ov&d=" + D, "/tmp/th/wh.js", "**/wh/app.js*"); pg.set_viewport_size({"width": 774, "height": 900}); pg.wait_for_timeout(1000); bad = []
+    for z in [.5, .6, .7, .8, .86, .9, .92]:
+        pg.evaluate("z=>localStorage.setItem('page-zoom',JSON.stringify({'wh:ov':z}))", z); pg.reload(); pg.wait_for_selector("nav[aria-label=กิจการ]"); pg.wait_for_timeout(500); c = pg.locator("#page-zoom-chip").bounding_box(); t = pg.locator("#page-zoom-chip").inner_text()
+        if c["y"] > 60: bad.append((z, t, c))
+        if z == .86: pg.screenshot(path="/tmp/th/pz_86.png")
+    check("จอ 774: ปุ่มอยู่บนทุกขนาด", not bad, bad); b.close()
+    # มือถือ: แถวแท็บเต็ม → ปุ่มเล็กลอยมุมขวาล่าง
+    b, pg, errs = open_page(p, FX, {}, "/wh/index.html?tab=ov&d=" + D, "/tmp/th/wh.js", "**/wh/app.js*"); pg.set_viewport_size({"width": 390, "height": 800}); pg.wait_for_timeout(1200); f = Fingers(pg)
+    f.pinch(0.8, x=195, y=400, a=120); c = pg.locator("#page-zoom-chip").bounding_box(); check("มือถือ ปุ่มเล็กมุมขวาล่าง", c["y"] > 700 and c["height"] <= 40 and c["x"] + c["width"] <= 390, c); b.close()
     # จุดใต้นิ้วอยู่กับที่ตอนหน้าเลื่อนลงมาแล้ว
     b, pg, errs = open_page(p, FX, {}, "/wh/index.html?tab=fixed&d=" + D, "/tmp/th/wh.js", "**/wh/app.js*"); pg.set_viewport_size({"width": 820, "height": 500}); pg.wait_for_selector("table.fxt"); pg.wait_for_timeout(500); f = Fingers(pg)
     pg.evaluate("window.scrollTo(0,500)"); pg.wait_for_timeout(200); el = "document.elementFromPoint(100,250).closest('tr')"; pg.evaluate("window.__t=%s" % el); y0 = pg.evaluate("__t.getBoundingClientRect().top"); f.pinch(0.8, y=250); y1 = pg.evaluate("__t.getBoundingClientRect().top")

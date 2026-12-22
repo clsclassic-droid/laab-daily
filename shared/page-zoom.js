@@ -1,10 +1,10 @@
 // ย่อทั้งหน้าด้วยสองนิ้ว ใช้ร่วมทุกหน้า (22 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 19:02 — "อยากให้ย่อได้ จะได้เห็นภาพรวมของแต่ละหน้า")
 // เรียกจาก site-nav.jsx: setPageZoomKey("wh:fixed") = จำขนาดแยกต่อหน้า/เมนู ในเครื่องนั้น (localStorage "page-zoom")
-// - จีบ = ย่อ 50–100% (CSS zoom ที่ #app/#root) · กางเกิน 100% ปล่อยให้เบราว์เซอร์ซูมเองตามปกติ
+// - จีบ = ย่อ 50–100% · ปล่อยนิ้วตอนเกิน 92% = เด้งเป็น 100% (CSS zoom ที่ #app/#root) · กางเกิน 100% ปล่อยให้เบราว์เซอร์ซูมเองตามปกติ
 // - ตารางที่ย่อเองได้ (bindTablePinch) เรียก preventDefault ไปแล้ว → ที่นี่ข้าม
 // - แตะช่องกรอกตอนย่ออยู่ = กลับ 100% ก่อน (พิมพ์ถนัด · กัน iPad ซูมเองเพราะตัวหนังสือเล็กกว่า 16px)
 // - กล่องลอย .wg-sheet และข้อความแจ้ง .toast ขยายกลับเท่าเดิม · CSS ที่ใช้ vh ให้หารด้วย var(--pz,1)
-const MIN = 0.5, STORE = "page-zoom";
+const MIN = 0.5, SNAP = 0.92, STORE = "page-zoom";
 const clamp = (v) => Math.max(MIN, Math.min(1, Math.round(v * 50) / 50));   // ขั้นละ 2% ลดการวาดหน้าใหม่ถี่เกิน
 const root = () => document.getElementById("app") || document.getElementById("root");
 const load = () => { try { return JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch { return {}; } };
@@ -22,11 +22,20 @@ function apply(next, cy) {
   if (z < 1 && !chip) {
     chip = document.createElement("button"); chip.type = "button"; chip.id = "page-zoom-chip";
     chip.addEventListener("click", () => { apply(1, window.innerHeight / 2); save(); });
-    document.body.appendChild(chip);
   }
-  if (chip) { chip.hidden = z >= 1; chip.textContent = Math.round(z * 100) + "% · คืนขนาด"; chip.setAttribute("aria-label", "ย่อหน้าอยู่ " + Math.round(z * 100) + "% แตะเพื่อคืนขนาด"); }
+  if (chip) { chip.hidden = z >= 1; chip.setAttribute("aria-label", "ย่อหน้าอยู่ " + Math.round(z * 100) + "% แตะเพื่อคืนขนาด"); place(); }
 }
-export function setPageZoomKey(k) { if (k === key) return; key = k; apply(Number(load()[k]) || 1); }
+// ปุ่มอยู่มุมขวาบนของหน้า แถวเดียวกับแท็บร้าน (22 ธ.ค. 19:33 บอสหนึ่ง: เดิมลอยมุมขวาล่างบังยอดเงิน)
+// ชนแท็บสุดท้าย → ใช้ข้อความสั้น "92% ↺" · ยังชน (มือถือ) → ลอยเล็กๆ มุมขวาล่าง
+function place() {
+  if (!chip || chip.hidden) return;
+  if (!chip.parentNode) document.body.appendChild(chip);
+  const pct = Math.round(z * 100) + "%", tabs = document.querySelectorAll("nav[aria-label=กิจการ] a"), last = tabs[tabs.length - 1];
+  const edge = last ? last.getBoundingClientRect().right : 0;
+  for (const t of [pct + " · คืนขนาด", pct + " ↺"]) { chip.className = "top"; chip.textContent = t; if (chip.getBoundingClientRect().left > edge + 6) return; }
+  chip.className = ""; chip.textContent = pct + " · คืนขนาด";
+}
+export function setPageZoomKey(k) { if (k === key) return; key = k; apply(Number(load()[k]) || 1); place(); }
 
 const mid = (t) => (t[0].clientY + t[1].clientY) / 2;
 const dist = (t) => Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
@@ -38,8 +47,10 @@ function restoreAt(el, cy) { apply(1); save(); const r = el.getBoundingClientRec
 function bind() {
   const css = document.createElement("style"); css.id = "page-zoom-css";
   css.textContent = `.wg-sheet,.toast{zoom:calc(1 / var(--pz,1))}
-#page-zoom-chip{position:fixed;right:calc(12px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:15;min-height:44px;padding:0 16px;border:0;border-radius:22px;background:#1E2A24;color:#fff;font:600 15px/1 system-ui,-apple-system,"Noto Sans Thai",sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer}
+#page-zoom-chip{position:fixed;right:calc(12px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:15;min-height:36px;padding:0 12px;border:0;border-radius:18px;background:#1E2A24;color:#fff;white-space:nowrap;font:600 13px/1 system-ui,-apple-system,"Noto Sans Thai",sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer}
+#page-zoom-chip.top{position:absolute;top:calc(6px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));bottom:auto;min-height:32px;box-shadow:none}
 #page-zoom-chip[hidden]{display:none}`;
+  window.addEventListener("resize", place);
   document.head.appendChild(css);
   let d0 = 0, z0 = 1, mine = false, frame = 0, want = 1, cy = 0, quiet = 0, tap = null;
   const flush = () => { frame = 0; apply(want, cy); };
@@ -58,7 +69,7 @@ function bind() {
   const stop = () => {
     document.removeEventListener("touchmove", move);
     if (frame) { cancelAnimationFrame(frame); flush(); }
-    if (mine) { save(); quiet = Date.now() + 500; }
+    if (mine) { if (z > SNAP) apply(1, cy); save(); quiet = Date.now() + 500; }
     d0 = 0; mine = false;
   };
   document.addEventListener("touchstart", (e) => {
