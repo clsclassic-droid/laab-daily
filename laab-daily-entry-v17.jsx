@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { supabase, ENTITY } from "./supabaseClient.js";
+import PwInput from "./shared/pw-input.jsx";
 import SiteNav, { NavDate, initialDate, siteLink } from "./shared/site-nav.jsx";
 import SearchBox from "./shared/search-box.jsx";
 import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "./shared/bank-calc.js";   // 19 ธ.ค. 2569
@@ -1379,8 +1380,8 @@ function LoginScreen() {
         <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
           style={{ width: "100%", padding: 9, marginBottom: 12, border: "1px solid #C9D3CB", borderRadius: "var(--r-input)", fontSize: 14, boxSizing: "border-box" }} />
         <label style={{ display: "block", fontSize: 13.5, marginBottom: 4 }}>รหัสผ่าน</label>
-        <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
-          style={{ width: "100%", padding: 9, marginBottom: 14, border: "1px solid #C9D3CB", borderRadius: "var(--r-input)", fontSize: 14, boxSizing: "border-box" }} />
+        <PwInput required value={password} onChange={(e) => setPassword(e.target.value)} boxStyle={{ marginBottom: 14 }}
+          style={{ width: "100%", padding: 9, border: "1px solid #C9D3CB", borderRadius: "var(--r-input)", fontSize: 14, boxSizing: "border-box" }} />
         {err && <p style={{ color: "#B3261E", fontSize: 14, marginTop: -6, marginBottom: 12 }}>{err}</p>}
         <button type="submit" disabled={busy}
           style={{ width: "100%", padding: 11, border: "none", borderRadius: "var(--r-btn)", background: "#1E2A24", color: "#FBFAF6", fontSize: 14.5, fontWeight: 600, cursor: "pointer" }}>

@@ -4,6 +4,7 @@ import "../shared/tokens.js";
 // ภาพรวมต่อกิจการ = ฟังก์ชัน wh_overview (รวมสมุดบัญชีที่ฐานข้อมูล)
 // ลงบัญชีอัตโนมัติที่ฐานข้อมูล (trigger wh_after_change → ใบบัญชี wh_purchase / wh_pay / wh_draw ผูก source_id)
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
+import PwInput from "../shared/pw-input.jsx";
 import SiteNav, { initialDate, initialParam, siteLink, backupLink } from "../shared/site-nav.jsx";
 import SearchBox from "../shared/search-box.jsx";
 import React, { useEffect, useMemo, useState, useCallback, useRef, Fragment } from "react";
@@ -183,7 +184,7 @@ function Login() {
     <form className="card login" onSubmit={go}>
       <h1>คลังกลาง</h1>
       <label>อีเมล<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-      <label>รหัสผ่าน<input type="password" required value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+      <label>รหัสผ่าน<PwInput required value={pw} onChange={(e) => setPw(e.target.value)} /></label>
       {err && <p className="red">{err}</p>}
       <button disabled={busy}>{busy ? "กำลังเข้าสู่ระบบ…" : "เข้าสู่ระบบ"}</button>
     </form>
@@ -1899,13 +1900,39 @@ function MakeCard({ data, reload, setMsg }) {
     </div>);
 }
 
+/* 22 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": เตือนของใกล้หมด (inv_items.min_qty · sql/57) — ว่าง = ไม่เตือน · 0 = เตือนเมื่อหมด · เทียบยอดคลังกลางเท่านั้น */
+const hasMin = (it) => it.min_qty != null && it.min_qty !== "";
+const isLow = (data, it) => { if (!hasMin(it) || it.is_active === false) return false; const q = A(data.stockById[it.id]?.qty); return q <= 0 || q < A(it.min_qty); };
+function MinSet({ it, reload, setMsg }) {
+  const cur = hasMin(it) ? String(A(it.min_qty)) : "";
+  const [v, setV] = useState(cur), [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  useEffect(() => { setV(cur); }, [cur]);
+  const save = async () => {
+    const n = v.trim() === "" ? null : Number(v);
+    if (n != null && !Number.isFinite(n)) return setErr("ใส่ตัวเลข");
+    setBusy(true); setErr("");
+    try {
+      chk(await supabase.from("inv_items").update({ min_qty: n, updated_at: new Date().toISOString() }).eq("id", it.id));
+      setMsg(n == null ? `เลิกเตือน ${it.name} แล้ว` : `ตั้งเตือน ${it.name} แล้ว`); await reload();
+    } catch (e) { setErr(errText(e)); }
+    setBusy(false);
+  };
+  return (
+    <div className="stmin">เตือนเมื่อคลังกลางเหลือต่ำกว่า
+      <input inputMode="decimal" placeholder="ไม่เตือน" aria-label={"เตือนเมื่อเหลือต่ำกว่า " + it.name} value={v} onChange={(e) => setV(e.target.value.replace(/[^0-9.]/g, ""))} />
+      <span className="qu">{it.unit}</span>
+      {v !== cur && <button type="button" className="ghost" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "ตั้งเตือน"}</button>}
+      {err && <span className="red">{err}</span>}
+    </div>);
+}
 function StockTab({ data, reload, setMsg }) {
   const [op, setOp] = useState(null);   // { id, to, qty, note, editId }
   const [hist, setHist] = useState(null);   // id สินค้าที่เปิดดูประวัติ
   const [busy, setBusy] = useState(false), [err, setErr] = useState(""), [all, setAll] = useState(false), [q, setQ] = useState("");
   const qs = q.trim();
-  const rows = data.items.map((it) => ({ it, s: data.stockById[it.id] }))
-    .filter(({ it, s }) => s && (all || A(s.qty) !== 0) && (!qs || it.name.includes(qs)));
+  const [lowOn, setLowOn] = useState(false);   // 22 ธ.ค.: ดูเฉพาะใกล้หมด
+  const allRows = data.items.map((it) => ({ it, s: data.stockById[it.id] }));
+  const rows = allRows.filter(({ it, s }) => s && (all || A(s.qty) !== 0) && (!qs || it.name.includes(qs)));
   /* 5 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 13:56: กรองตามร้าน + ในหมวดจัดกลุ่มย่อยตามร้าน ("คชจ.ของ" ค่าปกติ) แบบหน้าซื้อของ
      ร้านเดียว → กลุ่มร้านนั้น · คลังกลาง/ไม่ได้ตั้ง = "ใช้หลายร้าน" · หมวดที่มีกลุ่มเดียวไม่ต้องมีหัวข้อย่อย */
   const SUB = ["ls", "ns", "factory", "gbs", "gbk", "home", "main"];
@@ -1914,7 +1941,9 @@ function StockTab({ data, reload, setMsg }) {
   // 15 ธ.ค. 2569: ปุ่มกิจการ (ใช้ร่วมหน้ารายจ่าย) แทนปุ่มกรองเดิม · ร้าน = สต๊อกที่ร้านนั้น + ของในคลังกลางสำหรับร้านนั้น
   const [biz, setBiz] = useBiz(BIZ_STOCK);
   const loc = biz && biz !== "main" ? biz : "";
-  const shownRows = loc ? rows.filter(({ it }) => locOf(it) === loc) : rows;
+  const lowRows = allRows.filter(({ it }) => isLow(data, it) && (!loc || locOf(it) === loc));
+  const low = lowOn && lowRows.length > 0;
+  const shownRows = low ? lowRows.filter(({ it }) => !qs || it.name.includes(qs)) : loc ? rows.filter(({ it }) => locOf(it) === loc) : rows;
   const cats = [...new Set(shownRows.map(({ it }) => it.category || ""))];
   const totalVal = r2(rows.reduce((t, { s }) => t + A(s.value), 0));
 
@@ -1965,7 +1994,7 @@ function StockTab({ data, reload, setMsg }) {
     catch (e) { window.alert(errText(e)); }
   };
   // แถวที่กำลังแก้ แต่ของหมดแล้ว (ไม่อยู่ในรายการ) → แสดงไว้บนสุด
-  const editOnly = op?.editId && !rows.some(({ it }) => it.id === op.id) ? data.itemById[op.id] : null;
+  const editOnly = op?.editId && !shownRows.some(({ it }) => it.id === op.id) ? data.itemById[op.id] : null;
 
   /* 5 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 14:07: แตะชื่อแล้วแสดง "ซื้อล่าสุด วันที่ · จำนวน" (การซื้อครั้งล่าสุดครั้งเดียว จาก inv_last_prices)
      15:08: ต่อท้ายหน่วยซื้อ "(1 ลัง = 12 ถุง)" ถ้าตั้ง buy_unit + pack_qty ไว้ */
@@ -1987,6 +2016,7 @@ function StockTab({ data, reload, setMsg }) {
       <div key={it.id} className={"qi st" + (on ? " on" : "")}>
         <div className="qn" role="button" aria-expanded={!!on} onClick={() => openRow(it)}>
           <b>{it.name}</b>{it.tier === 2 && <span className="tag">นับสิ้นเดือน</span>}
+          {isLow(data, it) && <span className="tag low">{A(s?.qty) <= 0 ? "หมด" : "ใกล้หมด"} · ขั้นต่ำ {fmt(it.min_qty)}</span>}
           {on && lastBuy(it)}
           <span className="qmore">{on ? "▴" : "⋯"}</span></div>
         <div className="sq"><b className={A(s?.qty) < 0 ? "red" : ""}>{s ? fmt(s.qty) : "0"}</b> <span className="qu">{it.unit}</span>
@@ -2016,6 +2046,7 @@ function StockTab({ data, reload, setMsg }) {
             ? <>ของเสีย: ตัดออกจากคลังกลาง ไม่เป็นต้นทุนของร้านไหน · ประมาณ {fmt(cost, 2)} บาท</>
             : <>ต้นทุนของ{LOC_NAME[op.to]} ประมาณ {fmt(cost, 2)} บาท (ราคาเฉลี่ย {fmt(s.avg_cost, 2)}/{it.unit} ไม่รวม VAT){A(op.qty) > A(s.qty) && op.editId ? <b className="red"> · เกินที่มี ({fmt(s.qty)})</b> : null}</>}</p>}
           {err && <p className="red" style={{ flexBasis: "100%", margin: 0 }}>{err}</p>}
+          {!op.editId && <MinSet it={it} reload={reload} setMsg={setMsg} />}
           {hist === it.id && <ItemHistory item={it} date={data.date} />}
         </div>}
       </div>);
@@ -2024,17 +2055,22 @@ function StockTab({ data, reload, setMsg }) {
   return (
     <>
       <div className="card"><BizChips list={BIZ_STOCK} biz={biz} setBiz={setBiz} /></div>
+      {lowRows.length > 0 && <div className="lowbar" role="status">
+        <span><b>ของใกล้หมด {lowRows.length} รายการ</b>{" "}<span className="small">{lowRows.slice(0, 4).map(({ it }) => it.name).join(" · ")}{lowRows.length > 4 ? ` และอีก ${lowRows.length - 4}` : ""}</span></span>
+        <button type="button" className="ghost" onClick={() => { setLowOn(!low); if (!low) { setQ(""); setTimeout(() => document.getElementById("wh-stock-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); } }}>{low ? "ดูทั้งหมด" : "ดูเฉพาะใกล้หมด"}</button>
+      </div>}
       <MakeCard data={data} reload={reload} setMsg={setMsg} />
       {!biz && <LocStockTable data={data} />}
       {loc && <ShopStock data={data} loc={loc} reload={reload} />}
-      <div className="card">
-        <div className="bar"><h2 style={{ margin: 0 }}>{loc ? `ของในคลังกลางสำหรับ${subName(loc)}` : "สต๊อกคลังกลาง"}</h2>
-          <span className="muted small" style={{ marginLeft: "auto" }}>{loc ? `${shownRows.length} รายการ` : `${rows.length} รายการ · มูลค่า ${fmt(totalVal, 0)} บาท`}</span></div>
+      <div className="card" id="wh-stock-card">
+        <div className="bar"><h2 style={{ margin: 0 }}>{low ? "ของใกล้หมด" : loc ? `ของในคลังกลางสำหรับ${subName(loc)}` : "สต๊อกคลังกลาง"}</h2>
+          <span className="muted small" style={{ marginLeft: "auto" }}>{loc || low ? `${shownRows.length} รายการ` : `${rows.length} รายการ · มูลค่า ${fmt(totalVal, 0)} บาท`}</span></div>
         <div className="row" style={{ alignItems: "center" }}>
           <SearchBox placeholder="หาของ..." value={q} onChange={setQ} style={{ flex: "1 1 200px" }} />
           <label className="chk"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> แสดงที่หมดแล้ว</label>
+          {low && <button type="button" className="ghost" onClick={() => setLowOn(false)}>ดูทั้งหมด</button>}
         </div>
-        <p className="small muted">แตะชื่อสินค้า → เลือกร้าน ใส่จำนวน → กด "ย้าย" (ร้านนั้นใช้ไป เป็นต้นทุนของร้าน) หรือ "ของเสีย" · ร้านเอาของจากร้านอื่น เลือก "ย้ายจาก" เป็นร้านนั้น (ตั้งหนี้ระหว่างร้าน คลังกลางไม่ลด)</p>
+        <p className="small muted">แตะชื่อสินค้า → เลือกร้าน ใส่จำนวน → กด "ย้าย" (ร้านนั้นใช้ไป เป็นต้นทุนของร้าน) หรือ "ของเสีย" · ร้านเอาของจากร้านอื่น เลือก "ย้ายจาก" เป็นร้านนั้น (ตั้งหนี้ระหว่างร้าน คลังกลางไม่ลด) · ตั้งเตือนของใกล้หมดได้ในช่องล่างสุดของแต่ละรายการ</p>
         {editOnly && renderRow(editOnly, data.stockById[editOnly.id])}
         {!shownRows.length ? <p className="muted">{qs ? "ไม่พบ" : "ยังไม่มีของในคลังกลาง — ของที่ซื้อแบบ คชจ.ของ คลังกลาง จะมาอยู่ที่นี่"}</p> :
           cats.map((c) => { const inCat = shownRows.filter(({ it }) => (it.category || "") === c);
@@ -2261,7 +2297,7 @@ function OverviewTab({ data, setTab, setMsg }) {
   let drawVal = 0, wasteVal = 0;
   for (const f of Object.values(flow)) for (const [k, v] of Object.entries(f)) if (k.startsWith("v_")) { if (k === "v_waste") wasteVal += v; else drawVal += v; }
   const openBills = data.bills.filter((b) => billLeft(data, b) > 0.004).length;
-  const ym = data.date.slice(0, 7);
+  const ym = data.date.slice(0, 7), lowN = data.items.filter((it) => isLow(data, it)).length;
   const Stat = ({ t, v, sub, red }) => <div className="stat"><small>{t}</small><b className={red ? "red" : ""}>{v}</b>{sub && <small className="muted">{sub}</small>}</div>;
   return (
     <>
@@ -2269,6 +2305,7 @@ function OverviewTab({ data, setTab, setMsg }) {
         <h2>คลังกลาง</h2>
         <div className="stats flat">
           <Stat t="มูลค่าของในคลังตอนนี้" v={fmt(stockVal, 2)} sub="ไม่รวม VAT" />
+          {lowN > 0 && <Stat t="ของใกล้หมด" v={`${lowN} รายการ`} sub={<button type="button" className="link" onClick={() => setTab("stock")}>ดูในแท็บสต๊อก</button>} red />}
           <Stat t="หนี้ค่าของค้างจ่าย" v={fmt(debt, 2)} sub="ซื้อเชื่อที่ยังไม่จ่าย" red={debt > 0} />
           {openBills > 0 && <Stat t="บิลรอใส่รายละเอียด" v={`${openBills} บิล`} sub="กดเมนูซื้อของ" red />}
           <Stat t={`เบิกออกเดือน ${ym.slice(5)}`} v={fmt(r2(drawVal), 2)} sub="เป็นต้นทุนร้านแล้ว" />
@@ -2465,7 +2502,7 @@ function ItemsTab({ data, reload, setMsg }) {
           if (data.items.some((x) => x.id !== id && x.name === nm)) throw new Error(`มีสินค้าชื่อ "${nm}" อยู่แล้ว`);
           e.name = nm;
         }
-        for (const k of ["name", "category", "unit", "buy_unit", "pack_qty", "start_price", "tier", "shop_count", "is_active"]) if (k in e && e[k] !== it[k]) row[k] = e[k];
+        for (const k of ["name", "category", "unit", "buy_unit", "pack_qty", "start_price", "tier", "shop_count", "min_qty", "is_active"]) if (k in e && e[k] !== it[k]) row[k] = e[k];
         if (Object.keys(row).length) chk(await supabase.from("inv_items").update({ ...row, updated_at: new Date().toISOString() }).eq("id", id));
       }
       setEdits({}); setMsg("บันทึกสินค้าแล้ว"); await reload();
@@ -2494,7 +2531,7 @@ function ItemsTab({ data, reload, setMsg }) {
         <div className="bar"><h2 style={{ margin: 0 }}>สินค้า ({data.items.length})</h2>
           <SearchBox placeholder="ค้นหา" value={q} onChange={setQ} style={{ marginLeft: "auto", width: "12em" }} /></div>
         <div className="scroll"><table className="grid">
-          <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>นับสิ้นเดือน</th><th>นับที่ร้าน<br /><span className="small muted">ลาบ/ก๋วยเตี๋ยว</span></th><th>ใช้อยู่</th><th></th></tr></thead>
+          <thead><tr><th>ชื่อ</th><th style={{ textAlign: "left" }}>หมวด</th><th style={{ textAlign: "left" }}>หน่วย</th><th style={{ textAlign: "left" }}>ซื้อเป็น (ละกี่หน่วย)</th><th>ราคาตั้งต้น/หน่วย</th><th>เตือนเมื่อ<br /><span className="small muted">เหลือต่ำกว่า</span></th><th>นับสิ้นเดือน</th><th>นับที่ร้าน<br /><span className="small muted">ลาบ/ก๋วยเตี๋ยว</span></th><th>ใช้อยู่</th><th></th></tr></thead>
           <tbody>{list.map((it) => (
             <tr key={it.id} style={edits[it.id] ? { background: "var(--warn)" } : null}>
               <td><input value={val(it, "name") || ""} onChange={(e) => setE(it.id, "name", e.target.value)} style={{ minWidth: "10em", width: "100%" }} />{it.is_produced && <span className="tag">ผลิตเอง</span>}</td>
@@ -2507,6 +2544,8 @@ function ItemsTab({ data, reload, setMsg }) {
               <td className="r nw"><input inputMode="decimal" placeholder="—" value={val(it, "start_price") ?? ""}
                 onChange={(e) => { const x = e.target.value.replace(/[^0-9.]/g, ""); setE(it.id, "start_price", x === "" ? null : x); }} style={{ width: "5em" }} />
                 {data.lastBy[it.id] && !data.lastBy[it.id].start && <div className="small muted">ซื้อล่าสุด {fmt(A(data.lastBy[it.id].unit_price), 2)}</div>}</td>
+              <td className="r"><input inputMode="decimal" placeholder="—" aria-label={"เตือนเมื่อเหลือต่ำกว่า " + it.name} value={val(it, "min_qty") ?? ""}
+                onChange={(e) => { const x = e.target.value.replace(/[^0-9.]/g, ""); setE(it.id, "min_qty", x === "" ? null : x); }} style={{ width: "4em" }} /></td>
               <td className="r"><input type="checkbox" checked={val(it, "tier") === 2} onChange={(e) => setE(it.id, "tier", e.target.checked ? 2 : 1)} /></td>
               <td><select aria-label={"นับที่ร้าน " + it.name} value={val(it, "shop_count") || "none"} onChange={(e) => setE(it.id, "shop_count", e.target.value)}>
                 {SHOP_COUNT.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
@@ -2518,6 +2557,7 @@ function ItemsTab({ data, reload, setMsg }) {
           <button className="ghost" onClick={() => setEdits({})}>ยกเลิก</button></div>}
         <p className="small muted">หน่วย = หน่วยเล็กที่ใช้ในคลังและตอนเบิก (เช่น ขวด, ถุง) · ซื้อเป็น = หน่วยตอนซื้อ + จำนวนหน่วยเล็กต่อ 1 หน่วยซื้อ (เช่น ลัง 24) — หน้าซื้อของกรอกเป็นลังได้ ระบบแปลงเป็นขวดให้</p>
         <p className="small muted">ราคาตั้งต้น = ราคาต่อ 1 หน่วยเล็ก ใช้ใส่ให้ในหน้าซื้อของเฉพาะสินค้าที่ยังไม่เคยซื้อ · ซื้อแล้วระบบใช้ราคาซื้อล่าสุดเอง</p>
+        <p className="small muted">เตือนเมื่อเหลือต่ำกว่า = จำนวนในคลังกลาง (หน่วยเล็ก) ต่ำกว่านี้จะขึ้นแถบแดงในแท็บสต๊อก · เว้นว่าง = ไม่เตือน · 0 = เตือนเมื่อหมด</p>
         <p className="small muted">นับที่ร้าน = นับของเหลือที่ร้านลาบ/ร้านก๋วยเตี๋ยว: ทุกวัน = การ์ด "นับของเหลือ" หน้าร้าน · ไม่นับ = ย้ายไปร้านแล้วถือว่าใช้หมด</p>
         <p className="small muted">หมวดใช้เลือกบัญชีต้นทุนของแต่ละร้าน (หมวดที่ร้านนั้นไม่มีคู่บัญชี = ลงเบ็ดเตล็ด)</p>
       </div>

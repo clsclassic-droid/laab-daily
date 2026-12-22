@@ -2,6 +2,7 @@ import "../shared/tokens.js";
 // หน้า "ลูกชิ้นปิ้ง" (ซัน = GBS, เกด = GBK) — 5 เมนู: ย้ายของ · ขาย · รายจ่าย · สรุป · สินค้า
 // ข้อมูลอยู่ใน Supabase: inv_* (สินค้า/ย้ายของ/นับของ) · daily_sales · cash_counts · items+daily_purchases · journal_*
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
+import PwInput from "../shared/pw-input.jsx";
 import SiteNav, { NavDate, initialDate, initialParam, siteLink } from "../shared/site-nav.jsx";
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
@@ -304,7 +305,7 @@ function Login() {
     <form className="card login" onSubmit={go}>
       <h1>ลูกชิ้นปิ้ง</h1>
       <label>อีเมล<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-      <label>รหัสผ่าน<input type="password" required value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+      <label>รหัสผ่าน<PwInput required value={pw} onChange={(e) => setPw(e.target.value)} /></label>
       {err && <p className="red">{err}</p>}
       <button disabled={busy}>{busy ? "กำลังเข้าสู่ระบบ…" : "เข้าสู่ระบบ"}</button>
     </form>
