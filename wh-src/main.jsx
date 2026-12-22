@@ -4,6 +4,7 @@ import "../shared/tokens.js";
 // ภาพรวมต่อกิจการ = ฟังก์ชัน wh_overview (รวมสมุดบัญชีที่ฐานข้อมูล)
 // ลงบัญชีอัตโนมัติที่ฐานข้อมูล (trigger wh_after_change → ใบบัญชี wh_purchase / wh_pay / wh_draw ผูก source_id)
 // ดึงข้อมูลทั้งตารางเป็นช่วง ทีละ 1,000 แถว + นับเทียบ (Supabase ตัดเหลือ 1,000 แถวโดยไม่เตือน)
+import { SalesChart, BuyCats } from "./overview-charts.jsx";
 import PwInput from "../shared/pw-input.jsx";
 import SiteNav, { initialDate, initialParam, siteLink, backupLink } from "../shared/site-nav.jsx";
 import SearchBox from "../shared/search-box.jsx";
@@ -2335,6 +2336,8 @@ function OverviewTab({ data, setTab, setMsg }) {
         <p className="small muted">จากสมุดบัญชีของแต่ละร้าน (ลงจากหน้าร้าน + หน้าคลังกลาง) · ต้นทุนรวม VAT ซื้อ · VAT ต้องจ่าย = VAT ขาย − VAT ซื้อของเดือนนี้ (VAT ในบัญชีเริ่ม ธ.ค. 69 · โรงลูกชิ้นไม่คิด VAT ของที่ส่งร้านในชื่อเดียวกัน) · ยังไม่หักภาษีเงินได้
           · โรงลูกชิ้นยังไม่มีต้นทุนก่อน พ.ย. 69 · ลูกชิ้นปิ้งยังไม่หักต้นทุนลูกชิ้น · ไม่แสดงเงินคงเหลือ เพราะบัญชียังไม่มียอดเงินตั้งต้น</p>
       </div>
+      <SalesChart supabase={supabase} date={data.date} stamp={data} errText={errText} />
+      <BuyCats supabase={supabase} from={from} to={to} stamp={data} errText={errText} />
       <ExportCard data={data} />
     </>
   );
