@@ -20,7 +20,9 @@ def lseed(prev):
 def fill(pg, sel, v):
     el = pg.locator(sel); el.click(); el.fill(v); pg.locator("body").click(position={"x": 5, "y": 5}); pg.wait_for_timeout(250)
 with sync_playwright() as p:
-    b, pg, errs = open_page(p, lseed([{"id": "c0", "entity": "LS", "count_date": "2026-12-17", "bank_close": 10000, "counted_cash": 1000}]), {},
+    b, pg, errs = open_page(p, lseed([{"id": "c0", "entity": "LS", "count_date": "2026-12-17", "bank_close": 10000, "counted_cash": 1000},
+                                   {"id": "cD", "entity": "LS", "count_date": D, "bank_out": 1, "grab_in": 1, "thai_in": 1}]), {},   # 22 ธ.ค. (DB 61): ช่องเดิมโชว์เฉพาะวันที่เคยกรอกไว้แล้ว
+                           
                             "/test-harness/laab.html?d=" + D, "/tmp/th/laab.js", "**/__laab.js*")
     pg.wait_for_selector("#bank-card", timeout=15000); pg.wait_for_timeout(600)
     card = pg.locator("#bank-card")
@@ -98,7 +100,7 @@ with sync_playwright() as p:
     gseed = {"inv_items": [it("s1", "ลูกชิ้นเนื้อปิ้ง", "ลูกชิ้นปิ้ง", "ไม้", True)],
              "inv_sale_items": [{"id": "si1", "entity": "GBK", "item_id": "s1", "price": 10, "var_cost": 0, "is_active": True, "sort_order": 1}],
              "inv_moves": [{"id": "m1", "move_date": D, "kind": "draw", "item_id": "s1", "qty": 100, "from_loc": "factory", "to_loc": "gbk", "created_at": D + "T01:00:00Z"}],
-             "inv_counts": [], "daily_sales": [], "cash_counts": [{"id": "g0", "entity": "GBK", "count_date": "2026-12-17", "bank_close": 1000, "is_closed": True}],
+             "inv_counts": [], "daily_sales": [], "cash_counts": [{"id": "g0", "entity": "GBK", "count_date": "2026-12-17", "bank_close": 1000, "is_closed": True}, {"id": "gD", "entity": "GBK", "count_date": D, "opening_cash": 0, "bank_out": 1, "is_closed": False}],   # 22 ธ.ค. (DB 61): ช่องถอนออกโชว์เฉพาะวันที่เคยกรอกไว้แล้ว
              "items": [], "daily_purchases": [], "profiles": [], "ft_sales": [], "ft_products": [], "inv_purchases": [], "journal_lines": [],
              "journal_entries": [{"id": "w1", "entity": "GBK", "entry_date": D, "voucher_no": "WP-1", "description": "ซื้อ แก๊ส 1 ถัง (ร้านแก๊ส)", "source_type": "wh_purchase", "source_id": None,
                                   "journal_lines": [{"account_code": "6140-GBK", "debit": 400, "credit": 0}, {"account_code": "1020-GBK", "debit": 0, "credit": 400}]}],

@@ -3,7 +3,7 @@ import { supabase, ENTITY } from "./supabaseClient.js";
 import PwInput from "./shared/pw-input.jsx";
 import SiteNav, { NavDate, initialDate, siteLink } from "./shared/site-nav.jsx";
 import SearchBox from "./shared/search-box.jsx";
-import { fetchBankExtras, sumExtras } from "./shared/bank-extra.js";   // 22 ธ.ค. 2569 (DB 60)
+import { fetchBankExtras, fetchBankMoves, sumExtras } from "./shared/bank-extra.js";   // 22 ธ.ค. 2569 (DB 60)
 import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "./shared/bank-calc.js";   // 19 ธ.ค. 2569
 import ShopCount from "./shared/shop-count.jsx";   // นับของเหลือที่ร้าน (15 ธ.ค. 2569)
 import { FONT } from "./shared/tokens.js";   // ชุดสีกลาง (บอสหนึ่งเลือก 1ก 13 พ.ย. 16:59)
@@ -398,7 +398,7 @@ async function fetchSavedDatesSummary() {
 }
 
 /* ใบสำคัญที่ลงวันที่เดียวกันได้ แต่ไม่ได้มาจากหน้าบันทึกรายวัน — ห้ามลบ/เขียนทับจากหน้ารายวัน */
-const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count,wage_ic,vat_accrual,vat_payment)";   // vat_* = ตั้ง/จ่าย VAT จากหน้าคลังกลาง (21 ธ.ค. 2569: เดิมหน้ารายวันลบใบจ่าย VAT ของก๋วยเตี๋ยว 15 ธ.ค. ทิ้ง)
+const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,wh_draw,shop_count,wage_ic,vat_accrual,vat_payment,bank_move)";   // vat_* = ตั้ง/จ่าย VAT จากหน้าคลังกลาง (21 ธ.ค. 2569: เดิมหน้ารายวันลบใบจ่าย VAT ของก๋วยเตี๋ยว 15 ธ.ค. ทิ้ง)
 //   // wage_ic = ลิ้นชักร้านนี้จ่ายค่าแรงแทนร้านอื่น (DB 49 · 19 ธ.ค. 2569) // wh_* = จากหน้าซื้อของ/คลังกลาง (ลบวันร้านลาบต้องไม่ลบ) · shop_count = ใบปรับต้นทุนจากการนับของเหลือ (15 ธ.ค. 2569)
 /* ใบปรับยอดที่ลงมือ (เลขใบขึ้นต้น IC-) ห้ามหน้ารายวันลบ/เขียนทับ ไม่ว่า source_type อะไร */
 const MANUAL_VOUCHER = "IC-%";
@@ -2833,6 +2833,7 @@ function LaabEntryApp({ userEmail }) {
   const applyAdv = (st) => { setOpenAdv(st.open); setAdvBal(st.bal); };
   const [apToday, setApToday] = useState([]);     // จ่ายชำระเจ้าหนี้ในวันที่เลือก (บันทึกจากหน้าเจ้าหนี้)
   const [bpOpen, setBpOpen] = useState({});   // แถวโอนจ่ายที่กางดูรายการ (19 ธ.ค. 2569)
+  const [bankMoves, setBankMoves] = useState({ out: 0, grab: 0, thai: 0 });   // ลงจากแท็บบัญชีธนาคาร (ดูอย่างเดียว)
   const [bankExtra, setBankExtra] = useState([]);   // เงินเข้า-ออกบัญชีลูกค้าโอนจากหน้าอื่น: จ่าย VAT · คชจ.คงที่โอน
   const [whToday, setWhToday] = useState([]);     // รายการจากหน้าซื้อของ/คลังกลาง (ดูอย่างเดียว)
   const [view, setView] = useState("daily"); // "daily" | "dashboard" | "payables"
@@ -2890,11 +2891,11 @@ function LaabEntryApp({ userEmail }) {
   const loadDay = useCallback(async (d, cat) => {
     setDayLoading(true);
     try {
-      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo, add, wc, pb, pg, bx] = await Promise.all([
+      const [dd, po, pc, at, ad, ap, wh, posted, adf, wpt, wo, add, wc, pb, pg, bx, bm] = await Promise.all([
         fetchDay(d), fetchPrevOf(d, cat), fetchPrevCash(d), fetchAttendance(d), fetchAdvancesOnDate(d),
         fetchApPaymentsOnDate(d), fetchWhOnDate(d), fetchDayPosted(d), fetchAttDeferred(d), fetchWagePayOnDate(d), fetchWageOwed(d), fetchAttDed(d),
         fetchWageCardDay(d), fetchPrevBank(d), d >= GRAB_SPLIT_FROM ? fetchPrevGrab(d) : Promise.resolve(null),
-        fetchBankExtras(supabase, ENTITY, d),
+        fetchBankExtras(supabase, ENTITY, d), fetchBankMoves(supabase, ENTITY, d),
       ]);
       setAttDed(add); setAttDef(adf); setWpayToday(wpt); setWageOwed(wo); setPayAmt({}); setWcd(wc);
       /* ลงบัญชีอัตโนมัติ: เริ่มนับใหม่ทุกครั้งที่โหลดวัน — ยังไม่แตะ = ไม่เขียนทับใบเดิม (กันวันข้อมูลนำเข้าเก่าโดนเขียนทับ) */
@@ -2903,7 +2904,7 @@ function LaabEntryApp({ userEmail }) {
          (วันก่อนหน้านั้นเป็นข้อมูลนำเข้าเก่า ไม่เทียบ — ไม่แตะ = ไม่เขียนทับ เหมือนเดิม) */
       dbSigRef.current = d >= UNCLOSED_FROM ? posted.sig : null;
       setLoadedDate(d); setPostState({ st: posted.posted ? "ok" : "idle", at: null, err: "" });
-      setDayState(dd); setPrevOf(po); setPrevCash(pc); setPrevBank(pb); setPrevGrab(pg); setAttState(at); setAdvToday(ad); setApToday(ap); setWhToday(whSplit(wh)); setBankExtra(bx);
+      setDayState(dd); setPrevOf(po); setPrevCash(pc); setPrevBank(pb); setPrevGrab(pg); setAttState(at); setAdvToday(ad); setApToday(ap); setWhToday(whSplit(wh)); setBankExtra(bx); setBankMoves(bm);
       setRemoteChanged(false);
     } catch (e) {
       setSaveError("โหลดข้อมูลวันที่ " + d + " ไม่สำเร็จ: " + String((e && e.message) || e));
@@ -5113,11 +5114,13 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
                 ["b:out", "bank-out", "ถอนเงินธนาคารออก (เข้ากองกลาง/ใช้ส่วนตัว)", day.bankOut, setBankOut, "0"]].map(([fk, id, lb, val, set, ph]) => (
                 <div className="revcell" key={id}>
                   <label htmlFor={id}>{lb}</label>
-                  <input id={id} inputMode="decimal" placeholder={ph}
+                  {/* 22 ธ.ค. 2569: ถอนออก ลงที่แท็บบัญชีธนาคารที่เดียว · ช่องกรอกโชว์เฉพาะวันที่เคยกรอกไว้ที่นี่ (ไว้แก้/ลบ) */}
+                  {id === "bank-out" && !has(val) && focusKey !== fk ? <div className="bank-ro" style={{ minHeight: 44, display: "flex", alignItems: "center", gap: 10, fontSize: 16 }}><b style={{ fontVariantNumeric: "tabular-nums" }}>{bankMoves.out ? money(bankMoves.out) : "—"}</b>
+                    <a href={siteLink("wh/?tab=bank", date)} style={{ color: "var(--ink, #1E2A24)", textDecoration: "underline", fontSize: 14 }}>ลงที่แท็บบัญชีธนาคาร</a></div> : <input id={id} inputMode="decimal" placeholder={ph}
                     value={focusKey === fk ? val : (val === "" ? "" : dec(A(val)))}
                     onFocus={() => setFocusKey(fk)}
                     onBlur={() => setFocusKey((x) => (x === fk ? null : x))}
-                    onChange={(e) => { set(numStr(e.target.value)); dirty(); }} />
+                    onChange={(e) => { set(numStr(e.target.value)); dirty(); }} />}
                 </div>
               ))}
               {bankOut !== 0 && (
@@ -5259,19 +5262,21 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
             <div className="cashgrid">
               <div className="revcell">
                 <label htmlFor="c-grabin">Grab โอนเข้าบัญชี Grab{grabDue !== null && <em style={{ fontStyle: "normal", color: "var(--soft)" }}> · ค้างรับ {money(grabDue)}</em>}</label>
-                <input id="c-grabin" inputMode="decimal" placeholder="0"
+                {!has(day.grabIn) && focusKey !== "c:grabin" ? <div className="bank-ro" style={{ minHeight: 44, display: "flex", alignItems: "center", gap: 10, fontSize: 16 }}><b style={{ fontVariantNumeric: "tabular-nums" }}>{bankMoves.grab ? money(bankMoves.grab) : "—"}</b>
+                    <a href={siteLink("wh/?tab=bank", date)} style={{ color: "var(--ink, #1E2A24)", textDecoration: "underline", fontSize: 14 }}>ลงที่แท็บบัญชีธนาคาร</a></div> : <input id="c-grabin" inputMode="decimal" placeholder="0"
                   value={focusKey === "c:grabin" ? day.grabIn : (day.grabIn === "" ? "" : dec(A(day.grabIn)))}
                   onFocus={() => setFocusKey("c:grabin")}
                   onBlur={() => setFocusKey((x) => (x === "c:grabin" ? null : x))}
-                  onChange={(e) => { setGrabIn(numStr(e.target.value)); dirty(); }} />
+                  onChange={(e) => { setGrabIn(numStr(e.target.value)); dirty(); }} />}
               </div>
               <div className="revcell">
                 <label htmlFor="c-thaiin">ไทยช่วยไทยโอนเข้าบัญชีไทยช่วยไทย{thaiDue !== null && <em style={{ fontStyle: "normal", color: "var(--soft)" }}> · ค้างรับ {money(thaiDue)}</em>}</label>
-                <input id="c-thaiin" inputMode="decimal" placeholder="0"
+                {!has(day.thaiIn) && focusKey !== "c:thaiin" ? <div className="bank-ro" style={{ minHeight: 44, display: "flex", alignItems: "center", gap: 10, fontSize: 16 }}><b style={{ fontVariantNumeric: "tabular-nums" }}>{bankMoves.thai ? money(bankMoves.thai) : "—"}</b>
+                    <a href={siteLink("wh/?tab=bank", date)} style={{ color: "var(--ink, #1E2A24)", textDecoration: "underline", fontSize: 14 }}>ลงที่แท็บบัญชีธนาคาร</a></div> : <input id="c-thaiin" inputMode="decimal" placeholder="0"
                   value={focusKey === "c:thaiin" ? day.thaiIn : (day.thaiIn === "" ? "" : dec(A(day.thaiIn)))}
                   onFocus={() => setFocusKey("c:thaiin")}
                   onBlur={() => setFocusKey((x) => (x === "c:thaiin" ? null : x))}
-                  onChange={(e) => { setThaiIn(numStr(e.target.value)); dirty(); }} />
+                  onChange={(e) => { setThaiIn(numStr(e.target.value)); dirty(); }} />}
               </div>
               <div className="revcell">
                 <label htmlFor="c-bankwd">ถอนเงินธนาคารเข้าลิ้นชัก</label>

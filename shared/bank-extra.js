@@ -3,7 +3,7 @@
    · คชจ.คงที่ที่จ่ายโอน: นับตาม "วันที่โอน" (monthly_expenses.pay_date) ไม่ใช่วันลงใบ (ใบลงวันสิ้นเดือนใบเดียว)
      ไม่มีวันที่โอน = นับวันสิ้นเดือน เท่ากับวันลงใบ
    คืน [{ title, amt }] — amt บวก = เงินออก · ลบ = เงินเข้า */
-export const BANK_EXTRA_SOURCES = ["vat_payment", "payroll"];
+export const BANK_EXTRA_SOURCES = ["vat_payment", "payroll", "bank_move"];
 const N = (v) => Number(v) || 0;
 const R2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const isMonthEnd = (d) => { const [y, m, x] = d.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate() === x; };
@@ -30,5 +30,12 @@ export async function fetchBankExtras(supabase, ent, date) {
   mon(paid, "");
   mon(noDate.filter((r) => !r.pay_date), " (ยังไม่ใส่วันที่โอน)");
   return out;
+}
+/* รายการที่ลงจากแท็บบัญชีธนาคารของวันนั้น (bank_moves · DB 61) → หน้าร้านโชว์แบบดูอย่างเดียว { out, grab, thai } */
+export async function fetchBankMoves(supabase, ent, date) {
+  const { data, error } = await supabase.from("bank_moves").select("code,kind,amount").eq("move_date", date).in("code", ["1020-" + ent, "1021-" + ent, "1022-" + ent]);
+  if (error) throw error;
+  const sum = (f) => R2((data || []).filter(f).reduce((s, m) => s + N(m.amount), 0));
+  return { out: sum((m) => m.kind === "out"), grab: sum((m) => m.kind === "recv" && m.code.startsWith("1021-")), thai: sum((m) => m.kind === "recv" && m.code.startsWith("1022-")) };
 }
 export const sumExtras = (xs) => R2((xs || []).reduce((s, x) => s + N(x.amt), 0));

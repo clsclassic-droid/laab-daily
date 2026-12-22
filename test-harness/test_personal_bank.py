@@ -102,11 +102,10 @@ with sync_playwright() as p:
     def fill(pg, sel, v):
         el = pg.locator(sel); el.click(); el.fill(v); pg.locator("body").click(position={"x": 5, "y": 5}); pg.wait_for_timeout(250)
     lseed = {"staff_attendance": [], "staff_wage_payments": [], "staff_advances": [], "journal_lines": [], "employees": [], "payroll_months": [], "journal_entries": [],
-             "cash_counts": [{"id": "c0", "entity": "LS", "count_date": "2026-12-17", "bank_close": 10000, "counted_cash": 1000}], "daily_sales": [], "daily_purchases": [],
+             "cash_counts": [{"id": "c0", "entity": "LS", "count_date": "2026-12-17", "bank_close": 10000, "counted_cash": 1000}, {"id": "cD", "entity": "LS", "count_date": D, "bank_out": 1}], "daily_sales": [], "daily_purchases": [],
              "items": [], "vendors": [], "settings": [{"entity": "LS", "grab_commission_pct": 30}], "personal_banks": [dict(x) for x in PB]}
     b, pg, errs = open_page(p, lseed, {}, "/test-harness/laab.html?d=" + D, "/tmp/th/laab.js", "**/__laab.js*")
     pg.wait_for_selector("#bank-card", timeout=15000); pg.wait_for_timeout(600)
-    check("ร้าน: ยังไม่ถอน ไม่มีช่องเงินไปที่", pg.locator("#bank-out-to").count() == 0)
     fill(pg, "#bank-out", "2000"); pg.wait_for_timeout(300)
     sel = pg.locator("#bank-out-to")
     opts = sel.locator("option").all_inner_texts() if sel.count() else []
@@ -125,14 +124,13 @@ with sync_playwright() as p:
     gseed = {"inv_items": [it("s1", "ลูกชิ้นเนื้อปิ้ง", "ลูกชิ้นปิ้ง", "ไม้", True)],
              "inv_sale_items": [{"id": "si1", "entity": "GBK", "item_id": "s1", "price": 10, "var_cost": 0, "is_active": True, "sort_order": 1}],
              "inv_moves": [{"id": "m1", "move_date": D, "kind": "draw", "item_id": "s1", "qty": 100, "from_loc": "factory", "to_loc": "gbk", "created_at": D + "T01:00:00Z"}],
-             "inv_counts": [], "daily_sales": [], "cash_counts": [{"id": "g0", "entity": "GBK", "count_date": "2026-12-17", "bank_close": 1000, "is_closed": True}],
+             "inv_counts": [], "daily_sales": [], "cash_counts": [{"id": "g0", "entity": "GBK", "count_date": "2026-12-17", "bank_close": 1000, "is_closed": True}, {"id": "gD", "entity": "GBK", "count_date": D, "opening_cash": 0, "bank_out": 1, "is_closed": False}],   # 22 ธ.ค. (DB 61): ช่องถอนออกโชว์เฉพาะวันที่เคยกรอกไว้แล้ว
              "items": [], "daily_purchases": [], "profiles": [], "ft_sales": [], "ft_products": [], "inv_purchases": [], "journal_lines": [], "journal_entries": [],
              "employees": [], "staff_attendance": [], "staff_wage_payments": [], "staff_advances": [], "personal_banks": [dict(x) for x in PB]}
     b, pg, errs = open_page(p, gseed, {}, "/gb/index.html?d=" + D + "&ent=GBK", "/tmp/th/gb.js", "**/gb/app.js*")
     pg.wait_for_selector("text=บันทึกการย้ายของ"); pg.wait_for_timeout(300)
     pg.get_by_role("button", name="ขาย", exact=True).first.click(); pg.wait_for_selector("#bank-card"); pg.wait_for_timeout(300)
     card = pg.locator("#bank-card")
-    check("เกด: ยังไม่ถอน ไม่มีช่องเงินไปที่", pg.locator("#bank-out-to").count() == 0)
     card.locator("tr", has_text="ยอดธนาคารปลายงวด").locator("input").fill("1500"); card.locator("tr", has_text="ถอนเงินธนาคารออก").locator("input").fill("200"); pg.wait_for_timeout(200)
     check("เกด: ถอนแล้วมีช่องเลือก", pg.locator("#bank-out-to option").count() == 3, pg.locator("#bank-out-to option").all_inner_texts())
     pg.locator("#bank-out-to").select_option("pb1"); pg.wait_for_timeout(200)

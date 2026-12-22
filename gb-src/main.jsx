@@ -758,7 +758,7 @@ function SellTab({ day, ent, reload, setMsg }) {
           <tr><td colSpan={2} className="b">เงินโอน (เข้า{SHOPS[ent].trName || "บัญชี" + SHOPS[ent].name}) <span className="muted small">· คิดจากยอดธนาคาร ไม่ได้จดก็เว้นว่าง แล้วพิมพ์เงินโอนเอง</span></td></tr>
             <tr><td>ยอดธนาคารต้นงวด{bk.open === "" && pb && <span className="green small"> · ยกมาจาก {pb.when}</span>}</td><td className="r">{closed ? fmt(bkStart) : <Num value={bk.open} onChange={(v) => setBk({ ...bk, open: v })} ph={pb ? fmt(pb.v) : "วันแรกกรอกเอง"} />}</td></tr>
             <tr><td>ยอดธนาคารปลายงวด <span className="muted small">· ดูแอปธนาคารตอนปิดร้าน</span></td><td className="r">{closed ? fmt(A(bk.close)) : <Num value={bk.close} onChange={(v) => setBk({ ...bk, close: v })} ph="0" />}</td></tr>
-            <tr><td>+ ถอนเงินธนาคารออก <span className="muted small">· สิ้นเดือน เข้ากองกลาง/ใช้ส่วนตัว</span></td><td className="r">{closed ? fmt(bkOut) : <Num value={bk.out} onChange={(v) => setBk({ ...bk, out: v })} ph="0" />}</td></tr>
+            <tr><td>+ ถอนเงินธนาคารออก <span className="muted small">· สิ้นเดือน เข้ากองกลาง/ใช้ส่วนตัว</span></td><td className="r">{closed ? fmt(bkOut) : bk.out !== "" ? <Num value={bk.out} onChange={(v) => setBk({ ...bk, out: v })} ph="0" /> : <a className="link" href={siteLink("wh/?tab=bank", day.date)}>ลงที่แท็บบัญชีธนาคาร</a>}</td></tr>
             {bkOut !== 0 && <tr><td className="muted small">เงินที่ถอนไปที่</td><td className="r">
               <select id="bank-out-to" disabled={closed} value={bk.outTo || ""} onChange={(e) => setBk({ ...bk, outTo: e.target.value })}>
                 <option value="">เงินสด (เข้ากองกลาง)</option>

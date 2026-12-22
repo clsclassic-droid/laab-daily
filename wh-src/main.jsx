@@ -3073,6 +3073,7 @@ async function fetchBankLedger(code, from, to) {
 
 function BankTab({ date, setMsg }) {
   const [d, setD] = useState(null), [err, setErr] = useState(""), [edit, setEdit] = useState(null), [sel, setSel] = useState(null), [busy, setBusy] = useState(false);
+  const [move, setMove] = useState(null), [histTick, setHistTick] = useState(0);   // บัญชีที่เปิดการ์ด "ลงรายการ" อยู่ (ทีละบัญชี)
   const [newPB, setNewPB] = useState(null);   // ช่องชื่อบัญชีส่วนตัวใหม่ (null = ปิด)
   const load = useCallback(async () => {
     setErr("");
@@ -3121,6 +3122,7 @@ function BankTab({ date, setMsg }) {
     } catch (e) { window.alert(errText(e)); }
     setBusy(false);
   };
+  const openMove = (a) => { if (isPB(a.code)) { setMove(null); setSel(sel === a.code ? null : a.code); } else setMove(move === a.code ? null : a.code); };
   const selAcc = sel && accs.find((a) => a.code === sel);
   return (
     <>
@@ -3130,7 +3132,8 @@ function BankTab({ date, setMsg }) {
           {accs.map((a) => {
             const diff = a.rec_balance != null && a.sys_at_rec != null ? r2(A(a.rec_balance) - A(a.sys_at_rec)) : null, on = sel === a.code;
             return (
-              <div key={a.code} className={"bkcard" + (on ? " on" : "")} data-code={a.code}>
+              <Fragment key={a.code}>
+              <div className={"bkcard" + (on ? " on" : "")} data-code={a.code}>
                 <div className="b">{isPB(a.code) ? "บัญชีส่วนตัว · " + a.name : bankTitle(a.code)}{isPB(a.code) && a.is_active === false && <span className="muted small"> (ปิดแล้ว)</span>}</div>
                 <div className="small muted">{[a.bank_name, a.last4 ? "xxx-" + a.last4 : ""].filter(Boolean).join(" ") || "ยังไม่ใส่ชื่อธนาคาร"}</div>
                 {a.open_date == null
@@ -3140,6 +3143,7 @@ function BankTab({ date, setMsg }) {
                 {diff != null && Math.abs(diff) > 0.004 && <div className="small red bk-diff">ไม่ตรงกับระบบ (ณ {dm(a.rec_date)}) ต่าง {sgn(diff)}</div>}
                 {diff != null && Math.abs(diff) <= 0.004 && <div className="small muted bk-ok">ตรงกับระบบ ✓</div>}
                 <div className="bar" style={{ marginTop: 6, marginBottom: 0 }}>
+                  {a.is_active !== false && <button className={"sm bk-move" + (move === a.code ? " ghost" : "")} onClick={() => openMove(a)}>{move === a.code ? "ซ่อน" : "+ ลงรายการ"}</button>}
                   <button className="link" onClick={() => setSel(on ? null : a.code)}>{on ? "ปิดประวัติ" : "ดูประวัติ"}</button>
                   <button className="link" onClick={() => startEdit(a)}>แก้ข้อมูลบัญชี</button>
                 </div>
@@ -3157,7 +3161,10 @@ function BankTab({ date, setMsg }) {
                     <p className="small muted" style={{ margin: 0 }}>ยอดตั้งต้น = ยอดในธนาคารตอนเริ่มวันนั้น (ก่อนรายการของวันนั้น) · ระบบเอาไปบวกลบกับรายการตั้งแต่วันนั้น</p>
                     <div className="bar"><button disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึก"}</button><button className="ghost" onClick={() => setEdit(null)}>ยกเลิก</button></div>
                   </div>)}
-              </div>);
+              </div>
+              {move === a.code && <BankMoveForm acc={a} accs={accs} date={date} onClose={() => setMove(null)}
+                onChanged={async (t, close) => { setMsg(t); if (close) setMove(null); setHistTick((x) => x + 1); await load(); }} />}
+              </Fragment>);
           })}
         </div>
         <div className="bar" style={{ marginTop: 8 }}>{newPB == null ? <button className="ghost" id="pb-add" onClick={() => setNewPB("")}>+ เพิ่มบัญชีส่วนตัว</button>
@@ -3166,9 +3173,105 @@ function BankTab({ date, setMsg }) {
         <p className="small muted">ยอดตามระบบ = ยอดตั้งต้น + เงินเข้า − เงินออกที่ลงในระบบตั้งแต่วันตั้งต้น · ยอดที่จด: บัญชีลูกค้าโอนมาจากการ์ดยอดโอนตอนปิดร้าน · บัญชี Grab/ไทยช่วยไทย/ส่วนตัว จดได้ในประวัติของบัญชีนั้น (ไม่บังคับ)
           · บัญชีส่วนตัว: ไม่กระทบกำไร/บัญชีของร้าน · เงินออก = ค่าของที่ "โอนจากบัญชีส่วนตัว" · เงินเข้า = ถอนเงินจากบัญชีร้านเข้าบัญชีนี้ · รายการอื่นลงเองในประวัติ</p>
       </div>
-      {selAcc && <BankHistory key={selAcc.code} acc={selAcc} date={date} setMsg={setMsg} onChanged={load} onClose={() => setSel(null)} />}
+      {selAcc && <BankHistory key={selAcc.code + ":" + histTick} acc={selAcc} date={date} setMsg={setMsg} onChanged={load} onClose={() => setSel(null)} />}
     </>
   );
+}
+
+/* ── การ์ด "ลงรายการ" ของบัญชีร้าน (22 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 14:45 · DB 61) ──
+   ถอนออก (ใส่ยอดที่เหลือไว้ ระบบคิดยอดถอน) · Grab/ไทยช่วยไทยโอนเข้า (เลือกช่วงวันขาย ส่วนต่างค้างไว้) · โอนไปบัญชีอื่น · เติมเงินเข้า · ค่าธรรมเนียม/ดอกเบี้ย · ตัดยอดค้าง
+   บันทึกผ่าน rpc bank_move_save (ลงใบบัญชีให้) · แก้ = ลบแล้วลงใหม่ */
+const BM_NAME = { out: "ถอนออก", in: "เติมเงินเข้า", xfer: "โอนไปบัญชีอื่น", fee: "ค่าธรรมเนียม", interest: "ดอกเบี้ย", recv: "โอนเข้า", writeoff: "ตัดยอดค้าง" };
+function BankMoveForm({ acc, accs, date, onClose, onChanged }) {
+  const who = acc.code.startsWith("1021-") ? "Grab" : acc.code.startsWith("1022-") ? "ไทยช่วยไทย" : null, ent = bankEnt(acc.code);
+  const [kind, setKind] = useState(who ? "recv" : "out");
+  const y = addDays(date, -1);
+  const [f, setF] = useState({ date, amt: "", have: "", left: "", to: "", pb: "", note: "", from: y, until: y });
+  const [info, setInfo] = useState(null), [list, setList] = useState([]), [busy, setBusy] = useState(false), [tick, setTick] = useState(0), [err, setErr] = useState("");
+  const up = (x) => setF((o) => ({ ...o, ...x }));
+  const pbs = accs.filter((a) => isPB(a.code) && a.is_active !== false), shops = accs.filter((a) => !isPB(a.code) && a.code !== acc.code);
+  // ยอดในบัญชี ณ วันที่เลือก (ตามระบบ) — แก้เองได้ถ้าแอปธนาคารไม่ตรง
+  const [sysBal, setSysBal] = useState(null);
+  useEffect(() => {
+    let live = true; setSysBal(null);
+    if (!f.date) return;
+    supabase.rpc("bank_summary", { p_to: f.date }).then(chk).then((rows) => { if (!live) return; const a = (rows || []).find((x) => x.code === acc.code); const v = a && a.sys_balance != null ? A(a.sys_balance) : null;
+      setSysBal(v); setF((o) => { const have = v == null ? "" : String(v); return { ...o, have, amt: o.left !== "" && v != null ? String(r2(v - A(o.left))) : o.amt }; }); }).catch((e) => live && setErr(errText(e)));
+    return () => { live = false; };
+  }, [f.date, acc.code]);
+  useEffect(() => {
+    let live = true; setInfo(null);
+    if (!who || !f.from || !f.until || f.from > f.until) return;
+    supabase.rpc("bank_recv_info", { p_code: acc.code, p_from: f.from, p_to: f.until }).then(chk).then((r) => live && setInfo((r || [])[0] || null)).catch((e) => live && setErr(errText(e)));
+    return () => { live = false; };
+  }, [f.from, f.until, acc.code, tick]);
+  const m0 = (f.date || date).slice(0, 7) + "-01";
+  useEffect(() => {
+    let live = true;
+    const cols = "id,code,to_code,move_date,kind,amount,note,sales_from,sales_to", q = (x) => x.gte("move_date", m0).lte("move_date", monthEnd(m0));
+    Promise.all([fetchAll("bank_moves", cols, (x) => q(x.eq("code", acc.code)), "move_date"), fetchAll("bank_moves", cols, (x) => q(x.eq("to_code", acc.code)), "move_date")])
+      .then(([a, b]) => live && setList([...a, ...b].sort((x, z) => (x.move_date < z.move_date ? 1 : -1)))).catch((e) => live && setErr(errText(e)));
+    return () => { live = false; };
+  }, [m0, acc.code, tick]);
+  const setHave = (v) => up({ have: v, ...(f.left !== "" ? { amt: String(r2(A(v) - A(f.left))) } : {}) });
+  const setLeft = (v) => up({ left: v, amt: v === "" ? "" : String(r2(A(f.have) - A(v))) });
+  const amt = r2(A(f.amt)), due = info ? r2(A(info.due)) : null, diff = info ? r2(A(info.sales) - A(info.got) - amt) : null;
+  const isOut = kind === "out" || kind === "xfer" || kind === "fee";
+  const save = async () => {
+    setErr("");
+    const a = kind === "writeoff" ? r2(due < 0 ? -Math.abs(amt) : amt) : amt;
+    if (!f.date) return setErr("ใส่วันที่");
+    if (!a || (kind !== "writeoff" && a < 0)) return setErr(kind === "out" && f.left !== "" ? "ยอดที่เหลือไว้มากกว่ายอดที่มีอยู่" : "ใส่ยอดเงิน");
+    if (kind === "xfer" && !f.to) return setErr("เลือกบัญชีปลายทาง");
+    if (kind === "recv" && (!f.from || !f.until || f.from > f.until)) return setErr("เลือกช่วงวันขายให้ถูก (วันเริ่มต้องไม่เกินวันสิ้นสุด)");
+    if (isOut && f.have !== "" && a > A(f.have) && !window.confirm(`ถอน/โอน ${fmt(a, 2)} มากกว่ายอดที่มีอยู่ ${fmt(A(f.have), 2)} — บัญชีจะติดลบ บันทึกต่อไหม ?`)) return;
+    if (kind === "recv" && info && A(info.got) > 0 && !window.confirm(`ช่วงวันขายนี้ลงรับไว้แล้ว ${fmt(A(info.got), 2)} บาท บันทึกเพิ่มไหม ?`)) return;
+    setBusy(true);
+    try {
+      chk(await supabase.rpc("bank_move_save", { p_code: acc.code, p_date: f.date, p_kind: kind, p_amount: a, p_to_code: kind === "xfer" ? f.to : null,
+        p_pbank: (kind === "out" || kind === "in") && f.pb ? pbId(f.pb) : null, p_from: kind === "recv" ? f.from : null, p_to: kind === "recv" ? f.until : null, p_note: f.note.trim() || null }));
+      await onChanged("ลงรายการแล้ว", true);
+    } catch (e) { setErr(errText(e)); setBusy(false); }
+  };
+  const del = async (m) => {
+    if (!window.confirm(`ลบ ${BM_NAME[m.kind]} ${dm(m.move_date)} ${fmt(Math.abs(A(m.amount)), 2)} บาท ? (ใบบัญชีจะถูกลบด้วย)`)) return;
+    setBusy(true); setErr("");
+    try { chk(await supabase.rpc("bank_move_delete", { p_id: m.id })); setTick((t) => t + 1); await onChanged("ลบแล้ว", false); } catch (e) { setErr(errText(e)); }
+    setBusy(false);
+  };
+  const kinds = [...(who ? [["recv", who + " โอนเข้า"]] : []), ["out", "ถอนออก"], ["xfer", "โอนไปบัญชีอื่น"], ...(who ? [] : [["in", "เติมเงินเข้า"]]), ["fee", "ค่าธรรมเนียม"], ["interest", "ดอกเบี้ย"], ...(who ? [["writeoff", "ตัดยอดค้าง"]] : [])];
+  const xEnt = kind === "xfer" && f.to && bankEnt(f.to) !== ent;
+  return (
+    <div className="bkmove" data-code={acc.code}>
+      <h3>ลงรายการ · {bankTitle(acc.code)}</h3>
+      <div className="segbar">{kinds.map(([k, l]) => <button key={k} type="button" className={kind === k ? "on" : ""} onClick={() => { setKind(k); setErr(""); up({ amt: "", left: "" }); }}>{l}</button>)}</div>
+      <div className="bmg">
+        <label>{kind === "recv" ? "วันที่เงินเข้า" : "วันที่"}<input type="date" value={f.date} onChange={(e) => up({ date: e.target.value })} /></label>
+        {(kind === "out" || kind === "in") && <label>{kind === "out" ? "เงินไปที่" : "เงินมาจาก"}<select className="bm-pb" value={f.pb} onChange={(e) => up({ pb: e.target.value })}>
+          <option value="">{kind === "out" ? "เงินสด เข้ากองกลาง" : "กองกลาง"}</option>{pbs.map((p) => <option key={p.code} value={p.code}>บัญชีส่วนตัว · {p.name}</option>)}</select></label>}
+        {kind === "xfer" && <label>โอนไปที่<select className="bm-to" value={f.to} onChange={(e) => up({ to: e.target.value })}><option value="">เลือกบัญชี</option>
+          {shops.map((p) => <option key={p.code} value={p.code}>{bankTitle(p.code)}</option>)}</select></label>}
+        {kind !== "out" && <label>{kind === "recv" ? "ยอดที่เข้าบัญชี" : "ยอดเงิน"}<Num value={f.amt} onChange={(v) => up({ amt: v })} ph="0" /></label>}
+      </div>
+      {kind === "out" && <div className="bmg">
+        <label className="bm-have">มีอยู่ในบัญชี<Num value={f.have} onChange={setHave} ph="ดูจากแอปธนาคาร" /></label>
+        <label className="bm-left">เหลือไว้ในบัญชี<Num value={f.left} onChange={setLeft} ph="0" /></label>
+        <label className="bm-amt">หรือใส่ยอดถอนเอง<Num value={f.amt} onChange={(v) => up({ amt: v, left: "" })} ph="0" /></label></div>}
+      {kind === "recv" && <div className="bmg">
+        <label className="bm-from">เป็นยอดขายวันที่<input type="date" value={f.from} onChange={(e) => up({ from: e.target.value, ...(f.until < e.target.value ? { until: e.target.value } : {}) })} /></label>
+        <label className="bm-until">ถึงวันที่ (วันเดียว ใส่วันเดิม)<input type="date" value={f.until} onChange={(e) => up({ until: e.target.value })} /></label></div>}
+      <div className="bmg"><label style={{ flexBasis: "100%" }}>หมายเหตุ<input value={f.note} onChange={(e) => up({ note: e.target.value })} /></label></div>
+      {kind === "out" && f.amt !== "" && <div className="bmres"><span>{f.left !== "" ? `มีอยู่ ${fmt(A(f.have), 2)} − เหลือไว้ ${fmt(A(f.left), 2)}` : f.have !== "" ? `เหลือในบัญชี ${fmt(r2(A(f.have) - amt), 2)}` : ""}</span><span className={amt < 0 ? "red" : ""}>ถอน <b>{fmt(amt, 2)}</b></span></div>}
+      {kind === "recv" && info && <div className="bmres"><span>ยอดขาย {who} ช่วงนี้ {fmt(A(info.sales), 2)}{A(info.got) > 0 ? ` · ลงรับแล้ว ${fmt(A(info.got), 2)}` : ""}{amt ? ` · เข้าจริง ${fmt(amt, 2)}` : ""}</span>
+        {amt !== 0 && <span className={diff === 0 ? "green" : "red"}>{diff === 0 ? "ตรงกัน ✓" : <>{diff > 0 ? "ขาด " : "เกิน "}<b>{fmt(Math.abs(diff), 2)}</b></>}</span>}</div>}
+      {who && due != null && <p className="small muted">{who} ค้างรับทั้งหมดตอนนี้ {fmt(due, 2)} บาท{kind === "recv" ? " · ส่วนที่ขาดค้างไว้ในยอดนี้ ถ้าไม่ได้แล้วค่อยกด \"ตัดยอดค้าง\"" : kind === "writeoff" ? (due < 0 ? " · เข้าเกิน ตัดเป็นรายได้อื่น" : " · ตัดเป็นค่าใช้จ่ายเบ็ดเตล็ด ไม่กระทบยอดธนาคาร") : ""}</p>}
+      {xEnt && <p className="small warn">คนละร้าน — ระบบตั้งหนี้: {ENT_NAME[bankEnt(f.to)] || bankEnt(f.to)}ค้าง{ENT_NAME[ent] || ent} · ถ้าเป็นการคืนหนี้ ให้ลงที่แท็บ "หนี้ระหว่างร้าน" แทน</p>}
+      {err && <p className="red small bm-err">{err}</p>}
+      <div className="bar" style={{ margin: "10px 0 0" }}><button className="bm-save" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึก"}</button><button className="ghost" onClick={onClose}>ยกเลิก</button></div>
+      {list.length > 0 && <div className="bmlist"><h3>ลงไว้เดือนนี้</h3>{list.map((m) => <div key={m.id}><span>{dm(m.move_date)} · {m.kind === "recv" ? (who || "") + " โอนเข้า" : m.to_code === acc.code ? "รับโอนจาก " + bankTitle(m.code) : BM_NAME[m.kind]}{m.to_code && m.to_code !== acc.code ? " → " + bankTitle(m.to_code) : ""}
+        {m.sales_from && <span className="muted small"> ขาย {dm(m.sales_from)}{m.sales_to !== m.sales_from ? "–" + dm(m.sales_to) : ""}</span>}{m.note && <span className="muted small"> · {m.note}</span>}</span>
+        <span className="nw">{fmt(A(m.amount), 2)} <button className="link red small" disabled={busy} onClick={() => del(m)}>ลบ</button></span></div>)}</div>}
+    </div>);
 }
 
 function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
@@ -3210,6 +3313,11 @@ function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
     catch (e) { window.alert(errText(e)); }
   };
   // บัญชีส่วนตัว: ลงรายการเข้า/ออกเอง (personal_bank_moves บวก = เข้า)
+  const delBM = async (r) => {
+    if (!window.confirm(`ลบรายการ ${dm(r.entry_date)} "${r.description}" ${fmt(Math.abs(A(r.amt)), 2)} บาท ? (ใบบัญชีจะถูกลบด้วย)`)) return;
+    try { chk(await supabase.rpc("bank_move_delete", { p_id: r.source_id })); setMsg("ลบแล้ว"); setTick((t) => t + 1); onChanged(); }
+    catch (e) { window.alert(errText(e)); }
+  };
   const saveMv = async () => {
     if (!(A(mv.amt) > 0) || !mv.date) return window.alert("ใส่วันที่และยอดเงิน");
     setBusy(true);
@@ -3289,6 +3397,7 @@ function BankHistory({ acc, date, setMsg, onChanged, onClose }) {
                         <td className="r">{amt > 0 ? fmt(amt, 2) : ""}</td><td className="r">{amt < 0 ? fmt(-amt, 2) : ""}</td>
                         <td className="r muted">{r.bal != null ? fmt(r.bal, 2) : "—"}</td>
                         <td className="nw">{r.src_kind === "manual" ? <button className="link red small" onClick={() => delMv(r)}>ลบ</button>
+                          : r.src_kind === "bankmove" ? <button className="link red small bm-del" onClick={() => delBM(r)}>ลบ</button>
                           : p != null ? <a className="link" href={siteLink(p, r.entry_date)}>แก้</a> : <span className="small muted">ลงมือ</span>}</td>
                       </tr>; })}
                     {(rec || (dd.endBal != null && rs.length > 0)) && <tr className="bkday">
