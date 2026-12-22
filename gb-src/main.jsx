@@ -7,6 +7,7 @@ import SiteNav, { NavDate, initialDate, initialParam, siteLink } from "../shared
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
+import { fetchBankExtras, sumExtras } from "../shared/bank-extra.js";   // 22 ธ.ค. 2569 (DB 60)
 import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "../shared/bank-calc.js";   // 19 ธ.ค. 2569
 
 /* 18 ธ.ค. 2569: ซันมีบัญชีธนาคาร (1020-GBS) → 20 ธ.ค. 2569 (DB 53): บัญชีนั้นจริงๆ = บัญชีโรงงาน (1020-FT) ของโรงลูกชิ้น
@@ -80,6 +81,7 @@ async function loadDay(date) {
   const GB = ["GBS", "GBK"];
   // ยอดธนาคารปิดร้านครั้งล่าสุดก่อนวันนี้ (18 ธ.ค. 2569 DB 45) — ยอดตั้งต้นของการ์ดยอดโอน
   const prevBank = {};
+  const bankExtra = { GBK: await fetchBankExtras(supabase, "GBK", date) };   // เกดร้านเดียวที่มีบัญชีธนาคารของตัวเอง
   await Promise.all(GB.map((ent) => supabase.from("cash_counts").select("bank_close,count_date").eq("entity", ent).lt("count_date", date)
     .not("bank_close", "is", null).order("count_date", { ascending: false }).limit(1).then(chk)
     .then((r) => { if (r && r[0]) prevBank[ent] = { v: A(r[0].bank_close), when: r[0].count_date }; })));
@@ -139,7 +141,7 @@ async function loadDay(date) {
   const prev = {};
   for (const c of prevCounts) { const k = c.location + "|" + c.item_id; if (!(k in prev)) prev[k] = A(c.qty); }
   const who = Object.fromEntries(profiles.map((p) => [p.id, p.display_name]));
-  return { date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })), employees, att, wpay, owed, depOwed, advOwed, adv, prevBank };
+  return { bankExtra, date, items, saleItems, moves, counts, prev, sales, cash, expItems, purchases, who, ftProducts, ftUnmapped: [...new Set(ftUnmapped)], wh: whEntries, directIn: directBuys.map((b) => ({ item_id: b.item_id, qty: b.qty, to_loc: b.for_loc })), employees, att, wpay, owed, depOwed, advOwed, adv, prevBank };
 }
 
 /* ── รายการคลังกลางของร้านหนึ่ง: ต้นทุน (บัญชี 5/6) · VAT ซื้อ (1150) · เงินสดที่ออกจากลิ้นชัก (1010) · โอน (1020)
@@ -649,9 +651,11 @@ function SellTab({ day, ent, reload, setMsg }) {
   const bkOut = A(bk.out);
   const bkBills = groupBankBills(whRows(day, ent));
   const bkAdj = bankAdj(bkBills, bk.pays || {}, bk.items || []);
-  const bankTr = bkStart !== null && bk.close !== "" ? r2(A(bk.close) - bkStart - bkAdj.inflow + bkOut + bkAdj.outflow + bkAdv) : null;
+  const bkExtra = (day.bankExtra || {})[ent] || [];   // คชจ.คงที่โอน/จ่าย VAT จากหน้าคลังกลาง
+  const bankTr = bkStart !== null && bk.close !== "" ? r2(A(bk.close) - bkStart - bkAdj.inflow + bkOut + bkAdj.outflow + bkAdv + sumExtras(bkExtra)) : null;
   const bankAuto = SHOPS[ent].bank && bankTr !== null && bankTr >= 0;
-  const trAmt = SHOPS[ent].bank ? (bankAuto ? bankTr : A(tr)) : hasTr(ent) ? A(tr) : 0;
+  const trAmt = SHOPS[ent].bank ? (bankAuto && !closedNow ? bankTr : A(tr)) : hasTr(ent) ? A(tr) : 0;
+  const bkStale = closedNow && bankAuto && r2(trAmt - bankTr) !== 0;
   const cashSales = r2(sell.total - trAmt);
   const whOut = whCash(day, ent); // จ่ายจากลิ้นชักที่หน้าซื้อของ
   const wg = wageDay(day, ent); // ค่าแรงจ่ายสด + จ่ายที่ฝาก ออกจากลิ้นชัก
@@ -787,10 +791,12 @@ function SellTab({ day, ent, reload, setMsg }) {
               {bkAdj.other !== 0 && <tr><td>{bkAdj.other > 0 ? "− เงินเข้าอื่นๆ" : "+ เงินออกอื่นๆ"}</td><td className="r">{fmt(Math.abs(bkAdj.other))}</td></tr>}
               {bkAdj.fee !== 0 && <tr><td>+ ค่าธรรมเนียมธนาคาร</td><td className="r">{fmt(bkAdj.fee)}</td></tr>}
               {bkAdj.paid !== 0 && <tr><td>+ โอนจ่ายค่าของ (ยอดโอนจริง)</td><td className="r">{fmt(bkAdj.paid)}</td></tr>}
+              {bkExtra.map((x, i) => <tr key={"bx" + i} className="bankextra"><td>{x.amt > 0 ? "+ " : "− "}{x.title}</td><td className="r">{fmt(Math.abs(x.amt))}</td></tr>)}
               {bkAdv !== 0 && <tr><td>+ เบิกค่าแรงโอน</td><td className="r">{fmt(bkAdv)}</td></tr>}
             </>}
           <tr className="bk-total"><td className="b">= เงินโอนวันนี้{!closed && !bankAuto && <span className="muted small"> (พิมพ์เอง)</span>}</td><td className={"r b " + (bankTr !== null && bankTr < 0 ? "red" : "")}>{closed || bankAuto ? fmt(trAmt) : <Num value={tr} onChange={setTr} ph="0" />}</td></tr>
-          {(bkStart === null || bkGap || (bankTr !== null && bankTr < 0)) && <tr className="bk-total"><td colSpan={2}>
+          {(bkStart === null || bkGap || (bankTr !== null && bankTr < 0) || bkStale) && <tr className="bk-total"><td colSpan={2}>
+            {bkStale && <p className="red small">⚠ เงินโอนที่ลงบัญชีไว้ {fmt(trAmt)} ไม่ตรงกับที่คิดได้ {fmt(bankTr)} — มีรายการเข้า-ออกบัญชีเปลี่ยนหลังล็อก กด "ปลดล็อก" แล้วปิดยอดใหม่</p>}
             {bkStart === null && <p className="red small">ยังไม่มียอดตั้งต้น — วันแรกที่ใช้ ให้กรอก "ยอดธนาคารต้นงวด" (ยอดในบัญชีก่อนเปิดร้านวันนี้) ครั้งเดียว</p>}
             {bkGap && <p className="red small">⚠ ไม่ได้จดยอดธนาคารหลังวันที่ {bkGap} — ยอดโอนวันนี้จะรวมของวันที่ขาดไปด้วย ถ้าไม่ใช่ ให้กรอก "ยอดธนาคารต้นงวด" ของวันนี้เอง</p>}
             {bankTr !== null && bankTr < 0 && <p className="red small">⚠ ยอดติดลบ — ตรวจช่องถอนออก/อื่นๆ (ยังไม่ใช้ยอดนี้ ใช้เงินโอนที่พิมพ์เอง)</p>}

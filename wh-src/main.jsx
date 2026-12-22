@@ -2613,7 +2613,7 @@ function FixedTab({ date, setMsg }) {
     setErr("");
     try {
       const codes = FIXED_ENTS.flatMap(([e]) => FIXED_BASE.map(([b]) => `${b}-${e}`));
-      const cols = "id,entity,account_code,amount,payment_method,is_closed";
+      const cols = "id,entity,account_code,amount,payment_method,is_closed,pay_date";
       const [accs, rows, prev, subs, sa, saP, hm, hmP] = await Promise.all([
         fetchAll("accounts", "code,name,entity", (q) => q.in("code", codes), "code"),
         fetchAll("monthly_expenses", cols, (q) => q.eq("period", period)),
@@ -2639,9 +2639,13 @@ function FixedTab({ date, setMsg }) {
   const writeMonthly = async (e, code, patch) => {
     const cur = d.rowMap[`${e}|${code}`];
     if (cur && cur.is_closed) return false;
+    // 22 ธ.ค. 2569 (DB 60): จ่ายโอน = ต้องมีวันที่โอน (ค่าเริ่ม = วันที่เลือกอยู่บนหน้า) · สด = ไม่มี
+    const how = patch.payment_method || cur?.payment_method || (code.startsWith(SUB_BASE) ? "transfer" : "cash");
+    if (how === "cash") patch = { ...patch, pay_date: null };
+    else if (!("pay_date" in patch) && !cur?.pay_date) patch = { ...patch, pay_date: date };
     if (cur) chk(await supabase.from("monthly_expenses").update({ ...patch, updated_at: now() }).eq("entity", e).eq("period", period).eq("account_code", code));
     else chk(await supabase.from("monthly_expenses").insert({ entity: e, period, account_code: code, amount: patch.amount ?? 0,
-      payment_method: patch.payment_method || (code.startsWith(SUB_BASE) ? "transfer" : "cash"), has_tax_invoice: false, is_closed: false, updated_at: now() }));
+      payment_method: patch.payment_method || (code.startsWith(SUB_BASE) ? "transfer" : "cash"), has_tax_invoice: false, is_closed: false, pay_date: patch.pay_date ?? null, updated_at: now() }));
     return true;
   };
   const run = async (fn, ok = "บันทึกแล้ว") => {
@@ -2739,6 +2743,10 @@ function FixedTab({ date, setMsg }) {
   const payChip = (method, locked, onToggle) => <button type="button" className={"fxpay" + (method === "transfer" ? " on" : "")} disabled={locked || busy}
     onClick={onToggle}>{method === "transfer" ? "โอน" : "สด"}</button>;
 
+  // วันที่โอนจริง — การ์ดยอดโอนหน้าร้านนับเงินออกวันนั้น
+  const payDate = (c, b, row) => row && row.payment_method !== "cash" && A(row.amount) > 0 ? (
+    <label className="fxpd small muted">โอนวันที่ <input type="date" value={row.pay_date || ""} disabled={busy || row.is_closed}
+      onChange={(ev) => { if (ev.target.value) saveEnt(c, codeOf(c, b), { pay_date: ev.target.value }); }} /></label>) : null;
   const cell = (c, b) => {
     if (!avail(c, b)) return <span className="muted">—</span>;
     const key = `${c}|${b}`;
@@ -2746,7 +2754,7 @@ function FixedTab({ date, setMsg }) {
       const sum = subSum(c), row = c === HOME ? null : d.rowMap[`${c}|${codeOf(c, b)}`];
       return <span className="fxc fxsub"><span className="fxsv">{sum ? fmt(sum, 2) : <span className="muted">{subsOf(c).length ? "0" : "—"}</span>}</span>
         <span className="fxm">{sum > 0 && <span className="fxok">✓</span>}
-          {row && sum > 0 && payChip(row.payment_method, row.is_closed, () => saveEnt(c, codeOf(c, b), { payment_method: row.payment_method === "transfer" ? "cash" : "transfer" }))}</span></span>;
+          {row && sum > 0 && payChip(row.payment_method, row.is_closed, () => saveEnt(c, codeOf(c, b), { payment_method: row.payment_method === "transfer" ? "cash" : "transfer" }))}</span>{payDate(c, b, row)}</span>;
     }
     if (c === HOME) {
       const kind = HOME_KIND[b], cur = d.home[kind], filled = A(cur?.amount) > 0;
@@ -2758,7 +2766,7 @@ function FixedTab({ date, setMsg }) {
     return <span className="fxc">{amountInput(key, cur ? cur.amount : null, A(pv?.amount), locked, (v) => saveEnt(c, code, { amount: v }))}
       <span className="fxm">{filled && <span className="fxok">✓</span>}
         {filled && payChip(cur.payment_method, locked, () => saveEnt(c, code, { payment_method: cur.payment_method === "transfer" ? "cash" : "transfer" }))}
-        {locked && <span className="small muted">ปิดยอดแล้ว</span>}</span></span>;
+        {locked && <span className="small muted">ปิดยอดแล้ว</span>}</span>{payDate(c, b, cur)}</span>;
   };
   // ช่องกรอกรายการย่อย Subscribe 1 รายการ (✓ + ✕ เลิกใช้)
   const subLocked = (c) => c !== HOME && !!d.rowMap[`${c}|${codeOf(c, SUB_BASE)}`]?.is_closed;

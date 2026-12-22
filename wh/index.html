@@ -121,11 +121,12 @@
   .fxt thead th{font-size:15px;border-bottom:1px solid #ddd;padding-bottom:6px} .fxt .fxsum td,.fxt .fxsum th{border-top:1px solid #ddd;font-weight:600;padding-top:8px}
   .fxt .fxgrp th{text-align:left;font-weight:700;padding-top:14px;border-bottom:1px solid #ddd} .fxgrp:not(tr){font-weight:700;margin:14px 0 4px;padding-bottom:4px;border-bottom:1px solid #ddd}
   /* ช่องไม่มีกรอบ (29 พ.ย.): เส้นประใต้ตัวเลข เหมือนแถวหน้าซื้อของ · ตอนพิมพ์ขึ้นกรอบฟ้า · ✓ และ สด/โอน อยู่ข้างตัวเลข */
-  .fxc{display:flex;align-items:center;gap:4px;width:100%}
+  .fxc{display:flex;flex-wrap:wrap;align-items:center;gap:4px;width:100%}
   .fxc input{flex:1;min-width:0;width:0;text-align:right;border:0;border-bottom:1px dashed #bbb;border-radius:0;background:transparent;min-height:36px;padding:2px 4px;box-shadow:none}
   .fxc input:focus{outline:none;border-radius:6px;box-shadow:0 0 0 2px #2f6fdb;background:#fff}
   .fxc input:disabled{border-bottom-style:solid;color:#888}
   .fxc input::placeholder{font-size:13px;color:#b5b5b5} .fxm{display:flex;gap:4px;align-items:center;justify-content:flex-start;font-size:13px} .fxm:empty{display:none}
+  .fxc .fxpd{flex:0 0 100%;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:2px 4px;font-size:12px} .fxc .fxpd input{flex:0 1 auto;width:auto;max-width:100%;font-size:13px;min-height:36px}
   .fxok{color:#2e7d32;font-weight:700} .fxpay{min-height:22px;padding:0 8px;border:1px solid #bbb;border-radius:11px;background:#fff;color:#555;font:inherit;font-size:12px;line-height:20px}
   .fxpay.on{background:#2f6fdb;border-color:#2f6fdb;color:#fff}
   .fxr{display:flex;align-items:center;gap:8px;padding:2px 0;border-bottom:1px solid #f0f0f0} .fxr>span:first-child{flex:1;font-size:17px}
