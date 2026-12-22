@@ -721,3 +721,6 @@ header{padding-top:8px;padding-bottom:8px}
  .sale-workspace .mx-sub-out .mx-note{order:10;flex:1 1 100%}
  .sale-workspace .mx-sub-out .mx-sub-tag{max-width:7em}
 }
+/* 22 ธ.ค. 2569: กันช่องวันที่ล้นบน iPad/iPhone (กฎเดียวกับ shared/tokens.js) — test_date_css.py ตรวจ */
+input[type="date"],input[type="month"],input[type="time"],input[type="datetime-local"]{-webkit-appearance:none;appearance:none;box-sizing:border-box;min-width:0;max-width:100%}
+input[type="date"]::-webkit-date-and-time-value,input[type="month"]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}

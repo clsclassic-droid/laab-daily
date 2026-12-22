@@ -20,7 +20,10 @@ export const TOKENS_CSS = `:root{
   --font:${FONT};
   --r-card:12px; --r-btn:10px; --r-input:8px; --r-chip:6px;
   --tap:44px;         /* ความสูงปุ่มหลัก */
-}`;
+}
+/* 22 ธ.ค. 2569: ช่องวันที่บน iPad/iPhone กว้างล้นทับช่องข้างๆ (เครื่องทดสอบ Chromium มองไม่เห็น) — ห้ามเอาออก · test_date_css.py ตรวจ */
+input[type="date"],input[type="month"],input[type="time"],input[type="datetime-local"]{-webkit-appearance:none;appearance:none;box-sizing:border-box;min-width:0;max-width:100%}
+input[type="date"]::-webkit-date-and-time-value,input[type="month"]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}`;
 
 if (typeof document !== "undefined" && !document.getElementById("tokens")) {
   const s = document.createElement("style");
