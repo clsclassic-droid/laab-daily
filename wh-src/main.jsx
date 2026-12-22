@@ -2616,7 +2616,7 @@ function FixedTab({ date, setMsg }) {
   const [wide, setWide] = useState(() => window.innerWidth >= 720), [ent, setEnt] = useState("NS");
   const [newSub, setNewSub] = useState({ name: "", owner: "NS", amt: "" });
   // 30 พ.ย. 17:11: รายการย่อย Subscribe อยู่ใต้แถวในตาราง · subOpen null = เครื่องนี้ยังไม่เคยกด (กางถ้ายังกรอกไม่ครบ) · addOpen = เปิดช่องเพิ่มรายการ
-  const [subOpen, setSubOpen] = useState(() => loadOpen("wh-fx-sub")), [taxOpen, setTaxOpen] = useState(() => loadOpen("wh-fx-tax") ?? false), [addOpen, setAddOpen] = useState(false);
+  const fz = useTableZoom("wh-fx-zoom"), [subOpen, setSubOpen] = useState(() => loadOpen("wh-fx-sub")), [taxOpen, setTaxOpen] = useState(() => loadOpen("wh-fx-tax") ?? false), [addOpen, setAddOpen] = useState(false);
   useEffect(() => { setAddOpen(false); }, [period]);
   useEffect(() => { const f = () => setWide(window.innerWidth >= 720); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   const load = useCallback(async () => {
@@ -2746,34 +2746,36 @@ function FixedTab({ date, setMsg }) {
 
   const amountInput = (key, cur, prevAmt, locked, onSave, big, ph) => {
     const shown = draft[key] !== undefined ? draft[key] : cur != null ? String(cur) : "";
-    return <input className="num" inputMode="decimal" disabled={locked || busy} value={shown}
-      placeholder={ph || (prevAmt > 0 ? `${wide && !big ? "ก่อน" : "เดือนก่อน"} ${fmt(prevAmt)}` : "0")}
+    // 22 ธ.ค. 2569: ไม่ได้แก้อยู่ = โชว์แบบมีลูกน้ำ ทศนิยม 2 ตำแหน่ง ให้หลักตรงกัน · แตะแล้วเป็นเลขดิบ
+    return <input className={"num" + (cur != null && !A(cur) ? " zero" : "")} inputMode="decimal" disabled={locked || busy} value={draft[key] === undefined && A(cur) > 0 ? fmt(A(cur), 2) : shown}
+      onFocus={() => setDraft((x) => (x[key] === undefined ? { ...x, [key]: cur == null || !A(cur) ? "" : String(A(cur)) } : x))}
+      placeholder={ph || (prevAmt > 0 ? `${wide && !big ? "ก่อน" : "เดือนก่อน"} ${fmt(prevAmt)}` : "–")}
       onChange={(ev) => setDraft((x) => ({ ...x, [key]: ev.target.value.replace(/[^0-9.]/g, "") }))}
       onBlur={() => {
         const raw = draft[key]; if (raw === undefined) return;
         setDraft((x) => { const n = { ...x }; delete n[key]; return n; });
-        if (cur == null && String(raw).trim() === "") return;
+        if ((cur == null || !A(cur)) && String(raw).trim() === "") return;
         if (cur != null && A(raw) === A(cur)) return;
         onSave(A(raw));
       }} />;
   };
   // ป้ายจ่ายจากไหน (22 ธ.ค. 2569 DB 62): ป้ายเล็ก มีช่องเลือกของเครื่องซ้อนอยู่ข้างบน แตะครั้งเดียวได้รายการเลย
   const payChip = (c, row, locked, save) => { const v = fixPay(c, row);
-    return <span className={"fxpay" + (v !== "cash" && v !== "pool" ? " on" : "")}><span>{fixPayShort(v)}</span>
+    return <span className={"fxpay" + (v === "cash" ? " cash" : "") + (v !== "cash" && v !== "pool" ? " on" : "")}><span>{fixPayShort(v)}</span>
       <select aria-label={"จ่ายจาก " + (FIXED_COLS.find(([k]) => k === c) || [])[1]} value={v} disabled={locked || busy} onChange={(ev) => save(fixPatch(ev.target.value))}>
         {c === HOME ? <option value="cash">เงินสด / กองกลาง</option> : <><option value="cash">เงินสดร้านนี้</option><option value="pool">กองกลาง</option></>}
         <optgroup label="โอนจาก">{trAccs(v === "cash" || v === "pool" ? undefined : v).filter(([k]) => k !== ME || v === ME).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</optgroup></select></span>; };
 
   // วันที่โอนจริง — การ์ดยอดโอนหน้าร้านนับเงินออกวันนั้น
   const payDate = (c, b, row) => row && row.payment_method === "transfer" && A(row.amount) > 0 ? (
-    <label className="fxpd small muted"><span>วันที่ {row.pay_date ? dm(row.pay_date) : "—"}</span><input type="date" aria-label="โอนวันที่" onClick={(ev) => { try { ev.currentTarget.showPicker(); } catch { /* เครื่องเปิดปฏิทินเอง */ } }} value={row.pay_date || ""} disabled={busy || row.is_closed}
+    <label className="fxpd small muted"><span>{row.pay_date ? dm(row.pay_date) : "ใส่วันที่"}</span><input type="date" aria-label="โอนวันที่" onClick={(ev) => { try { ev.currentTarget.showPicker(); } catch { /* เครื่องเปิดปฏิทินเอง */ } }} value={row.pay_date || ""} disabled={busy || row.is_closed}
       onChange={(ev) => { if (!ev.target.value) return; if (c === HOME) saveHome(HOME_KIND[b], { pay_date: ev.target.value }); else saveEnt(c, codeOf(c, b), { pay_date: ev.target.value }); }} /></label>) : null;
   const cell = (c, b) => {
-    if (!avail(c, b)) return <span className="muted">—</span>;
+    if (!avail(c, b)) return null;   // กิจการนี้ไม่มีรายการนี้ = เว้นว่าง
     const key = `${c}|${b}`;
     if (b === SUB_BASE) {   // ผลรวมรายการย่อย (แก้ที่รายการย่อย)
       const sum = subSum(c), row = c === HOME ? null : d.rowMap[`${c}|${codeOf(c, b)}`];
-      return <span className="fxc fxsub"><span className="fxsv">{sum ? fmt(sum, 2) : <span className="muted">{subsOf(c).length ? "0" : "—"}</span>}</span>
+      return <span className="fxc fxsub"><span className="fxsv">{sum ? fmt(sum, 2) : <span className="muted">{subsOf(c).length ? "–" : ""}</span>}</span>
         <span className="fxm">{sum > 0 && <span className="fxok">✓</span>}
           {row && sum > 0 && payChip(c, row, row.is_closed, (x) => saveEnt(c, codeOf(c, b), x))}</span>{payDate(c, b, row)}</span>;
     }
@@ -2812,11 +2814,11 @@ function FixedTab({ date, setMsg }) {
       <button type="button" className="ghost sm" onClick={() => setAddOpen(false)}>ยกเลิก</button>
     </div>) : <button type="button" className="link small fxaddbtn" onClick={() => setAddOpen(true)}>+ เพิ่มรายการ</button>;
   const toggle = (label, on, set, key) => <button type="button" className="fxtog" onClick={() => { set(!on); keepOpen(key, !on); }} aria-expanded={on}>
-    <span className="qa">{on ? "▾" : "▸"}</span>{label}</button>;
+    {label}<span className="qa">{on ? "▴" : "▾"}</span></button>;
   const subToggle = (label) => toggle(label, isSubOpen, setSubOpen, "wh-fx-sub");
   const taxToggle = () => toggle(FIXED_TAX_TITLE, taxOpen, setTaxOpen, "wh-fx-tax");
   const taxCell = (c) => { const has = FIXED_BASE.some(([b]) => isTaxBase(b) && avail(c, b)), sum = r2(FIXED_BASE.reduce((t, [b]) => t + (isTaxBase(b) && avail(c, b) ? amountOf(c, b) : 0), 0));
-    return <span className="fxc fxsub"><span className="fxsv">{sum ? fmt(sum, 2) : <span className="muted">{has ? "0" : "—"}</span>}</span></span>; };
+    return <span className="fxc fxsub"><span className="fxsv">{sum ? fmt(sum, 2) : <span className="muted">{has ? "–" : ""}</span>}</span></span>; };
   const canCopy = true;
   const firstTax = FIXED_BASE.find(([b]) => isTaxBase(b) && avail(ent, b))?.[0];   // มือถือ: แถวภาษีแรกที่กิจการนี้มี (บ้านมีแค่ภาษีบุคคลธรรมดา)
 
@@ -2828,7 +2830,8 @@ function FixedTab({ date, setMsg }) {
       {err && <p className="red">{err}</p>}
       {wide ? (
         <>
-          <table className="fxt">
+          <div className="fxzoom"><ZoomControls zoom={fz.zoom} setZoom={fz.setZoom} /></div>
+          <div className={"fxwrap" + (fz.zoom > 1 ? " big" : "")} ref={fz.ref} style={fz.style}><table className="fxt">
             <thead><tr><th></th>{FIXED_COLS.map(([c, n]) => <th key={c} className={c === HOME ? "fxhome" : ""}>{n}{colDone(c) ? " ✓" : ""}</th>)}</tr></thead>
             <tbody>
               {FIXED_BASE.map(([b, label]) => (
@@ -2845,7 +2848,7 @@ function FixedTab({ date, setMsg }) {
                 </React.Fragment>))}
               <tr className="fxsum"><th>รวม</th>{FIXED_COLS.map(([c]) => <td key={c} className={c === HOME ? "fxhome" : ""}>{fmt(colTotal(c), 2)}</td>)}</tr>
             </tbody>
-          </table>
+          </table></div>
           <button type="button" className="ghost sm" style={{ marginTop: 12 }} disabled={busy || !canCopy} onClick={() => copyPrev()}>
             ใช้ยอดเดือนก่อน (เติมช่องที่ยังว่าง ทุกร้าน + บ้าน)</button>
         </>

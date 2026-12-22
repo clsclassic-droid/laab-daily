@@ -36,7 +36,7 @@ with sync_playwright() as p:
     check("มีหัวข้อ ภาษี / ค่าธรรมเนียม", "ภาษี / ค่าธรรมเนียม" in body)
     for t in ["ภาษีสรรพสามิต", "ภาษีป้าย", "ภาษีที่ดินและสิ่งปลูกสร้าง", "ค่าต่อใบอนุญาต (อย. ฯลฯ)", "ค่าประกันสังคม", "ค่าปรับ"]:
         check("มีแถว " + t, t in body)
-    names = pg.locator("table.fxt tbody th").all_inner_texts(); names = [n.lstrip("▾▸ \n").strip() for n in names]
+    names = pg.locator("table.fxt tbody th").all_inner_texts(); names = [n.strip("▾▸▴ \n") for n in names]
     i = names.index("ภาษี / ค่าธรรมเนียม") if "ภาษี / ค่าธรรมเนียม" in names else -1
     check("หัวข้ออยู่ก่อนภาษีสรรพสามิต หลังค่าทำบัญชี", i > 0 and names[i - 1] == "ค่าทำบัญชี" and names[i + 1] == "ภาษีสรรพสามิต", names)
     cell = pg.locator("table.fxt tr", has_text="ภาษีป้าย").locator("input.num").first
