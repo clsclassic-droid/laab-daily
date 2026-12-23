@@ -2,7 +2,7 @@
 from playwright.sync_api import sync_playwright
 from common import *
 D = "2026-12-23"
-it = lambda i, n, **k: {"id": i, "name": n, "category": "ค่าน้ำแข็ง", "unit": "กก.", "is_active": True, "tier": 1, "def_for_loc": "main", "def_paid_from": "pool", "sort_order": 1, "show_pack": False, **k}
+it = lambda i, n, **k: {"id": i, "name": n, "category": "ค่าน้ำแข็ง", "unit": "กก.", "is_active": True, "tier": 1, "def_for_loc": "main", "def_paid_from": "pool", "sort_order": 1, "show_pack": None, **k}
 ice = it("i", "น้ำแข็ง", buy_unit="ถุง", pack_qty=18)
 def seed(**k): return {"inv_items": [{**ice, **k}, it("z", "เกลือ")], "inv_categories": [{"id": "c", "name": "ค่าน้ำแข็ง", "group_id": "g", "sort_order": 1, "is_active": True}],
   "inv_cat_groups": [{"id": "g", "name": "เครื่องดื่ม", "sort_order": 1, "is_active": True}], "stores": [],
@@ -22,18 +22,24 @@ with sync_playwright() as p:
     for c in pg.locator(".qct").all(): c.click(); pg.wait_for_timeout(100)
     row = lambda t: pg.locator(".qi", has=pg.locator(".qn b", has_text=t)).first
     row("น้ำแข็ง").locator(".qn").click(); pg.wait_for_timeout(400); k = row("น้ำแข็ง").locator(".qpeek")
-    check("เริ่มเป็นหน่วยเล็ก", "คลังกลาง 1,350 กก." in k.inner_text() and "54 กก." in k.inner_text(), k.inner_text())
-    k.get_by_role("button", name="ถุง", exact=True).click(); pg.wait_for_timeout(300); t = k.inner_text()
-    check("กดถุง: ยอดเหลือ 75 ถุง + รายการเป็นถุง", "คลังกลาง 75 ถุง" in t and "3 ถุง" in t and "10 ถุง" in t, t)
-    check("จำลงฐานข้อมูล", log(pg, "inv_items", "update")[-1]["patch"] == {"show_pack": True}, log(pg, "inv_items", "update"))
+    sw = row("น้ำแข็ง").locator(".qm .qu.sw"); check("ไม่มีปุ่มเลือกหน่วยข้างยอดเหลือแล้ว", k.locator(".unitpick").count() == 0)
+    t = k.inner_text(); check("เริ่มตามหน่วยข้างจำนวน = ถุง", sw.inner_text() == "ถุง" and "คลังกลาง 75 ถุง" in t and "3 ถุง" in t and "10 ถุง" in t, t)
     k.get_by_text("ดูประวัติทั้งหมด").click(); pg.wait_for_timeout(500); t = k.inner_text(); check("ประวัติทั้งหมดเป็นถุง ราคาต่อถุง", "35.00/ถุง" in t and "กก. " not in t, t)
-    k.get_by_role("button", name="กก.", exact=True).click(); pg.wait_for_timeout(300); check("สลับกลับ กก. ทั้งประวัติ", "180 กก." in k.inner_text() and "1.94/กก." in k.inner_text(), k.inner_text())
-    k.get_by_role("button", name="ถุง", exact=True).click(); k.get_by_text("ปิดประวัติทั้งหมด").click()
+    sw.click(); pg.wait_for_timeout(300); t = k.inner_text(); check("แตะหน่วยข้างจำนวน = เปลี่ยนทั้งยอดเหลือและประวัติ", sw.inner_text() == "กก." and "คลังกลาง 1,350 กก." in t and "180 กก." in t and "1.94/กก." in t, t)
+    check("จำลงฐานข้อมูล", log(pg, "inv_items", "update")[-1]["patch"] == {"show_pack": False}, log(pg, "inv_items", "update"))
+    k.get_by_text("ปิดประวัติทั้งหมด").click(); row("น้ำแข็ง").locator(".qn").click(); pg.wait_for_timeout(200); check("หุบแล้ว บรรทัดเหลือเป็นหน่วยเดียวกัน", "1,350 กก." in row("น้ำแข็ง").inner_text(), row("น้ำแข็ง").inner_text())
+    sw.click(); pg.wait_for_timeout(200); check("สลับตอนหุบ", "75 ถุง" in row("น้ำแข็ง").inner_text(), row("น้ำแข็ง").inner_text()); row("น้ำแข็ง").locator(".qn").click(); pg.wait_for_timeout(300)
     row("เกลือ").locator(".qn").click(); pg.wait_for_timeout(300); check("ไม่มีหน่วยซื้อ = ไม่มีปุ่ม", row("เกลือ").locator(".unitpick").count() == 0)
     q = row("น้ำแข็ง").locator(".qm .qx").first; q.click(); q.fill("10"); q.evaluate("e=>e.blur()"); pg.wait_for_timeout(700); n = log(pg, "inv_purchases", "insert")
     r = n[-1].get("rows", n[-1].get("row", n[-1])) if n else {}; r = r[0] if isinstance(r, list) else r
     check("ใส่แค่ 10 ถุง (ราคาครั้งก่อน) = 350 พอดี เก็บ 180 กก.", r.get("amount") == 350 and r.get("qty") == 180, n)
+    sw.click(); pg.wait_for_timeout(300); check("ซื้อแล้ว สลับเป็น กก.: ช่องจำนวน 180 ยอดรวมคงเดิม ไม่บันทึกทับ", row("น้ำแข็ง").locator(".qm .qx").first.input_value() == "180" and row("น้ำแข็ง").locator(".qtot").input_value() == "350" and not log(pg, "inv_purchases", "update"), row("น้ำแข็ง").inner_text()); sw.click(); pg.wait_for_timeout(200)
     pg.set_viewport_size({"width": 390, "height": 900}); pg.wait_for_timeout(300); check("มือถือไม่ล้น", pg.evaluate("document.documentElement.scrollWidth") <= 392); row("น้ำแข็ง").screenshot(path="/tmp/th/unit_m.png"); b.close()
+    sd = seed(); sd["inv_purchases"] += [{"id": "q%d" % n, "item_id": "i", "purchase_date": D, "qty": 18 * n, "unit_price": 2, "amount": 36 * n, "for_loc": "main", "paid_from": "pool", "created_at": D + "T1%d:00:00" % n} for n in (1, 2)]
+    b, pg, e3 = open_page(p, sd, rpc, "/wh/index.html?tab=buy&d=" + D, "/tmp/th/wh.js", "**/wh/app.js*"); pg.wait_for_selector(".biz"); pg.wait_for_timeout(400); errs += e3
+    for c in pg.locator(".qct").all(): c.click(); pg.wait_for_timeout(100)
+    m = row("น้ำแข็ง").locator(".qml"); vals = lambda: [x.input_value() for x in m.locator(".qx").all()]; check("หลายรายการ: เริ่มเป็นถุง", vals() == ["1", "36", "2", "36"], vals())
+    m.locator(".qu.sw").first.click(); pg.wait_for_timeout(200); check("หลายรายการ: แตะหน่วยสลับทุกบรรทัด", vals() == ["18", "2", "36", "2"], vals()); b.close()
     # หน้าสต๊อก
     b, pg, e2 = open_page(p, seed(show_pack=True), rpc, "/wh/index.html?tab=stock&d=" + D, "/tmp/th/wh.js", "**/wh/app.js*"); pg.wait_for_selector(".biz"); pg.wait_for_timeout(500)
     st = pg.locator(".qi.st", has=pg.locator(".qn b", has_text="น้ำแข็ง")).first; check("สต๊อกโชว์ 75 ถุง", "75 ถุง" in " ".join(st.locator(".sq").inner_text().split()), st.inner_text())

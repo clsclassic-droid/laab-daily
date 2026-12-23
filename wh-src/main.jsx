@@ -266,7 +266,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
     if (!inMain && !Object.keys(q).length) return null;
     const show = STOCK_COLS.filter(([k]) => (biz ? k === "main" || k === biz : true) && (q[k] || (k === "main" && inMain)));
     if (!show.some(([k]) => q[k])) return <span className="qstk"><span className="red">หมด</span></span>;
-    return (<span className="qstk">เหลือ: {show.map(([k, n], i) => <Fragment key={k}>{i > 0 && " · "}{n} {q[k] ? <><span className={q[k] < 0 ? "red b" : ""}>{qv(it, q[k])}</span> {viewOf(it).u}</> : <span className="red">หมด</span>}
+    return (<span className="qstk">เหลือ: {show.map(([k, n], i) => <Fragment key={k}>{i > 0 && " · "}{n} {q[k] ? <><span className={q[k] < 0 ? "red b" : ""}>{qv(it, q[k], packMode(it))}</span> {unitOf(it)}</> : <span className="red">หมด</span>}
       {data.gbClosed && k in data.gbClosed && !data.gbClosed[k] && <span className="red"> (ยังไม่ปิดยอด)</span>}</Fragment>)}</span>);
   };
   const today = {};   // item_id → รายการวันนี้
@@ -280,8 +280,17 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
     if (!hasPack(it)) return false;
     if (um[it.id] !== undefined) return um[it.id];
     const p = single(it.id);
-    return p ? Math.abs(A(p.qty) / A(it.pack_qty) - Math.round(A(p.qty) / A(it.pack_qty))) < 1e-9 : true;
+    return (!p || evenPack(it, p)) && it.show_pack !== false;   // ยังไม่เคยเลือก (null) = หน่วยซื้อ
   };
+  const evenPack = (it, p) => Math.abs(A(p.qty) / A(it.pack_qty) - Math.round(A(p.qty) / A(it.pack_qty))) < 1e-9;
+  /* แตะหน่วยข้างจำนวน (23 ธ.ค. 2569 บอสหนึ่ง ตามรูป 13:44): เปลี่ยนทั้งช่องกรอก ยอดเหลือ และประวัติของสินค้านั้น · จำใน show_pack */
+  const flipUnit = (it) => {
+    const k = !packMode(it);
+    setUm((m) => ({ ...m, [it.id]: k })); setView(it, k);
+    setDraft((x) => { const n = { ...x }; if (n[it.id]) { const { qty: _q, price: _p, amt: _a, am: _m, ...r } = n[it.id]; n[it.id] = r; } return n; });
+    setMd((x) => { const n = { ...x }; for (const p of today[it.id] || []) delete n[p.id]; return n; });
+  };
+  const unitBtn = (it, u) => (hasPack(it) ? <button type="button" className="qu sw" title={`แตะเพื่อสลับ ${it.buy_unit}/${it.unit}`} onClick={() => flipUnit(it)}>{u}</button> : <span className="qu">{it.unit}</span>);
   const fac = (it) => (packMode(it) ? A(it.pack_qty) : 1);
   const unitOf = (it) => (packMode(it) ? it.buy_unit : it.unit);
   const n4 = (x) => Math.round(x * 10000) / 10000;
@@ -307,7 +316,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
      แก้จำนวน × ราคา ตรงบรรทัดได้ (ยอดรวม = จำนวน × ราคา) · ลบจำนวนออก = ลบรายการนั้น (ถามก่อน) · คชจ.ของ/ใช้เงิน/อื่นๆ แตะ "แก้อื่นๆ" ไปฟอร์มแก้
      รายการในบิล แก้ตรงนี้ไม่ได้ (แก้ในบิล) */
   const [md, setMd] = useState({});   // purchase id → { qty, price } ที่กำลังพิมพ์
-  const lineFac = (it, p) => (hasPack(it) && Math.abs(A(p.qty) / A(it.pack_qty) - Math.round(A(p.qty) / A(it.pack_qty))) < 1e-9 ? A(it.pack_qty) : 1);
+  const lineFac = (it, p) => (packMode(it) && evenPack(it, p) ? A(it.pack_qty) : 1);
   const lineVal = (it, p) => { const f = lineFac(it, p), d = md[p.id] || {};
     return { f, qty: d.qty ?? String(n4(A(p.qty) / f)), price: d.price ?? (p.unit_price == null ? "" : String(f > 1 ? r2(A(p.unit_price) * f) : n4(A(p.unit_price)))) }; };
   const commitLine = async (it, p) => {
@@ -336,11 +345,11 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
             <div key={p.id} className="qline">
               <span className="qmeta">{LOC_NAME[p.for_loc]} · {paidTxt(p)}{p.bill_id ? " · ในบิล" : ""}
                 {editP && <button type="button" className="link" onClick={() => editP(p)}>แก้อื่นๆ</button>}</span>
-              {p.bill_id ? <span className="qm">{fmt(v.qty)} {u} × {fmt(A(v.price), 2)} = <b>{fmt(p.amount, 2)}</b></span> :
+              {p.bill_id ? <span className="qm">{fmt(v.qty)} {unitBtn(it, u)} × {fmt(A(v.price), 2)} = <b>{fmt(p.amount, 2)}</b></span> :
                 <span className="qm">
                   <input className="qx" inputMode="decimal" placeholder="—" aria-label={`จำนวน ${it.name} ${LOC_NAME[p.for_loc]}`} value={v.qty}
                     onChange={(e) => setMd((x) => ({ ...x, [p.id]: { ...x[p.id], qty: e.target.value.replace(/[^0-9.]/g, "") } }))} onBlur={() => commitLine(it, p)} />
-                  <span className="qu">{u}</span>×
+                  {unitBtn(it, u)}×
                   <input className="qx" inputMode="decimal" placeholder="ราคา" aria-label={`ราคา ${it.name} ${LOC_NAME[p.for_loc]}`} value={v.price}
                     onChange={(e) => setMd((x) => ({ ...x, [p.id]: { ...x[p.id], price: e.target.value.replace(/[^0-9.]/g, "") } }))} onBlur={() => commitLine(it, p)} />=
                   <span className="qt b">{tot == null ? "—" : fmt(md[p.id] ? tot : A(p.amount), 2)}</span>
@@ -503,7 +512,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
                 onChange={(e) => (editing ? saveDef(it, "def_paid_entity", e.target.value) : (setD(it.id, "ent", e.target.value), commit(it, { ent: e.target.value })))}>
                 {ENTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</span>
         </div></div>}
-        {showOpt && !editing && <ItemPeek it={it} data={data} q={stockQ[it.id]} />}
+        {showOpt && !editing && <ItemPeek it={it} data={data} q={stockQ[it.id]} pk={packMode(it)} />}
         {/* 16 ธ.ค. 2569: ช่องโหมดแก้ค่าปกติใส่ key — เดิม React ใช้ช่องกรอกซื้อ (จำนวน/ราคา/รวม) ตัวเดิมต่อ ค่าเก่าค้างในช่อง แตะออกแล้วบันทึกทับ */}
         {editing ? <div className="qm muted small">กำลังแก้ค่าปกติ · แตะชื่อเพื่อเปลี่ยนชื่อ · หน่วยเล็ก
             <input key={"eu-" + it.id} className="qpk" aria-label="หน่วยเล็ก" defaultValue={it.unit} onBlur={(e) => { const x = e.target.value.trim(); if (x && x !== it.unit) saveDef(it, "unit", x); }} />
@@ -515,10 +524,7 @@ function QuickBuy({ data, reload, setMsg, openForm, editP }) {
           <div className="qm">
             <input className="qx" inputMode="decimal" placeholder="—" value={v.qty}
               onChange={(e) => setD(it.id, "qty", e.target.value.replace(/[^0-9.]/g, ""))} onBlur={() => draft[it.id] && commit(it)} />
-            {hasPack(it)
-              ? <button type="button" className="qu sw" title={`แตะเพื่อสลับ ${it.buy_unit}/${it.unit}`}
-                  onClick={() => { setUm((m) => ({ ...m, [it.id]: !packMode(it) })); setDraft((x) => { const n = { ...x }; if (n[it.id]) { const { qty: _q, price: _p, amt: _a, am: _m, ...r } = n[it.id]; n[it.id] = r; } return n; }); }}>{unitOf(it)}</button>
-              : <span className="qu">{it.unit}</span>}×
+            {unitBtn(it, unitOf(it))}×
             <input className={"qx" + (off ? " off" : "")} inputMode="decimal" placeholder={l ? fmt(lp, 2) : "ราคา"}
               value={v.am ? (price != null ? String(Math.round(price * 100) / 100) : "") : v.price}
               onChange={(e) => setDraft((x) => ({ ...x, [it.id]: { ...x[it.id], price: e.target.value.replace(/[^0-9.]/g, ""), am: false } }))} onBlur={() => draft[it.id] && commit(it)} />=
@@ -1705,7 +1711,7 @@ const HIST_KIND = { draw: "ย้าย", return: "คืน", transfer: "ส่
    แค่การแสดงผล ข้อมูลเก็บเป็นหน่วยเล็กเสมอ · จำต่อสินค้าในฐานข้อมูล (ทุกเครื่องเห็นตรงกัน) · f = ตัวหาร/ตัวคูณ, u = ชื่อหน่วย */
 const canPack = (it) => !!(it && it.buy_unit && A(it.pack_qty) > 1);
 const viewOf = (it, pk = it?.show_pack) => (canPack(it) && pk ? { f: A(it.pack_qty), u: it.buy_unit, pk: true } : { f: 1, u: it?.unit || "", pk: false });
-const qv = (it, q) => fmt(A(q) / viewOf(it).f);
+const qv = (it, q, pk) => fmt(A(q) / viewOf(it, pk).f);
 async function setView(it, pk) {   // เปลี่ยนหน้าจอทันที แล้วค่อยบันทึก · บันทึกไม่ได้ = กลับค่าเดิม
   const old = it.show_pack; it.show_pack = pk;
   try { chk(await supabase.from("inv_items").update({ show_pack: pk }).eq("id", it.id)); }
@@ -1720,9 +1726,9 @@ const locName = (k) => (k ? LOC_NAME[k] || (k === "s1" ? "ส.1" : k) : "");
 /* ของเหลือ + ประวัติล่าสุด ใต้ชื่อสินค้าหน้ารายจ่าย (22 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 19:33)
    ซื้อ/ย้าย/ของเสีย/ปรับยอด 5 รายการล่าสุด ถึงวันที่เลือก · "ดูประวัติทั้งหมด" = ตารางรายเดือน ItemHistory */
 const PEEK_N = 5, USED_LOC = ["ls", "ns", "factory"];   // ซื้อให้ร้านพวกนี้ตรง = นับว่าใช้หมดวันนั้น (ไม่มียอดเหลือ เว้นแต่นับของเหลือที่ร้าน)
-function ItemPeek({ it, data, q }) {
-  const [h, setH] = useState(null), [err, setErr] = useState(""), [all, setAll] = useState(false), [, tick] = useState(0);
-  const vw = viewOf(it), pick = (k) => { setView(it, k).then(() => tick((n) => n + 1)); tick((n) => n + 1); };
+function ItemPeek({ it, data, q, pk }) {
+  const [h, setH] = useState(null), [err, setErr] = useState(""), [all, setAll] = useState(false);
+  const vw = viewOf(it, pk);
   const noStock = serviceCat(data, it.category) || homeOnlyCat(data, it.category);
   useEffect(() => {
     let live = true; setErr("");
@@ -1745,17 +1751,17 @@ function ItemPeek({ it, data, q }) {
     <div className="qpeek">
       {!noStock && <div className="qpk-s"><span className="muted">เหลือในสต๊อก</span> {places.length ? places.map(([k, n], i) => <Fragment key={k}>{i > 0 && " · "}<b className={s[k] > 0 ? "" : "red"}>{n} {s[k] ? `${fmt(s[k] / vw.f)} ${vw.u}` : "หมด"}</b>
         {data.gbClosed && k in data.gbClosed && !data.gbClosed[k] && <span className="red small"> (ยังไม่ปิดยอด)</span>}</Fragment>) : <b>ไม่มีสต๊อก</b>}
-        {used && <span className="small muted"> · ที่ซื้อให้ร้านตรง นับว่าใช้หมดแล้ว</span>}<UnitPick it={it} pk={vw.pk} onPick={pick} /></div>}
+        {used && <span className="small muted"> · ที่ซื้อให้ร้านตรง นับว่าใช้หมดแล้ว</span>}</div>}
       {err ? <p className="red small">โหลดประวัติไม่ได้: {err}</p> : !h ? <p className="muted small">กำลังโหลดประวัติ…</p> : !h.length ? <p className="muted small">ยังไม่มีประวัติซื้อ/ย้าย</p> : !all && (
         <table className="qpk-t"><tbody>{h.map((e) => { const [k, t] = line(e), minus = e.x.kind === "waste" || (e.x.kind === "adjust" && e.x.from_loc && !e.x.to_loc); return (
           <tr key={e.id}><td className="nw muted">{dTH(e.d)}</td><td className={"nw b" + (k === "ซื้อ" ? "" : k === "ของเสีย" ? " red" : " mv")}>{k}</td><td>{t}{e.x.note ? <div className="small muted">{e.x.note}</div> : null}</td>
             <td className="r nw"><b>{minus ? "−" : ""}{fmt(A(e.x.qty) / vw.f)}</b> {vw.u}</td><td className="r nw muted">{e.buy && e.x.unit_price != null ? "× " + fmt(A(e.x.unit_price) * vw.f, 2) : ""}</td><td className="r nw">{e.buy ? fmt(e.x.amount, 2) : ""}</td></tr>); })}</tbody></table>)}
       {h && h.length > 0 && <button type="button" className="link small" onClick={() => setAll(!all)}>{all ? "ปิดประวัติทั้งหมด" : "ดูประวัติทั้งหมด"}</button>}
-      {all && <ItemHistory item={it} date={data.date} />}
+      {all && <ItemHistory item={it} date={data.date} pk={pk} />}
     </div>);
 }
-function ItemHistory({ item, date }) {
-  const vw = viewOf(item);
+function ItemHistory({ item, date, pk }) {
+  const vw = viewOf(item, pk);
   const [mon, setMon] = useState(monthStart(date)), [h, setH] = useState(null), [err, setErr] = useState("");
   const shift = (n) => { const [y, m] = mon.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); setMon(d.toISOString().slice(0, 10)); };
   useEffect(() => {
@@ -2109,7 +2115,7 @@ function StockTab({ data, reload, setMsg }) {
             : <>ต้นทุนของ{LOC_NAME[op.to]} ประมาณ {fmt(cost, 2)} บาท (ราคาเฉลี่ย {fmt(A(s.avg_cost) * w.f, 2)}/{w.u} ไม่รวม VAT){oq > A(s.qty) && op.editId ? <b className="red"> · เกินที่มี ({fmt(A(s.qty) / w.f)})</b> : null}</>}</p>}
           {err && <p className="red" style={{ flexBasis: "100%", margin: 0 }}>{err}</p>}
           {!op.editId && <MinSet it={it} reload={reload} setMsg={setMsg} />}
-          {hist === it.id && <ItemHistory item={it} date={data.date} />}
+          {hist === it.id && <ItemHistory item={it} date={data.date} pk={w.pk} />}
         </div>}
       </div>);
   };
