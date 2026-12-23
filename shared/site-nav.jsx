@@ -37,6 +37,18 @@ export function initialParam(name, allowed, fallback) {
   try { const v = new URLSearchParams(window.location.search).get(name); return allowed.includes(v) ? v : fallback; } catch { return fallback; }
 }
 
+// โลโก้ลูกชิ้นตราดาวเทียม หน้าชื่อแท็บโรงลูกชิ้น (23 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": ย้ายจากหัวหน้าโรงลูกชิ้น) · รูป lucide "satellite"
+const FtLogo = () => (
+  <span aria-hidden="true" data-logo="ft" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "0 0 auto", width: 22, height: 22,
+    marginRight: 5, borderRadius: 6, background: "#A8383B", color: "#fff" }}>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m13.5 6.5-3.148-3.148a1.205 1.205 0 0 0-1.704 0L6.352 5.648a1.205 1.205 0 0 0 0 1.704L9.5 10.5" /><path d="M16.5 7.5 19 5" />
+      <path d="m17.5 10.5 3.148 3.148a1.205 1.205 0 0 1 0 1.704l-2.296 2.296a1.205 1.205 0 0 1-1.704 0L13.5 14.5" /><path d="M9 21a6 6 0 0 0-6-6" />
+      <path d="M9.352 10.648a1.205 1.205 0 0 0 0 1.704l2.296 2.296a1.205 1.205 0 0 0 1.704 0l4.296-4.296a1.205 1.205 0 0 0 0-1.704l-2.296-2.296a1.205 1.205 0 0 0-1.704 0z" />
+    </svg>
+  </span>
+);
+
 // ช่องว่างซ้าย/ขวาของแถบ มีเส้นล่าง (เส้นใต้แท็บต่อกันตลอดแถว)
 const Filler = ({ grow, children }) => (
   <span style={{ flex: grow ? "1 0 auto" : children ? "0 0 auto" : "0 0 10px", alignSelf: "stretch", display: "flex", alignItems: "center",
@@ -81,12 +93,13 @@ export default function SiteNav({ current, date, pageBg = "#FBFAF6", right = nul
         return (
           <a key={k} href={siteLink(path, date)} aria-current={on ? "page" : undefined}
             style={{ position: "relative", flex: "0 0 auto", display: "inline-flex", alignItems: "center", boxSizing: "border-box",
-              minHeight: on ? 48 : 44, padding: right ? `0 14px 0 ${SLANT + 10}px` : `0 20px 0 ${SLANT + 12}px`, marginLeft: i ? -(SLANT - 4) : 0, zIndex: on ? 3 : 1,
+              minHeight: on ? 48 : 44, padding: right ? `0 11px 0 ${SLANT + (k === "ft" ? 4 : 10)}px` : `0 20px 0 ${SLANT + 12}px`, marginLeft: i ? -(SLANT - 4) : 0, zIndex: on ? 3 : 1,
               fontSize: 16, lineHeight: 1.2, whiteSpace: "nowrap", textDecoration: "none", color: on ? INK : SOFT, fontWeight: on ? 700 : 500 }}>
             {/* ชั้นนอก = สีเส้นขอบ · ชั้นใน = สีแท็บ หดเข้า 1px · แท็บที่เปิดไม่มีเส้นล่าง → กลืนเป็นผืนเดียวกับหน้า */}
             <span aria-hidden="true" style={{ position: "absolute", inset: 0, background: LINE, clipPath: SHAPE, zIndex: -1 }} />
             <span aria-hidden="true" style={{ position: "absolute", top: 1, right: 1, left: 1, bottom: on ? 0 : 1,
               background: on ? pageBg : TAB_BG, clipPath: SHAPE, zIndex: -1 }} />
+            {k === "ft" && <FtLogo />}
             {name}
           </a>
         );

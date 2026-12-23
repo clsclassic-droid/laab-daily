@@ -726,3 +726,8 @@ button.mx-paym.on{background:#1d4ed8!important;border-color:#1d4ed8!important;co
 /* 22 ธ.ค. 2569: กันช่องวันที่ล้นบน iPad/iPhone (กฎเดียวกับ shared/tokens.js) — test_date_css.py ตรวจ */
 input[type="date"],input[type="month"],input[type="time"],input[type="datetime-local"]{-webkit-appearance:none;appearance:none;box-sizing:border-box;min-width:0;max-width:100%}
 input[type="date"]::-webkit-date-and-time-value,input[type="month"]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
+
+/* 23 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": วันที่ขึ้นหน้าแถวแท็บกิจการ · การ์ดยอด 3 ใบเต็มแถว */
+.workspace>.metrics.metrics-three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.calendar-nav{display:inline-flex;align-items:center;gap:7px;min-height:44px;margin:0 0 2px;padding:2px 6px 2px 4px;border:0;background:none;color:#172534;text-align:left;white-space:nowrap}
+.calendar-nav small{display:block;font-size:12px;line-height:1.25;color:#58697a}.calendar-nav strong{display:block;font-size:16px;line-height:1.25}.calendar-nav>svg{flex-shrink:0}
