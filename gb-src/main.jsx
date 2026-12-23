@@ -1299,12 +1299,13 @@ function App() {
       {/* 21 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": วันที่ขึ้นแถวแท็บกิจการ (แบบคลังกลาง) · เอาหัว "ลูกชิ้นปิ้ง" ออก */}
       <SiteNav current={ent.toLowerCase()} page={tab} date={date}
         right={<NavDate date={date} onShift={(n) => setDate(addDays(date, n))} onPick={setDate} />} />
-      {tab !== "move" && <div className="bar">
-        <div className="seg">{Object.entries(SHOPS).map(([k, s]) => <button key={k} className={ent === k ? "on" : ""} onClick={() => setEnt(k)}>{s.name}</button>)}</div>
-      </div>}
       {pending.length > 0 && <div className="warn" style={{ margin: "8px 12px" }}>⚠ ยังไม่ปิดยอด: {pending.map((x, i) => <React.Fragment key={x.ent + x.date}>{i > 0 && " · "}
         <button className="link b" onClick={() => { setEnt(x.ent); setDate(x.date); setTab("sell"); }}>{SHOPS[x.ent].name} {thShort(x.date)}</button></React.Fragment>)}</div>}
-      <nav className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</nav>
+      {/* 23 ธ.ค. 2569 บอสหนึ่ง "แก้เลย": ปุ่ม ซัน | เกด ย่อลง มาอยู่ขวาสุดของแถวเมนู (มือถือแถวไม่พอ → อยู่แถวบนเหมือนเดิม) */}
+      <div className="tabrow">
+        <nav className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</nav>
+        {tab !== "move" && <div className="seg shop">{Object.entries(SHOPS).map(([k, s]) => <button key={k} className={ent === k ? "on" : ""} onClick={() => setEnt(k)}>{s.name}</button>)}</div>}
+      </div>
       {msg && <div className="toast">{msg}</div>}
       {err && <p className="red pad">โหลดข้อมูลไม่ได้: {err}</p>}
       {!day ? <p className="muted pad">กำลังโหลด…</p> : (

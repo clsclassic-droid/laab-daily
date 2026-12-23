@@ -20,6 +20,10 @@
   .tabs{display:flex;gap:4px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;border-bottom:2px solid var(--line);margin-bottom:12px}
   .tabs button{background:none;color:var(--muted);border-radius:0;padding:12px 14px;border-bottom:3px solid transparent;margin-bottom:-2px;white-space:nowrap}
   .tabs button.on{color:var(--ink);border-bottom-color:var(--ink)}
+  .tabrow{display:flex;align-items:center;gap:8px;border-bottom:2px solid var(--line);margin-bottom:12px}
+  .tabrow .tabs{flex:1 1 auto;min-width:0;border-bottom:0;margin-bottom:-2px;padding-bottom:0}.tabrow .tabs button{margin-bottom:0}
+  .seg.shop{flex:0 0 auto}.seg.shop button{padding:5px 15px;font-size:15px;min-height:36px}
+  @media(max-width:560px){.tabrow{flex-wrap:wrap}.tabrow .tabs{flex-basis:100%}.seg.shop{order:-1;margin-top:8px}.seg.shop button{min-height:40px}}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-card);padding:14px;margin-bottom:12px}
   .login{max-width:340px;margin:60px auto} .login input{width:100%;box-sizing:border-box}
   label{display:block;font-size:14px;margin:8px 0}
