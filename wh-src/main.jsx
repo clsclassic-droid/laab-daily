@@ -1805,7 +1805,7 @@ function ItemHistory({ item, date, pk }) {
       </div>
       {err ? <p className="red">โหลดประวัติไม่ได้: {err}</p> : !h ? <p className="muted small">กำลังโหลด…</p> : (
         <div className="scroll"><table className="grid">
-          <thead><tr><th>วันที่</th><th>รายการ</th><th>จำนวน</th><th>คงเหลือคลังกลาง</th></tr></thead>
+          <thead><tr><th>วันที่</th><th style={{ textAlign: "left" }}>รายการ</th><th>จำนวน</th><th>คงเหลือคลังกลาง</th></tr></thead>
           <tbody>
             {!h.rows.length ? <tr><td colSpan={4} className="muted">เดือนนี้ไม่มีรายการ</td></tr> : [...h.rows].reverse().map((e) => (
               <tr key={e.id}>
