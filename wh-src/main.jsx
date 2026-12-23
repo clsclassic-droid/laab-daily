@@ -1705,7 +1705,7 @@ const MOVE_FROM = [["main", "คลังกลาง"], ["ls", "ร้านล
 const moveToFor = (from) => (from === "main" ? MOVE_TO : MOVE_TO.filter(([k]) => k !== from && LOC_ENT[k]));
 /* ── ประวัติสินค้า (8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 15:47) — ปุ่ม "ดูประวัติ" ในหน้าสต๊อก
    ทุกรายการของสินค้านี้ในเดือนที่เลือก เรียงวันที่: ซื้อ (ทุกที่ รวมซื้อให้ร้านตรง) · ย้าย · ของเสีย · ปรับยอด/นับ · ผลิต
-   ยอดยกมาต้นเดือน + คงเหลือคลังกลางหลังแต่ละรายการ (คิดแบบเดียวกับ inv_main_stock) · ดึงทีละ 1,000 แถว + นับเทียบ (fetchAll) */
+   รายการล่าสุดอยู่บนสุด ยกมาต้นเดือนอยู่ล่างสุด (23 ธ.ค. 2569) · ยอดยกมาต้นเดือน + คงเหลือคลังกลางหลังแต่ละรายการ (คิดแบบเดียวกับ inv_main_stock) · ดึงทีละ 1,000 แถว + นับเทียบ (fetchAll) */
 const HIST_KIND = { draw: "ย้าย", return: "คืน", transfer: "ส่งต่อ", adjust: "ปรับยอด/นับ", produce: "ผลิต", waste: "ของเสีย", use: "ใช้ทำของ" };
 /* เลือกหน่วยที่แสดง (23 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 12:56 · inv_items.show_pack sql/65): หน่วยซื้อ (ถุง/ลัง) หรือหน่วยเล็ก (กก./ขวด)
    แค่การแสดงผล ข้อมูลเก็บเป็นหน่วยเล็กเสมอ · จำต่อสินค้าในฐานข้อมูล (ทุกเครื่องเห็นตรงกัน) · f = ตัวหาร/ตัวคูณ, u = ชื่อหน่วย */
@@ -1807,14 +1807,14 @@ function ItemHistory({ item, date, pk }) {
         <div className="scroll"><table className="grid">
           <thead><tr><th>วันที่</th><th>รายการ</th><th>จำนวน</th><th>คงเหลือคลังกลาง</th></tr></thead>
           <tbody>
-            <tr><td></td><td className="muted">ยกมาต้นเดือน</td><td></td><td className="r"><b>{fmt(h.open / vw.f)}</b></td></tr>
-            {!h.rows.length ? <tr><td colSpan={4} className="muted">เดือนนี้ไม่มีรายการ</td></tr> : h.rows.map((e) => (
+            {!h.rows.length ? <tr><td colSpan={4} className="muted">เดือนนี้ไม่มีรายการ</td></tr> : [...h.rows].reverse().map((e) => (
               <tr key={e.id}>
                 <td className="nw">{dd(e.d)}</td>
                 <td>{what(e)}</td>
                 <td className="r nw">{e.main ? sign(e) : ""}{fmt(e.qty / vw.f)} {vw.u}</td>
                 <td className="r">{e.main ? <b className={e.bal < 0 ? "red" : ""}>{fmt(e.bal / vw.f)}</b> : <span className="muted">{fmt(e.bal / vw.f)}</span>}</td>
               </tr>))}
+            <tr><td></td><td className="muted">ยกมาต้นเดือน</td><td></td><td className="r"><b>{fmt(h.open / vw.f)}</b></td></tr>
           </tbody>
         </table></div>)}
       <p className="small muted" style={{ margin: "4px 0" }}>ตัวเลขจาง = รายการที่ไม่ผ่านคลังกลาง (เช่น ซื้อให้ร้านตรง ย้ายระหว่างร้าน) ยอดคลังกลางไม่เปลี่ยน</p>

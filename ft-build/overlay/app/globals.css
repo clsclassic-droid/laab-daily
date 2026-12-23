@@ -662,7 +662,9 @@ header{padding-top:8px;padding-bottom:8px}
 .mx-pm:disabled{opacity:.4}
 /* 20 ธ.ค. 69: ปุ่ม สด/โอน ข้างช่องจ่าย (โอน = บัญชีโรงงาน) */
 .mx-paym{min-width:2.8em;min-height:2.2em;padding:0 .5em;border:1px solid #c9c2d8;border-radius:8px;background:#fff;font:inherit;font-weight:700;line-height:1;cursor:pointer;flex:none;color:#555}
-.mx-paym.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+/* 23 ธ.ค. 69: !important กันสไตล์ .mx-sub-out button ทับสีพื้น (เดิม โอน = ตัวขาวบนพื้นครีม มองไม่เห็น) */
+button.mx-paym{background:#fff!important;color:#444!important}
+button.mx-paym.on{background:#1d4ed8!important;border-color:#1d4ed8!important;color:#fff!important}
 .mx-paym:disabled{opacity:.4}
 .pay-method{margin-top:.4em}
 /* 5 ธ.ค. 69: ข้อความบันทึกไม่ผ่านของแถวกรอก ติดขอบซ้ายของจอ (ตารางเลื่อนขวาแล้วข้อความเคยหลุดออกนอกจอ เห็นแต่กล่องว่าง) */

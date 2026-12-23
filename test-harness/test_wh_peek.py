@@ -27,6 +27,8 @@ with sync_playwright() as p:
     check("ย้าย คลังกลาง → ร้านลาบ", "ย้าย" in r[1] and "คลังกลาง → ร้านลาบ" in r[1] and "20.9" in r[1], r[1]); check("ของเสียติดลบ + หมายเหตุ", "ของเสีย" in r[2] and "−1" in r[2] and "เน่า" in r[2], r[2])
     pg.locator(".qi.open").first.screenshot(path="/tmp/th/peek.png")
     k.get_by_text("ดูประวัติทั้งหมด").click(); pg.wait_for_timeout(500); t = k.inner_text(); check("ดูทั้งหมด = ตารางรายเดือน", "ยกมาต้นเดือน" in t and k.locator("table.grid tbody tr").count() >= 6, t[:200])
+    g = k.locator("table.grid tbody tr").all_inner_texts(); check("ตารางรายเดือน: ใหม่สุดบนสุด ยกมาล่างสุด", "ยกมาต้นเดือน" in g[-1] and [int(x.split()[0]) for x in g[:-1]] == sorted([int(x.split()[0]) for x in g[:-1]], reverse=True), g)
+    ba = [float(x.split()[-1].replace('−','-')) for x in g]; check("ยอดคงเหลือยังคิดถูก (ยกมา 20.9 → 19.9 → −1)", ba[-1] == 20.9 and "−1" in g[1].split()[-1] or "-1" in g[1].split()[-1], g)
     k.get_by_text("ปิดประวัติทั้งหมด").click(); check("ปิดแล้วกลับเป็น 5 รายการ", k.locator(".qpk-t tr").count() == 5)
     k = opn("ดีวัว"); t = k.inner_text(); check("ของซื้อให้ร้านตรง = ไม่มีสต๊อก", "ไม่มีสต๊อก" in t and "ใช้หมดแล้ว" in t, t); check("เอาจากร้านอื่น = ย้าย", "ก๋วยเตี๋ยว → ร้านลาบ" in t, t)
     k.get_by_text("ดูประวัติทั้งหมด").click(); pg.wait_for_timeout(500); check("ตารางรายเดือน: เอาจากร้านอื่น = ย้าย", "ตั้งหนี้ระหว่างร้าน" in k.inner_text(), k.inner_text())
