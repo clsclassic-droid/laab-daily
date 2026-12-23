@@ -60,7 +60,7 @@ class Q {
     if (this.op === "delete") { for (const r of hit) rows.splice(rows.indexOf(r), 1); g.__log.push({ op: "delete", table: this.t, ids: hit.map((r) => r.id) }); return { data: null, error: null }; }
     const sorted = hit.slice(); for (const c of this.ord.slice().reverse()) sorted.sort((a, b) => cmp(a[c] ?? "", b[c] ?? ""));
     if (this.head) return { data: null, count: sorted.length, error: null };
-    const out = this.r ? sorted.slice(this.r[0], this.r[1] + 1) : sorted;
+    const out = (this.r ? sorted.slice(this.r[0], this.r[1] + 1) : sorted).slice(0, 1000);   // เหมือนของจริง: ตัดเหลือ 1,000 แถวโดยไม่เตือน (24 ธ.ค. 2569)
     if (this.sg) return out.length ? { data: out[0], error: null } : { data: null, error: this.ms ? null : { message: "ไม่พบแถว" } };
     return { data: out, count: this.count ? sorted.length : undefined, error: null };
   }

@@ -709,8 +709,9 @@ async function fetchOpenAdvances() {
 
 /* ยอดค้างเบิกจริงต่อคน (12 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") = เบิกทั้งหมด − หักรายวัน (มา·หักเบิก) − หักตอนปิดเดือนที่ปิดแล้ว
    คิดแบบเดียวกับตารางค่าแรงหน้าคลังกลาง · ดึงทีละ 1,000 แถว + นับเทียบจำนวนจริง */
-async function fetchAllCounted(table, cols, filter) {
-  const { count, error } = await filter(supabase.from(table).select("id", { count: "exact", head: true }));
+async function fetchAllCounted(table, cols, filter, tries = 2) {
+  // นับด้วยคอลัมน์ชุดเดียวกัน เพื่อให้กรองข้ามตาราง (!inner) ได้ · จำนวนไม่ตรง (มีคนบันทึกระหว่างโหลด) → โหลดใหม่ 1 ครั้ง (24 ธ.ค. 2569)
+  const { count, error } = await filter(supabase.from(table).select(cols, { count: "exact", head: true }));
   if (error) throw error;
   if (typeof count !== "number") throw new Error(`นับแถว ${table} ไม่ได้`);
   const out = [];
@@ -719,7 +720,10 @@ async function fetchAllCounted(table, cols, filter) {
     if (e2) throw e2;
     out.push(...(data || []));
   }
-  if (out.length !== count) throw new Error(`โหลด ${table} ไม่ครบ (${out.length}/${count})`);
+  if (out.length !== count) {
+    if (tries > 1) return fetchAllCounted(table, cols, filter, tries - 1);
+    throw new Error(`โหลด ${table} ไม่ครบ (${out.length}/${count})`);
+  }
   return out;
 }
 async function fetchAdvState() {
@@ -899,15 +903,12 @@ const isVatAdj = (code) => typeof code === "string" && code.startsWith("4990");
 async function fetchMonthlySummary(period) {
   const start = period + "-01";
   const end = monthEnd(period);
-  const { data, error } = await supabase.from("journal_lines")
-    .select("debit,credit,account_code,accounts(cost_group,account_type),journal_entries!inner(entry_date,entity)")
-    .eq("journal_entries.entity", ENTITY)
-    .gte("journal_entries.entry_date", start)
-    .lte("journal_entries.entry_date", end);
-  if (error) throw error;
+  // 24 ธ.ค. 2569: เดือนละเกิน 1,000 แถวแล้ว (ธ.ค. ลาบ 1,291 · ก๋วยเตี๋ยว 1,504) → ดึงทีละ 1,000 + นับเทียบ
+  const data = await fetchAllCounted("journal_lines", "id,debit,credit,account_code,accounts(cost_group,account_type),journal_entries!inner(entry_date,entity)",
+    (q) => q.eq("journal_entries.entity", ENTITY).gte("journal_entries.entry_date", start).lte("journal_entries.entry_date", end));
   let revenue = 0;
   const groups = {};
-  (data || []).forEach((r) => {
+  data.forEach((r) => {
     const acc = r.accounts;
     if (!acc) return;
     if (acc.account_type === "revenue") {
@@ -931,40 +932,35 @@ const CHANNELS = [
 ];
 
 async function fetchDashboardDaily(fromDate, toDate) {
-  const [salesRes, purchRes, laborRes] = await Promise.all([
-    supabase.from("daily_sales").select("sale_date,channel,amount,commission_amount")
-      .eq("entity", ENTITY).gte("sale_date", fromDate).lte("sale_date", toDate),
+  const [salesRows, purchRows, laborRows] = await Promise.all([   // ทีละ 1,000 แถว + นับเทียบ (24 ธ.ค. 2569)
+    fetchAllCounted("daily_sales", "id,sale_date,channel,amount,commission_amount",
+      (q) => q.eq("entity", ENTITY).gte("sale_date", fromDate).lte("sale_date", toDate)),
     // ดึงหมวด (cost_group) ของแต่ละรายการซื้อผ่าน items → accounts เพื่อแบ่งกราฟรายจ่ายรายวันเป็นหมวดๆ
-    supabase.from("daily_purchases").select("purchase_date,amount,items(account_code,accounts(cost_group))")
-      .eq("entity", ENTITY).gte("purchase_date", fromDate).lte("purchase_date", toDate),
-    supabase.from("staff_attendance").select("work_date,amount")
-      .eq("entity", ENTITY).gte("work_date", fromDate).lte("work_date", toDate),
+    fetchAllCounted("daily_purchases", "id,purchase_date,amount,items(account_code,accounts(cost_group))",
+      (q) => q.eq("entity", ENTITY).gte("purchase_date", fromDate).lte("purchase_date", toDate)),
+    fetchAllCounted("staff_attendance", "id,work_date,amount",
+      (q) => q.eq("entity", ENTITY).gte("work_date", fromDate).lte("work_date", toDate)),
   ]);
-  if (salesRes.error) throw salesRes.error;
-  if (purchRes.error) throw purchRes.error;
-  if (laborRes.error) throw laborRes.error;
 
   const salesByDate = {};
   const commByDate = {}; // ค่าคอม Grab ที่บันทึกไว้ตอนปิดยอดแต่ละวัน (ใช้คิดกำไรรายวัน)
-  (salesRes.data || []).forEach((r) => {
+  salesRows.forEach((r) => {
     const d = salesByDate[r.sale_date] || (salesByDate[r.sale_date] = {});
     d[r.channel] = (d[r.channel] || 0) + A(r.amount);
     if (A(r.commission_amount)) commByDate[r.sale_date] = (commByDate[r.sale_date] || 0) + A(r.commission_amount);
   });
   const purchByDate = {};
   const purchGroupByDate = {};
-  (purchRes.data || []).forEach((r) => {
+  purchRows.forEach((r) => {
     purchByDate[r.purchase_date] = (purchByDate[r.purchase_date] || 0) + A(r.amount);
     const cg = (r.items && r.items.accounts && r.items.accounts.cost_group) || "waste_misc";
     const g = purchGroupByDate[r.purchase_date] || (purchGroupByDate[r.purchase_date] = {});
     g[cg] = (g[cg] || 0) + A(r.amount);
   });
   // รายจ่ายจากหน้าซื้อของ/คลังกลาง (ใบบัญชี wh_*) — บัญชีค่าใช้จ่ายเท่านั้น ดึงทีละ 1,000 แถว
-  const whRows = await fetchAllRows(() => supabase.from("journal_lines")
-    .select("id,debit,credit,accounts!inner(cost_group,account_type),journal_entries!inner(entry_date,entity,source_type)")
-    .eq("journal_entries.entity", ENTITY).in("journal_entries.source_type", ["wh_purchase", "wh_draw", "shop_count"])   // + ปรับต้นทุนตามของเหลือที่นับ (15 ธ.ค. 2569)
-    .eq("accounts.account_type", "expense")
-    .gte("journal_entries.entry_date", fromDate).lte("journal_entries.entry_date", toDate).order("id"));
+  const whRows = await fetchAllCounted("journal_lines", "id,debit,credit,accounts!inner(cost_group,account_type),journal_entries!inner(entry_date,entity,source_type)",
+    (q) => q.eq("journal_entries.entity", ENTITY).in("journal_entries.source_type", ["wh_purchase", "wh_draw", "shop_count"])   // + ปรับต้นทุนตามของเหลือที่นับ (15 ธ.ค. 2569)
+      .eq("accounts.account_type", "expense").gte("journal_entries.entry_date", fromDate).lte("journal_entries.entry_date", toDate));
   whRows.forEach((r) => {
     const d = r.journal_entries.entry_date, v = A(r.debit) - A(r.credit);
     purchByDate[d] = (purchByDate[d] || 0) + v;
@@ -973,7 +969,7 @@ async function fetchDashboardDaily(fromDate, toDate) {
     g[cg] = (g[cg] || 0) + v;
   });
   const laborByDate = {};
-  (laborRes.data || []).forEach((r) => {
+  laborRows.forEach((r) => {
     laborByDate[r.work_date] = (laborByDate[r.work_date] || 0) + A(r.amount);
   });
   return { salesByDate, commByDate, purchByDate, purchGroupByDate, laborByDate };
@@ -982,14 +978,9 @@ async function fetchDashboardDaily(fromDate, toDate) {
 async function fetchAccountTotal(period, code) {
   const start = period + "-01";
   const end = monthEnd(period);
-  const { data, error } = await supabase.from("journal_lines")
-    .select("debit,credit,journal_entries!inner(entry_date,entity)")
-    .eq("account_code", code)
-    .eq("journal_entries.entity", ENTITY)
-    .gte("journal_entries.entry_date", start)
-    .lte("journal_entries.entry_date", end);
-  if (error) throw error;
-  return (data || []).reduce((s, r) => s + (A(r.debit) - A(r.credit)), 0);
+  const data = await fetchAllCounted("journal_lines", "id,debit,credit,journal_entries!inner(entry_date,entity)",
+    (q) => q.eq("account_code", code).eq("journal_entries.entity", ENTITY).gte("journal_entries.entry_date", start).lte("journal_entries.entry_date", end));
+  return data.reduce((s, r) => s + (A(r.debit) - A(r.credit)), 0);
 }
 
 async function fetchDashboardMonthly(periods) {
@@ -1039,35 +1030,30 @@ async function fetchProfitHistory() {
 async function fetchVatSummary(period, vatVendorSet) {
   const start = period + "-01";
   const end = monthEnd(period);
-  const [journalRes, salesRes, purchRes, mexpRes, whVatRes] = await Promise.all([
-    supabase.from("journal_lines")
-      .select("debit,credit,account_code,accounts(account_type),journal_entries!inner(entry_date,entity)")
-      .eq("journal_entries.entity", ENTITY)
-      .gte("journal_entries.entry_date", start)
-      .lte("journal_entries.entry_date", end),
-    supabase.from("daily_sales").select("amount").eq("entity", ENTITY).gte("sale_date", start).lte("sale_date", end),
-    supabase.from("daily_purchases").select("amount,vendor_name").eq("entity", ENTITY).gte("purchase_date", start).lte("purchase_date", end),
+  const [journalRows, salesRows, purchRows, mexpRes, whVatRes] = await Promise.all([
+    // ทีละ 1,000 แถว + นับเทียบ (24 ธ.ค. 2569)
+    fetchAllCounted("journal_lines", "id,debit,credit,account_code,accounts(account_type),journal_entries!inner(entry_date,entity)",
+      (q) => q.eq("journal_entries.entity", ENTITY).gte("journal_entries.entry_date", start).lte("journal_entries.entry_date", end)),
+    fetchAllCounted("daily_sales", "id,amount", (q) => q.eq("entity", ENTITY).gte("sale_date", start).lte("sale_date", end)),
+    fetchAllCounted("daily_purchases", "id,amount,vendor_name", (q) => q.eq("entity", ENTITY).gte("purchase_date", start).lte("purchase_date", end)),
     supabase.from("monthly_expenses").select("amount,has_tax_invoice").eq("entity", ENTITY).eq("period", period),
     // VAT ซื้อจากหน้าซื้อของ/คลังกลาง (ซื้อให้ร้านนี้ + ส่วนแบ่งตามที่เบิก + ใบกำกับในนามร้านนี้)
     // 6 ธ.ค. 2569: ทั้งร้านลาบ/ก๋วยเตี๋ยวลงส่วนนี้แยกในบัญชี VAT ซื้อ (1150) แล้ว ต้นทุนไม่รวม VAT
     supabase.rpc("wh_vat_in", { p_ent: ENTITY, p_from: start, p_to: end }),
   ]);
   if (whVatRes.error) throw whVatRes.error;
-  if (journalRes.error) throw journalRes.error;
-  if (salesRes.error) throw salesRes.error;
-  if (purchRes.error) throw purchRes.error;
   if (mexpRes.error) throw mexpRes.error;
   // ยอดขายจริง = ยอดตามบัญชี (journal_lines บัญชีรายได้) เหมือนกับตาราง "แนวโน้มรายเดือน" — ไม่ใช้ตาราง daily_sales
   // เป็นตัวหลัก เพราะเดือนที่นำเข้าข้อมูลเก่าจาก Excel จะไม่มีแถวในตาราง daily_sales เลย ทำให้ VAT ขายออกมาเป็น 0 ผิดพลาด
-  const revenue = (journalRes.data || []).reduce((s, r) => {
+  const revenue = journalRows.reduce((s, r) => {
     const acc = r.accounts;
     if (!acc || acc.account_type !== "revenue" || isVatAdj(r.account_code)) return s;
     return s + A(r.credit) - A(r.debit);
   }, 0);
-  const dailySalesTotal = (salesRes.data || []).reduce((s, r) => s + A(r.amount), 0);
+  const dailySalesTotal = salesRows.reduce((s, r) => s + A(r.amount), 0);
   // ตรวจสอบว่ายอดขายจากบัญชี ตรงกับผลรวมตาราง daily_sales หรือไม่ (ต่างกันเกิน 1 บาท ถือว่าไม่ตรง — เตือนไว้ อย่านำไปยื่นโดยไม่เช็ค)
   const revenueMismatch = Math.abs(r2(revenue) - r2(dailySalesTotal)) > 1;
-  const purchVatBase = (purchRes.data || []).reduce((s, r) => s + (r.vendor_name && vatVendorSet.has(r.vendor_name) ? A(r.amount) : 0), 0);
+  const purchVatBase = purchRows.reduce((s, r) => s + (r.vendor_name && vatVendorSet.has(r.vendor_name) ? A(r.amount) : 0), 0);
   const mexpVatBase = (mexpRes.data || []).reduce((s, r) => s + (r.has_tax_invoice ? A(r.amount) : 0), 0);
   const outputVat = r2(revenue * 7 / 107);
   const whVat = A(whVatRes.data);
