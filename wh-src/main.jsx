@@ -1717,10 +1717,9 @@ async function setView(it, pk) {   // เปลี่ยนหน้าจอท
   try { chk(await supabase.from("inv_items").update({ show_pack: pk }).eq("id", it.id)); }
   catch (e) { it.show_pack = old; window.alert("บันทึกหน่วยที่แสดงไม่ได้: " + errText(e)); }
 }
-function UnitPick({ it, pk, onPick }) {
-  if (!canPack(it)) return null;
-  return <span className="segbar unitpick" role="group" aria-label={"หน่วยที่แสดง " + it.name}>{[[true, it.buy_unit], [false, it.unit]].map(([k, t]) => (
-    <button key={String(k)} type="button" className={!!pk === k ? "on" : ""} aria-pressed={!!pk === k} onClick={() => !!pk !== k && onPick(k)}>{t}</button>))}</span>;
+/* หน่วยที่แตะสลับได้ หน้าสต๊อก (23 ธ.ค. 2569 บอสหนึ่ง "ก แก้เลย" 16:06): แตะตรงไหนก็เปลี่ยนทั้งการ์ด แบบเดียวกับหน้ารายจ่าย */
+function UnitTap({ it, u, onTap }) {
+  return canPack(it) && onTap ? <button type="button" className="qu sw" title={`แตะเพื่อสลับ ${it.buy_unit}/${it.unit}`} onClick={onTap}>{u}</button> : <>{u}</>;
 }
 const locName = (k) => (k ? LOC_NAME[k] || (k === "s1" ? "ส.1" : k) : "");
 /* ของเหลือ + ประวัติล่าสุด ใต้ชื่อสินค้าหน้ารายจ่าย (22 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 19:33)
@@ -1760,7 +1759,7 @@ function ItemPeek({ it, data, q, pk }) {
       {all && <ItemHistory item={it} date={data.date} pk={pk} />}
     </div>);
 }
-function ItemHistory({ item, date, pk }) {
+function ItemHistory({ item, date, pk, onUnit }) {
   const vw = viewOf(item, pk);
   const [mon, setMon] = useState(monthStart(date)), [h, setH] = useState(null), [err, setErr] = useState("");
   const shift = (n) => { const [y, m] = mon.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); setMon(d.toISOString().slice(0, 10)); };
@@ -1811,7 +1810,7 @@ function ItemHistory({ item, date, pk }) {
               <tr key={e.id}>
                 <td className="nw">{dd(e.d)}</td>
                 <td>{what(e)}</td>
-                <td className="r nw">{e.main ? sign(e) : ""}{fmt(e.qty / vw.f)} {vw.u}</td>
+                <td className="r nw">{e.main ? sign(e) : ""}{fmt(e.qty / vw.f)} <UnitTap it={item} u={vw.u} onTap={onUnit} /></td>
                 <td className="r">{e.main ? <b className={e.bal < 0 ? "red" : ""}>{fmt(e.bal / vw.f)}</b> : <span className="muted">{fmt(e.bal / vw.f)}</span>}</td>
               </tr>))}
             <tr><td></td><td className="muted">ยกมาต้นเดือน</td><td></td><td className="r"><b>{fmt(h.open / vw.f)}</b></td></tr>
@@ -2086,7 +2085,7 @@ function StockTab({ data, reload, setMsg }) {
           {isLow(data, it) && <span className="tag low">{A(s?.qty) <= 0 ? "หมด" : "ใกล้หมด"} · ขั้นต่ำ {fmt(A(it.min_qty) / w.f)}{canPack(it) ? " " + w.u : ""}</span>}
           {on && lastBuy(it)}
           <span className="qmore">{on ? "▴" : "⋯"}</span></div>
-        <div className="sq"><b className={A(s?.qty) < 0 ? "red" : ""}>{s ? fmt(A(s.qty) / w.f) : "0"}</b> <span className="qu">{w.u}</span>
+        <div className="sq"><b className={A(s?.qty) < 0 ? "red" : ""}>{s ? fmt(A(s.qty) / w.f) : "0"}</b> {on && canPack(it) ? <UnitTap it={it} u={w.u} onTap={() => pickU(it, !w.pk)} /> : <span className="qu">{w.u}</span>}
           {s && A(s.value) ? <small className="muted"> · {fmt(s.value, 0)} บ.</small> : null}</div>
         {on && <div className="qopt sto">
           {op.editId && <p className="warn small" style={{ flexBasis: "100%", margin: "4px 0" }}>กำลังแก้รายการ{isWaste ? "ของเสีย" : "ย้าย"}วันนี้</p>}
@@ -2099,7 +2098,7 @@ function StockTab({ data, reload, setMsg }) {
             <button key={k} type="button" className={op.to === k ? "on" : ""} onClick={() => setOp({ ...op, to: k })}>{t}</button>))}</div></div>}
           <label className="stq">จำนวน<input inputMode="decimal" placeholder="—" value={op.qty} autoFocus
             onChange={(e) => setOp({ ...op, qty: e.target.value.replace(/[^0-9.]/g, "") })} />{canPack(it) ? null : <span className="qu">{it.unit}</span>}</label>
-          {canPack(it) && <span className="stu"><UnitPick it={it} pk={w.pk} onPick={(k) => pickU(it, k)} />{w.pk && oq > 0 && <span className="small muted"> = {fmt(oq)} {it.unit}</span>}</span>}
+          {canPack(it) && <span className="stu"><UnitTap it={it} u={w.u} onTap={() => pickU(it, !w.pk)} />{w.pk && oq > 0 && <span className="small muted"> = {fmt(oq)} {it.unit}</span>}</span>}
           <label className="stn">หมายเหตุ<input value={op.note} onChange={(e) => setOp({ ...op, note: e.target.value })} /></label>
           <div className="sta">
             {(!op.editId || !isWaste) && <button disabled={busy} onClick={() => save(false)}>{busy ? "กำลังบันทึก…" : op.editId ? "บันทึกที่แก้" : "ย้าย"}</button>}
@@ -2115,7 +2114,7 @@ function StockTab({ data, reload, setMsg }) {
             : <>ต้นทุนของ{LOC_NAME[op.to]} ประมาณ {fmt(cost, 2)} บาท (ราคาเฉลี่ย {fmt(A(s.avg_cost) * w.f, 2)}/{w.u} ไม่รวม VAT){oq > A(s.qty) && op.editId ? <b className="red"> · เกินที่มี ({fmt(A(s.qty) / w.f)})</b> : null}</>}</p>}
           {err && <p className="red" style={{ flexBasis: "100%", margin: 0 }}>{err}</p>}
           {!op.editId && <MinSet it={it} reload={reload} setMsg={setMsg} />}
-          {hist === it.id && <ItemHistory item={it} date={data.date} pk={w.pk} />}
+          {hist === it.id && <ItemHistory item={it} date={data.date} pk={w.pk} onUnit={() => pickU(it, !w.pk)} />}
         </div>}
       </div>);
   };
