@@ -476,8 +476,19 @@ function MovesTab({ day, ent, reload, setMsg }) {
     if (editG && editG.k === g.k) return setMsg("แถวนี้กำลังแก้อยู่ — กดยกเลิกการแก้ก่อน");
     if (gLocked(g).length) return setMsg(lockMsg(gLocked(g)));
     if (!confirm(g.adj ? `ลบการปรับยอดนับนี้? สต๊อกโรงงานจะกลับไปเป็นยอดก่อนปรับ\n${g.notes.join("\n")}` : bills.length ? `ลบรายการย้ายนี้? บิลที่หน้าโรงลูกชิ้น${fromFt ? " (ลงจากหน้าโรงลูกชิ้น)" : ""} จะถูกยกเลิกด้วย` : "ลบรายการย้ายนี้?")) return;
-    try { await removeGroup(g); await reload(); if (g.adj) setMsg("ลบการปรับยอดนับแล้ว"); } catch (e) { setMsg(e.message); }
+    try { await removeGroup(g); if (g.adj) await dropCount(g); await reload(); if (g.adj) setMsg("ลบการปรับยอดนับแล้ว"); } catch (e) { setMsg(e.message); }
   };
+  // ลบแถวปรับยอดนับ = ยกเลิกการนับของวันนั้น → ลบยอดนับที่จำไว้ และย้ายแถวหักคู่ (ไม้กรอกย้อนหลัง) ไปวันนับถัดไป ถ้าไม่มีก็ลบ
+  async function dropCount(g) {
+    for (const id of Object.keys(g.q)) {
+      if (day.moves.some((m) => m.source === "gb-count" && String(m.item_id) === id && !g.ids.includes(m.id))) continue;   // วันนี้ยังมีการนับอีกครั้ง
+      const next = chk(await supabase.from("inv_counts").select("count_date").eq("kind", "spot").eq("location", "factory").eq("item_id", id).gt("count_date", day.date).order("count_date").limit(1))[0];
+      const offs = () => supabase.from("inv_moves");
+      chk(next ? await offs().update({ move_date: next.count_date }).eq("source", "ft-skewer-adj").eq("item_id", id).eq("move_date", day.date)
+        : await offs().delete().eq("source", "ft-skewer-adj").eq("item_id", id).eq("move_date", day.date));
+      chk(await supabase.from("inv_counts").delete().eq("count_date", day.date).eq("location", "factory").eq("kind", "spot").eq("item_id", id));
+    }
+  }
   async function removeGroup(g, reason = "ลบจากหน้าลูกชิ้นปิ้ง") {
     const bills = [...new Map(g.bills.map((b) => [b.id, b])).values()];
     if (g.ids.length) chk(await supabase.from("inv_moves").delete().in("id", g.ids));
@@ -505,10 +516,11 @@ function MovesTab({ day, ent, reload, setMsg }) {
   const gbIds = new Set(items.map((i) => String(i.id)));
   for (const m of day.moves.filter((m) => gbIds.has(String(m.item_id)) && (m.source === "gb-move" || MOVE_LOCS.includes(m.from_loc) || MOVE_LOCS.includes(m.to_loc)))) {
     const adj = m.source === "gb-count";   // 24 ธ.ค. 2569: แถวที่มาจากปุ่ม "บันทึกยอดนับ และปรับสต๊อก"
-    const k = m.created_at.slice(0, 19) + m.from_loc + m.to_loc + (adj ? "adj" : "");
+    const off = m.source === "ft-skewer-adj";   // กรอก "ได้กี่ไม้" ของบิลเก่าหลังนับสต๊อกแล้ว → แถวหักคู่กัน (ดูอย่างเดียว แก้ที่บิลเสียบไม้)
+    const k = m.created_at.slice(0, 19) + m.from_loc + m.to_loc + (adj ? "adj" : off ? "off" : "");
     let g = groups.find((x) => x.k === k);
-    if (!g) groups.push(g = { k, m, ids: [], bills: [], q: {}, ft: false, adj, notes: [] });
-    if (adj) g.notes.push(`${(items.find((i) => i.id === m.item_id)?.name || "").replace("ลูกชิ้น", "")} ${m.note || ""}`.trim());
+    if (!g) groups.push(g = { k, m, ids: [], bills: [], q: {}, ft: false, adj, off, notes: [] });
+    if (adj || off) g.notes.push(`${(items.find((i) => i.id === m.item_id)?.name || "").replace("ลูกชิ้น", "")} ${m.note || ""}`.trim());
     if (m.ftBills) { g.bills.push(...m.ftBills); if (m.source === "ft") g.ft = true; } else g.ids.push(m.id);
     g.q[m.item_id] = r2((g.q[m.item_id] || 0) + A(m.qty));
   }
@@ -546,8 +558,8 @@ function MovesTab({ day, ent, reload, setMsg }) {
         <h2>รายการวันนี้</h2>
         {!groups.length && <p className="muted">ยังไม่มี</p>}
         <div className="scroll"><table className="grid"><thead><tr><th>เวลา</th><th>จาก → ไป</th>{items.map((i) => <th key={i.id}>{i.name}</th>)}<th>คนลง</th><th></th></tr></thead>
-          <tbody>{groups.map((g) => g.adj ? (
-            <tr key={g.k} className="adj"><td>{timeTH(g.m.created_at)}</td><td className="nw">โรงงาน <span className="tag">ปรับยอดนับ</span> <button className="link" disabled={busy} onClick={() => del(g)}>ลบ</button>
+          <tbody>{groups.map((g) => g.adj || g.off ? (
+            <tr key={g.k} className="adj"><td>{timeTH(g.m.created_at)}</td><td className="nw">โรงงาน <span className="tag">{g.off ? "นับไปแล้ว" : "ปรับยอดนับ"}</span> {g.adj && <button className="link" disabled={busy} onClick={() => del(g)}>ลบ</button>}
                 {g.notes.map((n, x) => <div key={x} className="muted small">{n}</div>)}</td>
               {items.map((i) => <td key={i.id} className="r">{g.q[i.id] ? (g.m.to_loc === "factory" ? "+" : "−") + fmt(g.q[i.id]) : ""}</td>)}
               <td className="muted">{day.who[g.m.created_by] || ""}</td><td></td></tr>
