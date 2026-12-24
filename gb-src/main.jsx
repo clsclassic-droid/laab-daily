@@ -475,8 +475,8 @@ function MovesTab({ day, ent, reload, setMsg }) {
     const fromFt = bills.some((b) => !String(b.legacy_id || "").startsWith("gb"));
     if (editG && editG.k === g.k) return setMsg("แถวนี้กำลังแก้อยู่ — กดยกเลิกการแก้ก่อน");
     if (gLocked(g).length) return setMsg(lockMsg(gLocked(g)));
-    if (!confirm(bills.length ? `ลบรายการย้ายนี้? บิลที่หน้าโรงลูกชิ้น${fromFt ? " (ลงจากหน้าโรงลูกชิ้น)" : ""} จะถูกยกเลิกด้วย` : "ลบรายการย้ายนี้?")) return;
-    try { await removeGroup(g); await reload(); } catch (e) { setMsg(e.message); }
+    if (!confirm(g.adj ? `ลบการปรับยอดนับนี้? สต๊อกโรงงานจะกลับไปเป็นยอดก่อนปรับ\n${g.notes.join("\n")}` : bills.length ? `ลบรายการย้ายนี้? บิลที่หน้าโรงลูกชิ้น${fromFt ? " (ลงจากหน้าโรงลูกชิ้น)" : ""} จะถูกยกเลิกด้วย` : "ลบรายการย้ายนี้?")) return;
+    try { await removeGroup(g); await reload(); if (g.adj) setMsg("ลบการปรับยอดนับแล้ว"); } catch (e) { setMsg(e.message); }
   };
   async function removeGroup(g, reason = "ลบจากหน้าลูกชิ้นปิ้ง") {
     const bills = [...new Map(g.bills.map((b) => [b.id, b])).values()];
@@ -504,9 +504,11 @@ function MovesTab({ day, ent, reload, setMsg }) {
   // 10 ธ.ค. 2569: แสดงเฉพาะรายการที่มีสินค้าลูกชิ้นปิ้ง (ซ่อนของคลังกลาง → ร้านก๋วยเตี๋ยว เช่น โค้ก เบียร์)
   const gbIds = new Set(items.map((i) => String(i.id)));
   for (const m of day.moves.filter((m) => gbIds.has(String(m.item_id)) && (m.source === "gb-move" || MOVE_LOCS.includes(m.from_loc) || MOVE_LOCS.includes(m.to_loc)))) {
-    const k = m.created_at.slice(0, 19) + m.from_loc + m.to_loc;
+    const adj = m.source === "gb-count";   // 24 ธ.ค. 2569: แถวที่มาจากปุ่ม "บันทึกยอดนับ และปรับสต๊อก"
+    const k = m.created_at.slice(0, 19) + m.from_loc + m.to_loc + (adj ? "adj" : "");
     let g = groups.find((x) => x.k === k);
-    if (!g) groups.push(g = { k, m, ids: [], bills: [], q: {}, ft: false });
+    if (!g) groups.push(g = { k, m, ids: [], bills: [], q: {}, ft: false, adj, notes: [] });
+    if (adj) g.notes.push(`${(items.find((i) => i.id === m.item_id)?.name || "").replace("ลูกชิ้น", "")} ${m.note || ""}`.trim());
     if (m.ftBills) { g.bills.push(...m.ftBills); if (m.source === "ft") g.ft = true; } else g.ids.push(m.id);
     g.q[m.item_id] = r2((g.q[m.item_id] || 0) + A(m.qty));
   }
@@ -544,7 +546,12 @@ function MovesTab({ day, ent, reload, setMsg }) {
         <h2>รายการวันนี้</h2>
         {!groups.length && <p className="muted">ยังไม่มี</p>}
         <div className="scroll"><table className="grid"><thead><tr><th>เวลา</th><th>จาก → ไป</th>{items.map((i) => <th key={i.id}>{i.name}</th>)}<th>คนลง</th><th></th></tr></thead>
-          <tbody>{groups.map((g) => (
+          <tbody>{groups.map((g) => g.adj ? (
+            <tr key={g.k} className="adj"><td>{timeTH(g.m.created_at)}</td><td className="nw">โรงงาน <span className="tag">ปรับยอดนับ</span> <button className="link" disabled={busy} onClick={() => del(g)}>ลบ</button>
+                {g.notes.map((n, x) => <div key={x} className="muted small">{n}</div>)}</td>
+              {items.map((i) => <td key={i.id} className="r">{g.q[i.id] ? (g.m.to_loc === "factory" ? "+" : "−") + fmt(g.q[i.id]) : ""}</td>)}
+              <td className="muted">{day.who[g.m.created_by] || ""}</td><td></td></tr>
+          ) : (
             <tr key={g.k}><td>{timeTH(g.m.created_at)}</td><td className="nw">{g.m.from_loc ? LOC_NAME[g.m.from_loc] : "เข้าใหม่"} → {g.m.kind === "use" ? "ใช้เอง" : LOC_NAME[g.m.to_loc] || "-"}{g.ft && <span className="tag">หน้าโรงลูกชิ้น</span>}{g.m.kind === "produce" && g.m.ft_sale_id && <span className="tag">เสียบไม้</span>}</td>
               {items.map((i) => <td key={i.id} className="r">{g.q[i.id] ? fmt(g.q[i.id]) : ""}</td>)}
               <td className="muted">{day.who[g.m.created_by] || ""}</td><td className="nw">{gLocked(g).length ? <span className="tag" title={lockMsg(gLocked(g))} onClick={() => setMsg(lockMsg(gLocked(g)))}>ปิดยอดแล้ว</span>
@@ -559,13 +566,13 @@ function MovesTab({ day, ent, reload, setMsg }) {
             return <tr key={l + d}><td className="nw">{LOC_NAME[l]} {lab}</td>{items.map((i) => <td key={i.id} className="r">{t[i.id] ? fmt(t[i.id]) : ""}</td>)}</tr>;
           }))}</tbody></table></div>
       </div>
-      <FactoryStock items={items.filter((i) => i.unit === "ไม้" && i.is_produced)} date={day.date} reload={reload} setMsg={setMsg} />
+      <FactoryStock items={items.filter((i) => i.unit === "ไม้" && i.is_produced)} date={day.date} rev={day} reload={reload} setMsg={setMsg} />
     </>
   );
 }
 
 /* สต๊อกไม้ปิ้งที่โรงงาน (ยกยอดข้ามวัน) + นับจริงแล้วปรับยอด */
-function FactoryStock({ items, date, reload, setMsg }) {
+function FactoryStock({ items, date, rev, reload, setMsg }) {
   const [stock, setStock] = useState(null), [cnt, setCnt] = useState({});
   const load = useCallback(async () => {
     const ids = items.map((i) => i.id);
@@ -575,7 +582,7 @@ function FactoryStock({ items, date, reload, setMsg }) {
     for (const m of rows) if (!m.ft_sales?.is_voided) s[m.item_id] = r2(s[m.item_id] + (m.to_loc === "factory" ? 1 : -1) * A(m.qty));
     setStock(s);
   }, [items.map((i) => i.id).join(), date]);
-  useEffect(() => { load().catch((e) => setMsg(e.message)); }, [load]);
+  useEffect(() => { load().catch((e) => setMsg(e.message)); }, [load, rev]);   // rev = ข้อมูลวันโหลดใหม่ (หลังลบ/แก้แถว) → ยอดในระบบเปลี่ยนตามทันที
   const adjust = async () => {
     const rows = items.filter((i) => cnt[i.id] !== undefined && cnt[i.id] !== "" && r2(A(cnt[i.id]) - stock[i.id]) !== 0)
       .map((i) => { const d = r2(A(cnt[i.id]) - stock[i.id]); return { move_date: date, item_id: i.id, kind: "adjust", qty: Math.abs(d), from_loc: d < 0 ? "factory" : null, to_loc: d > 0 ? "factory" : null, source: "gb-count", note: `นับจริง ${A(cnt[i.id])} (ระบบ ${stock[i.id]})` }; });
