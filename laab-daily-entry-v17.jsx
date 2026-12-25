@@ -6,6 +6,7 @@ import SearchBox from "./shared/search-box.jsx";
 import { fetchBankExtras, fetchBankMoves, sumExtras } from "./shared/bank-extra.js";   // 22 ธ.ค. 2569 (DB 60)
 import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "./shared/bank-calc.js";   // 19 ธ.ค. 2569
 import ShopCount from "./shared/shop-count.jsx";   // นับของเหลือที่ร้าน (15 ธ.ค. 2569)
+import { queueSave, savesIdle } from "./shared/save-queue.js";   // บันทึกตามลำดับ ค่าล่าสุดเป็นตัวสุดท้าย (25 ธ.ค. 2569)
 import WageSave, { wageSig, wageAny, wageSavedAt } from "./shared/wage-save.jsx";   // ปุ่มบอกสถานะ (25 ธ.ค. 2569)
 import { FONT } from "./shared/tokens.js";   // ชุดสีกลาง (บอสหนึ่งเลือก 1ก 13 พ.ย. 16:59)
 
@@ -264,6 +265,7 @@ async function fetchGrabPct() {
 }
 
 async function fetchDay(date) {
+  await savesIdle();
   const [pr, sr, cr] = await Promise.all([
     supabase.from("daily_purchases")
       .select("item_id,qty,unit_price,amount,qty_manual,price_manual,amount_manual,vendor_name,payment_method_override")
@@ -405,6 +407,7 @@ const NON_DAY_SOURCES = "(payroll,monthly_expense,ap_payment,wh_purchase,wh_pay,
 const MANUAL_VOUCHER = "IC-%";
 
 async function deleteDayDB(date) {
+  await savesIdle();
   await Promise.all([
     supabase.from("daily_purchases").delete().eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").delete().eq("entity", ENTITY).eq("sale_date", date),
@@ -420,6 +423,7 @@ async function deleteDayDB(date) {
 
 /* ── เผื่อกดลบผิด: ก่อนลบจริงให้ดึงข้อมูลทั้งวันมาเก็บไว้ก่อน แล้วค่อยลบ ── */
 async function fetchDayRaw(date) {
+  await savesIdle();
   const [pr, sr, cr, jer, ar, adv, wp] = await Promise.all([
     supabase.from("daily_purchases").select("*").eq("entity", ENTITY).eq("purchase_date", date),
     supabase.from("daily_sales").select("*").eq("entity", ENTITY).eq("sale_date", date),
@@ -474,8 +478,10 @@ async function saveRowDB(date, itemId, r) {
     payment_method_override: r.pay ? PAY2DB[r.pay] : null,
     updated_at: new Date().toISOString(),
   };
-  const { error } = await supabase.from("daily_purchases").upsert(payload, { onConflict: "entity,purchase_date,item_id" });
-  if (error) throw error;
+  await queueSave(`row|${date}|${itemId}`, payload, async (v) => {
+    const { error } = await supabase.from("daily_purchases").upsert(v, { onConflict: "entity,purchase_date,item_id" });
+    if (error) throw error;
+  });
 }
 
 async function saveRevDB(date, channel, amount, grabPct) {
@@ -484,14 +490,19 @@ async function saveRevDB(date, channel, amount, grabPct) {
     payload.commission_pct = A(grabPct);
     payload.commission_amount = r2(A(amount) * A(grabPct) / 100);
   }
-  const { error } = await supabase.from("daily_sales").upsert(payload, { onConflict: "entity,sale_date,channel" });
-  if (error) throw error;
+  await queueSave(`rev|${date}|${channel}`, payload, async (v) => {
+    const { error } = await supabase.from("daily_sales").upsert(v, { onConflict: "entity,sale_date,channel" });
+    if (error) throw error;
+  });
 }
 
 async function saveCashDB(date, patch) {
   const payload = { entity: ENTITY, count_date: date, ...patch };
-  const { error } = await supabase.from("cash_counts").upsert(payload, { onConflict: "entity,count_date" });
-  if (error) throw error;
+  if ("opening_cash" in payload && payload.opening_cash == null) payload.opening_cash = 0;   // ช่องว่าง = 0 (คอลัมน์ห้ามว่าง — เดิมบันทึกไม่ผ่าน เลขเก่าค้าง · 25 ธ.ค. 2569)
+  await queueSave(`cash|${date}`, payload, async (v) => {
+    const { error } = await supabase.from("cash_counts").upsert(v, { onConflict: "entity,count_date" });
+    if (error) throw error;
+  }, (old, cur) => ({ ...old, ...cur }));
 }
 
 async function upsertItemDB(it) {
@@ -2934,7 +2945,7 @@ function LaabEntryApp({ userEmail }) {
   const setRows = (fn) => setDayState((d) => ({ ...d, rows: typeof fn === "function" ? fn(d.rows) : fn }));
   const setRev = (fn) => setDayState((d) => ({ ...d, rev: typeof fn === "function" ? fn(d.rev) : fn }));
   const rev = day.rev;
-  const setCashOpen = (v) => { setDayState((d) => ({ ...d, cashOpen: v })); track(saveCashDB(date, { opening_cash: has(v) ? A(v) : null })); };
+  const setCashOpen = (v) => { setDayState((d) => ({ ...d, cashOpen: v, cashOpenClr: !has(v) })); track(saveCashDB(date, { opening_cash: has(v) ? A(v) : 0 })); };   // ลบให้ว่าง = 0 (ไม่ดึงยอดวันก่อนกลับมาใส่)
   /* ล็อกวัน (6 ธ.ค. 2569) — ล็อกเองเมื่อแก้ "นับเงินได้จริง" แล้วออกจากช่อง · ปลดล็อกถามยืนยันก่อน */
   const countEditedRef = useRef(false), unlockedRef = useRef(null);   // unlockedRef = วันที่เพิ่งปลดล็อก → แตะช่องนับเงินแล้วออก = ล็อกกลับ
   const [lockBusy, setLockBusy] = useState(false);
@@ -3242,8 +3253,8 @@ function LaabEntryApp({ userEmail }) {
   const setCatalog = (fn) => setCatalogState((p) => (typeof fn === "function" ? fn(p) : fn));
   const setVendors = (fn) => setVendorsState((p) => (typeof fn === "function" ? fn(p) : fn));
 
-  const cashOpen = has(day.cashOpen) ? day.cashOpen : (prevCash ? prevCash.v : "");
-  const cashOpenAuto = !has(day.cashOpen) && !!prevCash;
+  const cashOpen = has(day.cashOpen) ? day.cashOpen : (prevCash && !day.cashOpenClr ? prevCash.v : "");
+  const cashOpenAuto = !has(day.cashOpen) && !!prevCash && !day.cashOpenClr;
   const cashCount = day.cashCount;
   const cashOut = r2(A(day.cashOut));
   const cashOutTo = day.cashOutTo || "pool";
@@ -3982,7 +3993,7 @@ function LaabEntryApp({ userEmail }) {
             if (newId) await saveRowDB(dt, newId, r);
           }
           for (const [ch, amt] of Object.entries(dayObj.rev || {})) if (has(amt)) await saveRevDB(dt, ch, amt, d.grabPct || grabPct);
-          await saveCashDB(dt, { opening_cash: has(dayObj.cashOpen) ? A(dayObj.cashOpen) : null, counted_cash: has(dayObj.cashCount) ? A(dayObj.cashCount) : null, is_closed: !!dayObj.closed });
+          await saveCashDB(dt, { opening_cash: has(dayObj.cashOpen) ? A(dayObj.cashOpen) : 0, counted_cash: has(dayObj.cashCount) ? A(dayObj.cashCount) : null, is_closed: !!dayObj.closed });
         }
         const [c] = await Promise.all([fetchCatalog()]);
         setCatalogState(c);

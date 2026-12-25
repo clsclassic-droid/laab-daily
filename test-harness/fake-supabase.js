@@ -64,7 +64,12 @@ class Q {
     if (this.sg) return out.length ? { data: out[0], error: null } : { data: null, error: this.ms ? null : { message: "ไม่พบแถว" } };
     return { data: out, count: this.count ? sorted.length : undefined, error: null };
   }
-  then(a, b) { try { return Promise.resolve(this.run()).then(a, b); } catch (e) { return Promise.reject(e); } }
+  /* window.__delay(op, ตาราง, ข้อมูล) → หน่วง ms (จำลองเน็ตสะดุด) · window.__fail(op, ตาราง, ข้อมูล) → ข้อความผิดพลาด (25 ธ.ค. 2569) */
+  then(a, b) {
+    const bad = g.__fail && g.__fail(this.op, this.t, this.p), ms = g.__delay ? g.__delay(this.op, this.t, this.p) : 0;
+    if (ms) return new Promise((r) => setTimeout(r, ms)).then(() => (bad ? { data: null, error: { message: bad } } : this.run())).then(a, b);
+    if (bad) return Promise.resolve({ data: null, error: { message: bad } }).then(a, b);
+    try { return Promise.resolve(this.run()).then(a, b); } catch (e) { return Promise.reject(e); } }
 }
 const session = { access_token: "x", user: { id: "u1", email: "test@example.com" } };
 export const createClient = () => ({
