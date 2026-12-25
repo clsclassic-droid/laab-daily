@@ -6,6 +6,7 @@ import SearchBox from "./shared/search-box.jsx";
 import { fetchBankExtras, fetchBankMoves, sumExtras } from "./shared/bank-extra.js";   // 22 ธ.ค. 2569 (DB 60)
 import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "./shared/bank-calc.js";   // 19 ธ.ค. 2569
 import ShopCount from "./shared/shop-count.jsx";   // นับของเหลือที่ร้าน (15 ธ.ค. 2569)
+import WageSave, { wageSig, wageAny, wageSavedAt } from "./shared/wage-save.jsx";   // ปุ่มบอกสถานะ (25 ธ.ค. 2569)
 import { FONT } from "./shared/tokens.js";   // ชุดสีกลาง (บอสหนึ่งเลือก 1ก 13 พ.ย. 16:59)
 
 /* หน้านี้ใช้ได้ 2 ร้าน (13 พ.ย. 2569 บอสหนึ่งเลือก ก): ร้านลาบ LS (หน้าแรก) · ร้านก๋วยเตี๋ยว NS (ns/) — ENTITY มาจาก window.LAAB_ENTITY
@@ -746,7 +747,7 @@ async function fetchAdvState() {
    ดึงทีละ 1,000 แถว + นับเทียบจำนวนจริง (fetchAllCounted) */
 async function fetchWageCardDay(date) {
   const [att, defAll, payAll, advAll, dedAll, pmAll, washAll] = await Promise.all([
-    supabase.from("staff_attendance").select("id,employee_id,amount,extra_amount,deduct_amount,wash_amount,note,deferred,advance_deducted")
+    supabase.from("staff_attendance").select("id,employee_id,amount,extra_amount,deduct_amount,wash_amount,note,deferred,advance_deducted,updated_at")
       .eq("entity", ENTITY).eq("work_date", date).then((r) => { if (r.error) throw r.error; return r.data || []; }),
     fetchAllCounted("staff_attendance", "id,employee_id,amount", (q) => q.eq("entity", ENTITY).eq("deferred", true).lte("work_date", date)),
     fetchAllCounted("staff_wage_payments", "id,employee_id,amount", (q) => q.eq("entity", ENTITY).lte("pay_date", date)),
@@ -2530,6 +2531,7 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
   const att = (wd && wd.att) || [];
   const [draft, setDraft] = useState({});
   /* คนล้างถ้วยวันนี้ (14 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" — ร้านก๋วยเตี๋ยว) · ค่าเริ่มต้น = ที่บันทึกวันนี้ / คนล้างล่าสุด */
+  const [orig, setOrig] = useState("");   // ลายเซ็นของที่บันทึกไว้จริง (เทียบว่ามีการแก้ไหม)
   const [washWho, setWashWho] = useState("");
   const [washAmt, setWashAmt] = useState("100");
   const [busy, setBusy] = useState(false);
@@ -2549,6 +2551,8 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
       dr[e.id] = { on: true, w: r2(T - X - Wa + H), x: X ? String(X) : "", h: H ? String(H) : "", p: String(P), note: a.note || "", tc: false };
     }
     setDraft(dr);
+    const wt = washOn ? att.find((a) => A(a.wash_amount) > 0) : null;
+    setOrig(wageSig(dr, wt ? `${wt.employee_id}:${A(wt.wash_amount)}` : ""));
     if (washOn) {
       const today = att.find((a) => A(a.wash_amount) > 0), lw = wd && wd.lastWash;
       if (today) { setWashWho(today.employee_id); setWashAmt(String(A(today.wash_amount))); }
@@ -2741,7 +2745,9 @@ function WageCardLaab({ date, employees, wd, pays, advs, closed, onSaved, onErro
           );
         })}
         <p className="wsum">รวมค่าแรงวันนี้ <b>{dec(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{dec(sumP)}</b> · <span className="wsdep">ฝาก <b>{dec(sumD)}</b></span></p>
-        {!closed && <button className="btn wsave" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกเช็คชื่อ"}</button>}
+        {wd && <WageSave className="btn wsave" busy={busy} locked={closed} onSave={save} any={wageAny(draft)}
+          saved={att.length > 0 || pays.some(wIsCk) || advs.some(wIsCk)} at={wageSavedAt(att, [...pays, ...advs].filter(wIsCk))}
+          changed={wageSig(draft, washOn && washWho && A(washAmt) > 0 ? `${washWho}:${A(washAmt)}` : "") !== orig} />}
       </>}
       {others.length > 0 && <p className="enote">รายการจากหน้าคลังกลางวันนี้: {others.join(" · ")}</p>}
       <button className="newlink" onClick={() => setMng(!mng)}>{mng ? "ปิดจัดการพนักงาน" : "จัดการพนักงาน"}</button>

@@ -65,7 +65,9 @@ with sync_playwright() as p:
     check("โหลดใหม่ ข: หัก 100 · จ่าย 0 · ค่าแรง 500", (inp(pg, "ข", "หัก").input_value(), inp(pg, "ข", "จ่าย").input_value(), row(pg, "ข").locator(".wage-rate").inner_text()) == ("100", "0", "(500/วัน)"))
     check("คู่หักลบไม่ขึ้นในรายการ 'จ่ายแล้ววันนี้/เบิกล่วงหน้าวันนี้'", "จ่ายแล้ววันนี้" not in pg.inner_text("body") and "เบิกล่วงหน้าวันนี้" not in pg.inner_text("body"))
     # แก้ทุกคน (แตะ) แล้วบันทึกซ้ำ → ไม่ซ้ำซ้อน
-    for n in "กขคง": inp(pg, n, "จ่าย").fill(inp(pg, n, "จ่าย").input_value())
+    # 25 ธ.ค. 2569: ค่าเหมือนเดิม = ปุ่มเขียวกดไม่ได้ → แตะทุกคน (เปลี่ยนแล้วใส่กลับ) + แก้หมายเหตุ ก ให้บันทึกซ้ำได้
+    for n in "กขคง": o = inp(pg, n, "จ่าย").input_value(); inp(pg, n, "จ่าย").fill("1"); inp(pg, n, "จ่าย").fill(o)
+    inp(pg, "ก", "หมายเหตุ").fill("แก้หมายเหตุ")
     pg.locator("button.save").click(); pg.wait_for_timeout(900)
     P2 = db(pg, "staff_wage_payments"); V2 = db(pg, "staff_advances")
     check("บันทึกซ้ำ ไม่ซ้ำซ้อน", (len(P2), len(V2)) == (len(P), len(V)), (P2, V2))

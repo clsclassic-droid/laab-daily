@@ -79,8 +79,10 @@ with sync_playwright() as p:
     pg.get_by_label("วันก่อนหน้า").click(); pg.wait_for_selector("text=ค่าแรงคนงาน"); pg.wait_for_timeout(1500)
     if not pg.locator(".wcard").count(): pg.locator("button.chead", has_text="ค่าแรงคนงาน").click(); pg.wait_for_selector(".wcard")
     check("เปิดหน้าใหม่ ยอด/ค่ากลับมาเหมือนเดิม", ([bal(pg, n) for n in "กขคจ"], inp(pg, "ก", "จ่าย").input_value()) == (["ค้างเบิก 200", "ค้างเบิก 700", "รวมฝาก 200", "ค้างเบิก 600"], "1000"), [bal(pg, n) for n in "กขคจ"])
-    for n in "กข": inp(pg, n, "จ่าย").fill(inp(pg, n, "จ่าย").input_value())
-    for n in "คจ": inp(pg, n, "รับเงิน").fill(inp(pg, n, "รับเงิน").input_value())
+    # 25 ธ.ค. 2569: ค่าเหมือนเดิม = ปุ่มเขียวกดไม่ได้ → แตะทุกคน (เปลี่ยนแล้วใส่กลับ) + แก้หมายเหตุ ก ให้บันทึกซ้ำได้
+    for n in "กข": o = inp(pg, n, "จ่าย").input_value(); inp(pg, n, "จ่าย").fill("1"); inp(pg, n, "จ่าย").fill(o)
+    inp(pg, "ก", "หมายเหตุ").fill("แก้หมายเหตุ")
+    for n in "คจ": o = inp(pg, n, "รับเงิน").input_value(); inp(pg, n, "รับเงิน").fill("1"); inp(pg, n, "รับเงิน").fill(o)
     pg.locator(".wsave").click(); wait_post(pg)
     check("บันทึกซ้ำ ไม่ซ้ำซ้อน", (len(db(pg, "staff_wage_payments")), len(db(pg, "staff_advances"))) == (len(P), len(V)))
     J2 = jr(pg); check("บันทึกซ้ำ ใบบัญชีเหมือนเดิม", {k: sorted(v) for k, v in J2.items()} == {k: sorted(v) for k, v in J.items()}, (J, J2))

@@ -7,6 +7,7 @@ import SiteNav, { NavDate, initialDate, initialParam, siteLink } from "../shared
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "../supabaseClient.js";
+import WageSave, { wageSig, wageAny, wageSavedAt } from "../shared/wage-save.jsx";   // ปุ่มบอกสถานะ (25 ธ.ค. 2569)
 import { fetchBankExtras, sumExtras } from "../shared/bank-extra.js";   // 22 ธ.ค. 2569 (DB 60)
 import { BANK_ITEM_TYPES, groupBankBills, bankAdj, bankAdjLines, billLabel, whFindPath } from "../shared/bank-calc.js";   // 19 ธ.ค. 2569
 
@@ -87,7 +88,7 @@ async function loadDay(date) {
     .then((r) => { if (r && r[0]) prevBank[ent] = { v: A(r[0].bank_close), when: r[0].count_date }; })));
   const [employees, att, wpay, defAll, payAll, adv, advAll, dedAll] = await Promise.all([
     supabase.from("employees").select("id,entity,name,rate,is_active,sort_order").in("entity", GB).order("name").then(chk),
-    supabase.from("staff_attendance").select("id,entity,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted,paid_by_pool,paid_by_entity").in("entity", GB).eq("work_date", date).then(chk),
+    supabase.from("staff_attendance").select("id,entity,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted,paid_by_pool,paid_by_entity,updated_at").in("entity", GB).eq("work_date", date).then(chk),
     supabase.from("staff_wage_payments").select("id,entity,employee_id,amount,note,is_offset,paid_by_pool,paid_by_entity,created_at").in("entity", GB).eq("pay_date", date).order("created_at").then(chk),
     fetchAll("staff_attendance", "id,employee_id,amount", (q) => q.in("entity", GB).eq("deferred", true).lte("work_date", date)),
     fetchAll("staff_wage_payments", "id,employee_id,amount", (q) => q.in("entity", GB).lte("pay_date", date)),
@@ -926,7 +927,7 @@ function WageCard({ day, ent, reload, setMsg }) {
   const att = (day.att || []).filter((a) => a.entity === ent);
   const pays = (day.wpay || []).filter((p) => p.entity === ent);
   const advs = (day.adv || []).filter((a) => a.entity === ent);
-  const [draft, setDraft] = useState({}), [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState({}), [orig, setOrig] = useState(""), [busy, setBusy] = useState(false);
   const [mng, setMng] = useState(false), [nw, setNw] = useState({ name: "", rate: "" }), [rates, setRates] = useState({});
   useEffect(() => {
     const dr = {};
@@ -940,7 +941,7 @@ function WageCard({ day, ent, reload, setMsg }) {
       const P = a.deferred ? ckP : r2(T - ded + ckP + ckA);
       dr[e.id] = { on: true, w: r2(T - X + H), x: X ? String(X) : "", h: H ? String(H) : "", p: String(P), note: a.note || "", pool, tc: false };
     }
-    setDraft(dr); setRates(Object.fromEntries(emps.map((e) => [e.id, String(A(e.rate) || "")])));
+    setDraft(dr); setOrig(wageSig(dr)); setRates(Object.fromEntries(emps.map((e) => [e.id, String(A(e.rate) || "")])));
   }, [day, ent]);
   const shown = emps.filter((e) => e.is_active || att.some((a) => a.employee_id === e.id));
   const upd = (id, patch) => setDraft((dr) => { const d = { ...dr[id], ...patch, tc: true };
@@ -1084,7 +1085,8 @@ function WageCard({ day, ent, reload, setMsg }) {
           </div>; })}
         <p style={{ margin: "6px 2px" }}>รวมค่าแรงวันนี้ <b>{fmt(sumT)}</b> · จ่ายจากลิ้นชักวันนี้ <b>{fmt(sumP)}</b>{sumPool > 0 && <> · <span style={{ color: "#92400e" }}>ร้านอื่นจ่ายแทน <b>{fmt(sumPool)}</b></span></>} · <span style={{ color: "#15803d" }}>ฝาก <b>{fmt(sumD)}</b></span></p>
       </div>}
-      {shown.length > 0 && <button className="save" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก…" : "บันทึกเช็คชื่อ"}</button>}
+      {shown.length > 0 && <WageSave className="save" busy={busy} onSave={save} any={wageAny(draft)} changed={wageSig(draft) !== orig}
+        saved={att.length > 0 || pays.some(isCk) || advs.some(isCk)} at={wageSavedAt(att, [...pays, ...advs].filter(isCk))} />}
       {others.length > 0 && <p className="muted small">รายการจากหน้าคลังกลางวันนี้: {others.join(" · ")}</p>}
       <button className="link" onClick={() => setMng(!mng)}>{mng ? "ปิด" : "จัดการพนักงาน"}</button>
       {mng && <>

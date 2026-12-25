@@ -5,6 +5,8 @@
 import React,{useEffect,useState} from 'react';
 import {toast} from 'sonner';
 import {supabase} from '@/src/supabase-adapter';
+// @ts-ignore ปุ่มบอกสถานะ ใช้ร่วมทุกร้าน (build.sh คัดมาจาก shared/wage-save.jsx · 25 ธ.ค. 2569)
+import WageSave,{wageSig,wageAny,wageSavedAt} from '@/src/wage-save.jsx';
 const ENT='FT',START='2026-12-01';
 const A=(v:unknown)=>{const n=Number(String(v??'').replace(/,/g,''));return Number.isFinite(n)?n:0};
 const r2=(n:number)=>Math.round(n*100)/100;
@@ -25,7 +27,7 @@ type Day={emps:Emp[];att:any[];pays:any[];advs:any[];owed:Record<string,number>;
 async function loadDay(date:string):Promise<Day>{
  const [emps,att,pays,advs,defAll,payAll,advAll,dedAll]=await Promise.all([
   supabase.from('employees').select('id,name,rate,is_active,sort_order').eq('entity',ENT).order('name').then(chk),
-  supabase.from('staff_attendance').select('id,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted').eq('entity',ENT).eq('work_date',date).then(chk),
+  supabase.from('staff_attendance').select('id,employee_id,amount,extra_amount,deduct_amount,note,deferred,advance_deducted,updated_at').eq('entity',ENT).eq('work_date',date).then(chk),
   supabase.from('staff_wage_payments').select('id,employee_id,amount,note,is_offset,created_at').eq('entity',ENT).eq('pay_date',date).order('created_at').then(chk),
   supabase.from('staff_advances').select('id,employee_id,amount,payment_method,note,is_offset').eq('entity',ENT).eq('advance_date',date).then(chk),
   fetchAll('staff_attendance','id,employee_id,amount',q=>q.eq('entity',ENT).eq('deferred',true).lte('work_date',date)),
@@ -72,7 +74,7 @@ function Bal({b}:{b:number}){
 }
 export default function WageCard({today,readOnly}:{today:string;readOnly?:boolean}){
  const [date,setDate]=useState(today<START?START:today),[day,setDay]=useState<Day|null>(null),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
- const [draft,setDraft]=useState<Record<string,Dr>>({});
+ const [draft,setDraft]=useState<Record<string,Dr>>({}),[orig,setOrig]=useState('');
  const [mng,setMng]=useState(false),[nw,setNw]=useState({name:'',rate:''}),[rates,setRates]=useState<Record<string,string>>({});
  const [ordOv,setOrdOv]=useState<Record<string,number>>({});
  /* ☐ เหมือนเมื่อวาน (15 ธ.ค. 2569 บอสหนึ่ง "แก้เลย") — แบบเดียวกับหน้าร้านลาบ/ก๋วยเตี๋ยว/ซัน/เกด
@@ -99,7 +101,7 @@ export default function WageCard({today,readOnly}:{today:string;readOnly?:boolea
    const T=A(a.amount),X=A(a.extra_amount),H=A(a.deduct_amount),ded=Math.min(A(a.advance_deducted),T);
    const P=a.deferred?ckP:r2(T-ded+ckP+ckA);
    dr[e.id]={on:true,w:r2(T-X+H),x:X?String(X):'',h:H?String(H):'',p:String(P),note:a.note||'',tc:false};}
-  setDraft(dr);setRates(Object.fromEntries(x.emps.map(e=>[e.id,String(A(e.rate)||'')])));
+  setDraft(dr);setOrig(wageSig(dr));setRates(Object.fromEntries(x.emps.map(e=>[e.id,String(A(e.rate)||'')])));
  }catch(e){setErr('โหลดค่าแรงไม่ได้: '+(e as Error).message)}}
  useEffect(()=>{void reload(date)},[date]);
  const run=async(fn:()=>Promise<void>,ok:string)=>{setBusy(true);try{await fn();toast.success(ok);await reload();}catch(e){toast.error('บันทึกไม่ได้: '+(e as Error).message)}finally{setBusy(false)}};
@@ -216,7 +218,8 @@ export default function WageCard({today,readOnly}:{today:string;readOnly?:boolea
     </div>})}
    <p style={{margin:'6px 2px'}}>รวมค่าแรงวันนี้ <b>{fmt(sumT)}</b> · จ่ายเงินสดวันนี้ <b>{fmt(sumP)}</b> · <span style={{color:GREEN}}>ฝาก <b>{fmt(sumD)}</b></span></p>
   </div>}
-  {shown.length>0&&<button type="button" className="save" disabled={lock} onClick={save}>{busy?'กำลังบันทึก…':'บันทึกเช็คชื่อ'}</button>}
+  {shown.length>0&&<WageSave className="save" busy={busy} locked={readOnly||tooEarly} onSave={save} any={wageAny(draft)} changed={wageSig(draft)!==orig}
+   saved={att.length>0||pays.some(isCk)||advs.some(isCk)} at={wageSavedAt(att,[...pays,...advs].filter(isCk))}/>}
   {others.length>0&&<p className="muted">รายการจากหน้าคลังกลางวันนี้: {others.join(' · ')}</p>}
   <button type="button" className="expense-link" onClick={()=>setMng(!mng)}>{mng?'ปิด':'จัดการพนักงาน'}</button>
   {mng&&<><div className="expense-table"><table><thead><tr><th>ลำดับ</th><th>ชื่อ</th><th>ค่าแรง/วัน</th><th/></tr></thead><tbody>

@@ -66,8 +66,10 @@ with sync_playwright() as p:
     check("ทุกใบสมดุล", all(abs(sum(x[1] for x in L) - sum(x[2] for x in L)) < 0.01 for L in J.values()), J)
     check("หลังบันทึก ยอดตรง", [bal(pg, n) for n in "กขคจ"] == ["ค้างเบิก 200", "ค้างเบิก 700", "รวมฝาก 200", "ค้างเบิก 600"], [bal(pg, n) for n in "กขคจ"])
     check("โหลดใหม่ ค่ากลับมาครบ", (inp(pg, "ก", "จ่าย").input_value(), inp(pg, "ข", "จ่าย").input_value(), inp(pg, "จ", "รับเงิน").input_value()) == ("1000", "0", "1000"))
-    for n in "กข": inp(pg, n, "จ่าย").fill(inp(pg, n, "จ่าย").input_value())
-    for n in "คจ": inp(pg, n, "รับเงิน").fill(inp(pg, n, "รับเงิน").input_value())
+    # 25 ธ.ค. 2569: ค่าเหมือนเดิม = ปุ่มเขียวกดไม่ได้ → แตะทุกคน (เปลี่ยนแล้วใส่กลับ) + แก้หมายเหตุ ก ให้บันทึกซ้ำได้
+    for n in "กข": o = inp(pg, n, "จ่าย").input_value(); inp(pg, n, "จ่าย").fill("1"); inp(pg, n, "จ่าย").fill(o)
+    inp(pg, "ก", "หมายเหตุ").fill("แก้หมายเหตุ")
+    for n in "คจ": o = inp(pg, n, "รับเงิน").input_value(); inp(pg, n, "รับเงิน").fill("1"); inp(pg, n, "รับเงิน").fill(o)
     pg.locator(".wage-card button.save").click(); pg.wait_for_timeout(1200)
     check("บันทึกซ้ำ ไม่ซ้ำซ้อน", (len(db(pg, "staff_wage_payments")), len(db(pg, "staff_advances"))) == (len(P), len(V)))
     J2 = jr(pg); check("บันทึกซ้ำ ใบบัญชีเหมือนเดิม", {k: sorted(v) for k, v in J2.items()} == {k: sorted(v) for k, v in J.items()}, (J, J2))
