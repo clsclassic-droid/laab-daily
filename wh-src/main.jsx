@@ -28,7 +28,7 @@ const DRAW_TO = [...LOCS.filter(([k]) => k !== "main"), ["waste", "ของเ�
 // 30 พ.ย. 2569: ใบกำกับภาษีในนามร้าน (vat_entity) — VAT ซื้อลงร้านนั้นทันที ของเข้าคลังทุนไม่รวม VAT · 6 ธ.ค. 2569: ร้านลาบแยก VAT ซื้อแล้ว เลือกได้
 const VAT_ENTS = [["", "ร้านที่ได้ของ (เดิม)"], ["LS", "ร้านลาบ"], ["NS", "ร้านก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]];
 const VAT_ENT_NAME = Object.fromEntries(VAT_ENTS.filter(([k]) => k));
-const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"], ["make", "ใช้ทำของ"], ["waste", "เสีย"]];
+const FLOW_COLS = [["ls", "ร้านลาบ"], ["factory", "โรงลูกชิ้น"], ["gbs", "ซัน"], ["gbk", "เกด"], ["ns", "ก๋วยเตี๋ยว"], ["home", "บ้าน"], ["make", "ใช้ทำของ"], ["sale", "ขาย"], ["waste", "เสีย"]];
 const ENTS = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["NS", "ร้านก๋วยเตี๋ยว"]];
 const ENT_NAME = Object.fromEntries(ENTS);
 const PAY_FROM = [["pool", "กองกลาง"], ["drawer", "ลิ้นชักร้าน"], ["transfer", "โอน"]];
@@ -83,7 +83,7 @@ const errText = (e) => {
 };
 const monthStart = (d) => d.slice(0, 8) + "01";
 const monthEnd = (d) => { const [y, m] = d.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
-const ENT_ORDER = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ลูกชิ้นปิ้ง ซัน"], ["GBK", "ลูกชิ้นปิ้ง เกด"], ["NS", "ร้านก๋วยเตี๋ยว"]];
+const ENT_ORDER = [["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ลูกชิ้นปิ้ง ซัน"], ["GBK", "ลูกชิ้นปิ้ง เกด"], ["NS", "ร้านก๋วยเตี๋ยว"], ["WH", "คลังกลาง (ขายตรง)"]];   // WH = ขายจากคลังกลาง (30 ธ.ค. 2569 DB 73)
 
 /* ดึงทุกแถวทีละ 1,000 แล้วนับเทียบกับจำนวนจริง (ไม่ตรง = error) · q() สร้างคำค้นใหม่ทุกครั้ง */
 /* ลำดับพนักงาน (15 ธ.ค. 2569 บอสหนึ่ง) — sort_order ก่อน (ปุ่ม ▲▼) · ยังไม่มีลำดับ = ท้าย เรียงชื่อ */
@@ -1706,7 +1706,7 @@ const moveToFor = (from) => (from === "main" ? MOVE_TO : MOVE_TO.filter(([k]) =>
 /* ── ประวัติสินค้า (8 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 15:47) — ปุ่ม "ดูประวัติ" ในหน้าสต๊อก
    ทุกรายการของสินค้านี้ในเดือนที่เลือก เรียงวันที่: ซื้อ (ทุกที่ รวมซื้อให้ร้านตรง) · ย้าย · ของเสีย · ปรับยอด/นับ · ผลิต
    รายการล่าสุดอยู่บนสุด ยกมาต้นเดือนอยู่ล่างสุด (23 ธ.ค. 2569) · ยอดยกมาต้นเดือน + คงเหลือคลังกลางหลังแต่ละรายการ (คิดแบบเดียวกับ inv_main_stock) · ดึงทีละ 1,000 แถว + นับเทียบ (fetchAll) */
-const HIST_KIND = { draw: "ย้าย", return: "คืน", transfer: "ส่งต่อ", adjust: "ปรับยอด/นับ", produce: "ผลิต", waste: "ของเสีย", use: "ใช้ทำของ" };
+const HIST_KIND = { draw: "ย้าย", return: "คืน", transfer: "ส่งต่อ", adjust: "ปรับยอด/นับ", produce: "ผลิต", waste: "ของเสีย", use: "ใช้ทำของ", sale: "ขาย" };
 /* เลือกหน่วยที่แสดง (23 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 12:56 · inv_items.show_pack sql/65): หน่วยซื้อ (ถุง/ลัง) หรือหน่วยเล็ก (กก./ขวด)
    แค่การแสดงผล ข้อมูลเก็บเป็นหน่วยเล็กเสมอ · จำต่อสินค้าในฐานข้อมูล (ทุกเครื่องเห็นตรงกัน) · f = ตัวหาร/ตัวคูณ, u = ชื่อหน่วย */
 const canPack = (it) => !!(it && it.buy_unit && A(it.pack_qty) > 1);
@@ -1734,7 +1734,7 @@ function ItemPeek({ it, data, q, pk }) {
     const top = (t, col, d) => supabase.from(t).select(col).eq("item_id", it.id).lte(d, data.date).order(d, { ascending: false }).order("created_at", { ascending: false }).limit(PEEK_N);
     Promise.all([
       top("inv_purchases", "id,purchase_date,qty,unit_price,amount,for_loc,paid_from,paid_entity,vendor_name,note,created_at", "purchase_date"),
-      top("inv_moves", "id,move_date,kind,qty,from_loc,to_loc,source,note,created_at", "move_date"),
+      top("inv_moves", "id,move_date,kind,qty,from_loc,to_loc,source,note,created_at,amount,customer", "move_date"),
     ]).then(([p, m]) => { if (!live) return;
       setH([...chk(p).map((x) => ({ id: "p" + x.id, d: x.purchase_date, t: x.created_at || "", x, buy: true })), ...chk(m).map((x) => ({ id: "m" + x.id, d: x.move_date, t: x.created_at || "", x }))]
         .sort((a, b) => b.d.localeCompare(a.d) || b.t.localeCompare(a.t)).slice(0, PEEK_N));
@@ -1745,14 +1745,14 @@ function ItemPeek({ it, data, q, pk }) {
   const used = (h || []).some((e) => e.buy && USED_LOC.includes(e.x.for_loc) && !s[e.x.for_loc]);
   const line = (e) => { const x = e.x;
     if (e.buy) return x.paid_from === IC ? ["ย้าย", `${ENT_NAME[x.paid_entity] || x.paid_entity} → ${locName(x.for_loc)}`] : ["ซื้อ", `${x.vendor_name ? x.vendor_name + " → " : "ให้"}${locName(x.for_loc)}`];
-    return [x.source === "make" && x.kind === "produce" ? "ทำเอง" : HIST_KIND[x.kind] || x.kind, x.from_loc && x.to_loc ? `${locName(x.from_loc)} → ${locName(x.to_loc)}` : locName(x.to_loc || x.from_loc)]; };
+    return [x.source === "make" && x.kind === "produce" ? "ทำเอง" : HIST_KIND[x.kind] || x.kind, x.from_loc && x.to_loc ? `${locName(x.from_loc)} → ${locName(x.to_loc)}` : x.kind === "sale" ? `${x.customer || "ลูกค้า"} · ${fmt(x.amount, 2)} บ.` : locName(x.to_loc || x.from_loc)]; };
   return (
     <div className="qpeek">
       {!noStock && <div className="qpk-s"><span className="muted">เหลือในสต๊อก</span> {places.length ? places.map(([k, n], i) => <Fragment key={k}>{i > 0 && " · "}<b className={s[k] > 0 ? "" : "red"}>{n} {s[k] ? `${fmt(s[k] / vw.f)} ${vw.u}` : "หมด"}</b>
         {data.gbClosed && k in data.gbClosed && !data.gbClosed[k] && <span className="red small"> (ยังไม่ปิดยอด)</span>}</Fragment>) : <b>ไม่มีสต๊อก</b>}
         {used && <span className="small muted"> · ที่ซื้อให้ร้านตรง นับว่าใช้หมดแล้ว</span>}</div>}
       {err ? <p className="red small">โหลดประวัติไม่ได้: {err}</p> : !h ? <p className="muted small">กำลังโหลดประวัติ…</p> : !h.length ? <p className="muted small">ยังไม่มีประวัติซื้อ/ย้าย</p> : !all && (
-        <table className="qpk-t"><tbody>{h.map((e) => { const [k, t] = line(e), minus = e.x.kind === "waste" || (e.x.kind === "adjust" && e.x.from_loc && !e.x.to_loc); return (
+        <table className="qpk-t"><tbody>{h.map((e) => { const [k, t] = line(e), minus = e.x.kind === "waste" || e.x.kind === "sale" || (e.x.kind === "adjust" && e.x.from_loc && !e.x.to_loc); return (
           <tr key={e.id}><td className="nw muted">{dTH(e.d)}</td><td className={"nw b" + (k === "ซื้อ" ? "" : k === "ของเสีย" ? " red" : " mv")}>{k}</td><td>{t}{e.x.note ? <div className="small muted">{e.x.note}</div> : null}</td>
             <td className="r nw"><b>{minus ? "−" : ""}{fmt(A(e.x.qty) / vw.f)}</b> {vw.u}</td><td className="r nw muted">{e.buy && e.x.unit_price != null ? "× " + fmt(A(e.x.unit_price) * vw.f, 2) : ""}</td><td className="r nw">{e.buy ? fmt(e.x.amount, 2) : ""}</td></tr>); })}</tbody></table>)}
       {h && h.length > 0 && <button type="button" className="link small" onClick={() => setAll(!all)}>{all ? "ปิดประวัติทั้งหมด" : "ดูประวัติทั้งหมด"}</button>}
@@ -1768,7 +1768,7 @@ function ItemHistory({ item, date, pk, onUnit }) {
     const end = monthEnd(mon);
     Promise.all([
       fetchAll("inv_purchases", "id,purchase_date,qty,unit_price,amount,vat_amount,for_loc,paid_from,paid_entity,vendor_name,note,created_at", (q) => q.eq("item_id", item.id).lte("purchase_date", end)),
-      fetchAll("inv_moves", "id,move_date,kind,qty,from_loc,to_loc,source,note,created_at", (q) => q.eq("item_id", item.id).lte("move_date", end)),
+      fetchAll("inv_moves", "id,move_date,kind,qty,from_loc,to_loc,source,note,created_at,amount,customer", (q) => q.eq("item_id", item.id).lte("move_date", end)),
     ]).then(([ps, ms]) => {
       if (!live) return;
       const ev = [
@@ -1791,7 +1791,7 @@ function ItemHistory({ item, date, pk, onUnit }) {
       if (p.paid_from === IC) return <>ย้าย {ENT_NAME[p.paid_entity] || p.paid_entity} → {locName(p.for_loc)} <span className="small muted">(ตั้งหนี้ระหว่างร้าน)</span><div className="small muted">ราคาทุน {fmt(A(p.unit_price) * vw.f, 2)}/{vw.u} = {fmt(p.amount, 2)} บ.{p.note ? " · " + p.note : ""}</div></>;
       return <>ซื้อ{p.vendor_name ? " จาก" + p.vendor_name : ""} · ให้{locName(p.for_loc)}<div className="small muted">{fmt(A(p.unit_price) * vw.f, 2)}/{vw.u} = {fmt(p.amount, 2)} บ.{p.note ? " · " + p.note : ""}</div></>; }
     const x = e.m, k = x.source === "make" && x.kind === "produce" ? "ทำเอง" : HIST_KIND[x.kind] || x.kind;
-    const path = x.kind === "waste" ? `จาก${locName(x.from_loc)}` : x.from_loc && x.to_loc ? `${locName(x.from_loc)} → ${locName(x.to_loc)}` : x.to_loc ? `ที่${locName(x.to_loc)}` : `ที่${locName(x.from_loc)}`;
+    const path = x.kind === "sale" ? `${x.customer || "ลูกค้า"} · ${fmt(x.amount, 2)} บ.` : x.kind === "waste" ? `จาก${locName(x.from_loc)}` : x.from_loc && x.to_loc ? `${locName(x.from_loc)} → ${locName(x.to_loc)}` : x.to_loc ? `ที่${locName(x.to_loc)}` : `ที่${locName(x.from_loc)}`;
     return <>{x.kind === "waste" ? <span className="red">{k}</span> : k} {path}{x.note ? <div className="small muted">{x.note}</div> : null}</>;
   };
   const sign = (e) => (e.kind === "adjust" && e.m.from_loc && !e.m.to_loc ? "−" : e.main < 0 ? "−" : e.main > 0 ? "+" : "");
@@ -1993,7 +1993,7 @@ function StockTab({ data, reload, setMsg }) {
   const qs = q.trim();
   // หน่วยในช่องจำนวนตามที่เลือก (op.pk) → เก็บเป็นหน่วยเล็ก
   const n4 = (x) => Math.round(x * 10000) / 10000;
-  const pickU = (it, k) => { setOp((o) => (o && o.id === it.id ? { ...o, pk: k, qty: "" } : o)); setView(it, k).then(() => tick((n) => n + 1)); };
+  const pickU = (it, k) => { setOp((o) => (o && o.id === it.id ? { ...o, pk: k, qty: "", price: "" } : o)); setView(it, k).then(() => tick((n) => n + 1)); };
   const [lowOn, setLowOn] = useState(false);   // 22 ธ.ค.: ดูเฉพาะใกล้หมด
   const allRows = data.items.map((it) => ({ it, s: data.stockById[it.id] }));
   const rows = allRows.filter(({ it, s }) => s && (all || A(s.qty) !== 0) && (!qs || it.name.includes(qs)));
@@ -2011,7 +2011,7 @@ function StockTab({ data, reload, setMsg }) {
   const cats = [...new Set(shownRows.map(({ it }) => it.category || ""))];
   const totalVal = r2(rows.reduce((t, { s }) => t + A(s.value), 0));
 
-  const openRow = (it) => { setErr(""); setOp((o) => (o && o.id === it.id && !o.editId ? null : { id: it.id, from: "main", to: o?.to && o.to !== "waste" ? o.to : "ls", qty: "", note: "", editId: null, pk: viewOf(it).pk })); };
+  const openRow = (it) => { setErr(""); setOp((o) => (o && o.id === it.id && !o.editId ? null : { id: it.id, from: "main", to: o?.to && o.to !== "waste" && o.to !== "sale" ? o.to : "ls", qty: "", note: "", editId: null, pk: viewOf(it).pk })); };
   const save = async (waste) => {
     setErr("");
     const it = data.itemById[op.id], to = waste ? "waste" : op.to, ov = viewOf(it, op.pk), qty = n4(A(op.qty) * ov.f), said = `${fmt(A(op.qty))} ${ov.u}`;
@@ -2040,15 +2040,41 @@ function StockTab({ data, reload, setMsg }) {
     } catch (e) { setErr(errText(e)); }
     setBusy(false);
   };
+  /* 30 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 14:17 (DB 73): ขายจากคลังกลางให้ลูกค้าตรง = ยอดขายของคลังกลาง (กิจการ WH) ไม่ใช่ของร้านไหน
+     ราคาต่อหน่วยที่แสดง (รวม VAT) · amount = ยอดรวม · เงินสด = เข้ากองกลาง · โอนเข้าบัญชีร้าน = เงินกองกลางเข้าบัญชีร้าน ไม่นับเป็นยอดขายร้าน */
+  const saleAmt = (o) => (o.keep && o.keep.qty === o.qty && o.keep.price === o.price ? o.keep.amt : r2(A(o.qty) * A(o.price)));   // แก้แค่ชื่อ/ที่รับเงิน ยอดเดิมไม่เพี้ยน
+  const startSale = () => { setErr(""); setOp((o) => ({ ...o, to: "sale", from: "main", price: "", customer: "", pay: "pool" })); };
+  const saveSale = async () => {
+    setErr("");
+    const it = data.itemById[op.id], ov = viewOf(it, op.pk), qty = n4(A(op.qty) * ov.f), amt = saleAmt(op);
+    if (!(qty > 0)) return setErr("ใส่จำนวน");
+    if (!(amt > 0)) return setErr("ใส่ราคาขาย");
+    setBusy(true);
+    try {
+      const row = { move_date: data.date, kind: "sale", item_id: op.id, qty, from_loc: "main", to_loc: null, source: "wh-sale", amount: amt,
+        sale_to: isMe(op.pay) ? "ME" : op.pay, personal_bank_id: meId(op.pay), customer: op.customer.trim() || null, note: op.note.trim() || null };
+      if (op.editId) chk(await supabase.from("inv_moves").update(row).eq("id", op.editId));
+      else chk(await supabase.from("inv_moves").insert(row));
+      setMsg(op.editId ? "แก้แล้ว" : `ขาย ${it?.name} ${fmt(A(op.qty))} ${ov.u} = ${fmt(amt, 2)} บาท แล้ว`);
+      setOp(null); await reload();
+    } catch (e) { setErr(errText(e)); }
+    setBusy(false);
+  };
+  const editSale = (m) => { setErr(""); const mi = data.itemById[m.item_id], mv = viewOf(mi), even = Math.abs(r2(A(m.qty) / mv.f) * mv.f - A(m.qty)) < 1e-6, f = even ? mv.f : 1;
+    const qty = String(even ? r2(A(m.qty) / f) : A(m.qty)), price = String(n4(A(m.amount) / (A(m.qty) / f)));
+    setOp({ id: m.item_id, from: "main", to: "sale", qty, price, customer: m.customer || "", pay: m.sale_to === "ME" ? (m.personal_bank_id ? "ME:" + m.personal_bank_id : ME) : m.sale_to, pk: even && mv.pk, note: m.note || "", editId: m.id, keep: { qty, price, amt: A(m.amount) } });
+    window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const saleTo = (m) => (m.sale_to === "pool" ? "เงินสด กองกลาง" : (trAccs(m.personal_bank_id ? "ME:" + m.personal_bank_id : m.sale_to).find(([k]) => k === (m.personal_bank_id ? "ME:" + m.personal_bank_id : m.sale_to)) || [, "โอน"])[1]);
   const edit = (m) => { setErr(""); const mi = data.itemById[m.item_id], mv = viewOf(mi), even = Number.isInteger(n4(A(m.qty) / mv.f * 100)) && Math.abs(r2(A(m.qty) / mv.f) * mv.f - A(m.qty)) < 1e-6;   // หารไม่ลงตัว = แก้เป็นหน่วยเล็ก กันเศษเพี้ยน
     setOp({ id: m.item_id, to: m.kind === "waste" ? "waste" : m.to_loc, qty: String(even ? r2(A(m.qty) / mv.f) : m.qty), pk: even && mv.pk, note: m.note || "", editId: m.id }); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const del = async (m) => {
     const it = data.itemById[m.item_id];
-    if (!window.confirm(`ลบ${m.kind === "waste" ? "ของเสีย" : "การย้าย"} "${it?.name}" ${qv(it, m.qty)} ${viewOf(it).u}${m.to_loc ? " ไป" + (LOC_NAME[m.to_loc] || "") : ""} ? (ของจะกลับเข้าคลัง)`)) return;
+    if (!window.confirm(`ลบ${m.kind === "waste" ? "ของเสีย" : m.kind === "sale" ? "การขาย" : "การย้าย"} "${it?.name}" ${qv(it, m.qty)} ${viewOf(it).u}${m.to_loc ? " ไป" + (LOC_NAME[m.to_loc] || "") : ""} ? (ของจะกลับเข้าคลัง)`)) return;
     try { chk(await supabase.from("inv_moves").delete().eq("id", m.id)); setMsg("ลบแล้ว"); await reload(); }
     catch (e) { window.alert(errText(e)); }
   };
-  const draws = data.moves.filter((m) => !m.make_id).sort((a, b) => a.created_at.localeCompare(b.created_at));   // ทำของ แสดงในการ์ด "ทำของ"
+  const sales = data.moves.filter((m) => m.kind === "sale").sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+  const draws = data.moves.filter((m) => !m.make_id && m.kind !== "sale").sort((a, b) => a.created_at.localeCompare(b.created_at));   // ทำของ แสดงในการ์ด "ทำของ"
   // ราคาทุนตอนย้ายจากร้านอื่น = ราคาเฉลี่ยคลังกลาง (ไม่รวม VAT) · ไม่มี → ราคาซื้อครั้งก่อน
   const icCost = (it) => { const a = A(data.stockById[it?.id]?.avg_cost); return r2(a > 0 ? a : A(data.lastBy[it?.id]?.unit_price)); };
   const icMoves = data.purchases.filter((p) => p.paid_from === IC && stockItem(data, p.item_id)).sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -2070,13 +2096,13 @@ function StockTab({ data, reload, setMsg }) {
   const renderRow = (it, s) => {
     const on = op && op.id === it.id, w = on ? viewOf(it, op.pk) : viewOf(it), oq = on ? n4(A(op.qty) * w.f) : 0;   // oq = จำนวนที่พิมพ์ เป็นหน่วยเล็ก
     const cost = on && oq > 0 && s ? r2(oq * A(s.avg_cost)) : null;
-    const isWaste = on && op.to === "waste", fromShop = on && !op.editId && !isWaste && op.from && op.from !== "main";
+    const isWaste = on && op.to === "waste", isSale = on && op.to === "sale", fromShop = on && !op.editId && !isWaste && op.from && op.from !== "main";
     // 19 ธ.ค. 2569 บอสหนึ่ง "แก้เลย" 15:42: ยอดของร้านต้นทาง ณ สิ้นวัน (inv_loc_stock) · ร้านลาบ/ก๋วยเตี๋ยว นับเฉพาะของที่ตั้งนับทุกวัน
     const fl = on ? op.from || "main" : "main";
     const hasQ = fl === "main" ? A(s?.qty) : A(data.locStock.find((x) => x.item_id === it.id && x.location === fl)?.qty);
     const noCount = (fl === "ls" || fl === "ns") && it.shop_count !== "daily";
     const notClosed = data.gbClosed && fl in data.gbClosed && !data.gbClosed[fl];
-    const over = on && !isWaste && !op.editId && !noCount && oq > 0 && oq > hasQ;
+    const over = on && !isWaste && !isSale && !op.editId && !noCount && oq > 0 && oq > hasQ;
     const pickFrom = (k) => { const ok = moveToFor(k).some(([x]) => x === op.to); setOp({ ...op, from: k, to: ok ? op.to : (moveToFor(k)[0] || ["ls"])[0] }); };
     return (
       <div key={it.id} className={"qi st" + (on ? " on" : "")}>
@@ -2088,28 +2114,37 @@ function StockTab({ data, reload, setMsg }) {
         <div className="sq"><b className={A(s?.qty) < 0 ? "red" : ""}>{s ? fmt(A(s.qty) / w.f) : "0"}</b> {on && canPack(it) ? <UnitTap it={it} u={w.u} onTap={() => pickU(it, !w.pk)} /> : <span className="qu">{w.u}</span>}
           {s && A(s.value) ? <small className="muted"> · {fmt(s.value, 0)} บ.</small> : null}</div>
         {on && <div className="qopt sto">
-          {op.editId && <p className="warn small" style={{ flexBasis: "100%", margin: "4px 0" }}>กำลังแก้รายการ{isWaste ? "ของเสีย" : "ย้าย"}วันนี้</p>}
-          {!isWaste && !op.editId && <div className="stto">ย้ายจาก <div className="segbar" role="group" aria-label="ย้ายจาก">{MOVE_FROM.map(([k, t]) => (
+          {op.editId && <p className="warn small" style={{ flexBasis: "100%", margin: "4px 0" }}>กำลังแก้รายการ{isWaste ? "ของเสีย" : isSale ? "ขาย" : "ย้าย"}วันนี้</p>}
+          {isSale && <p className="b" style={{ flexBasis: "100%", margin: "4px 0" }}>ขายจากคลังกลาง <span className="small muted">· ยอดขายเป็นของคลังกลาง</span></p>}
+          {!isWaste && !isSale && !op.editId && <div className="stto">ย้ายจาก <div className="segbar" role="group" aria-label="ย้ายจาก">{MOVE_FROM.map(([k, t]) => (
             <button key={k} type="button" className={(op.from || "main") === k ? "on" : ""} onClick={() => pickFrom(k)}>{t}</button>))}</div>
             <span className="small stfrom">{noCount ? <span className="muted">{LOC_NAME[fl]}: ไม่ได้นับสต๊อก</span>
               : <>{fl === "main" ? "คลังกลาง" : LOC_NAME[fl]}{hasQ ? <>มี <b className={hasQ < 0 ? "red" : ""}>{fmt(hasQ / w.f)}</b> {w.u}</> : <span className="red">ไม่มี</span>}
                 {notClosed && <span className="red"> (ยังไม่ปิดยอด)</span>}{over && <b className="red"> · เกินที่มี ({fmt(hasQ / w.f)})</b>}</>}</span></div>}
-          {!isWaste && <div className="stto">ย้ายไป <div className="segbar" role="group" aria-label="ย้ายไป">{moveToFor(fromShop ? op.from : "main").map(([k, t]) => (
+          {!isWaste && !isSale && <div className="stto">ย้ายไป <div className="segbar" role="group" aria-label="ย้ายไป">{moveToFor(fromShop ? op.from : "main").map(([k, t]) => (
             <button key={k} type="button" className={op.to === k ? "on" : ""} onClick={() => setOp({ ...op, to: k })}>{t}</button>))}</div></div>}
           <label className="stq">จำนวน<input inputMode="decimal" placeholder="—" value={op.qty} autoFocus
             onChange={(e) => setOp({ ...op, qty: e.target.value.replace(/[^0-9.]/g, "") })} />{canPack(it) ? null : <span className="qu">{it.unit}</span>}</label>
           {canPack(it) && <span className="stu"><UnitTap it={it} u={w.u} onTap={() => pickU(it, !w.pk)} />{w.pk && oq > 0 && <span className="small muted"> = {fmt(oq)} {it.unit}</span>}</span>}
+          {isSale && <><label className="stq">ราคาต่อ{w.u}<input id="sale-price" inputMode="decimal" placeholder="—" value={op.price} onChange={(e) => { setErr(""); setOp({ ...op, price: e.target.value.replace(/[^0-9.]/g, "") }); }} /><span className="qu">บาท</span></label>
+            <label className="stn">รับเงิน<select id="sale-pay" value={op.pay} onChange={(e) => setOp({ ...op, pay: e.target.value })}>
+              <option value="pool">เงินสด เข้ากองกลาง</option>{trAccs(op.pay).map(([k, t]) => <option key={k} value={k}>โอนเข้า{t}</option>)}</select></label>
+            <label className="stn">ลูกค้า<input id="sale-cust" placeholder="ไม่ใส่ก็ได้" value={op.customer} onChange={(e) => setOp({ ...op, customer: e.target.value })} /></label></>}
           <label className="stn">หมายเหตุ<input value={op.note} onChange={(e) => setOp({ ...op, note: e.target.value })} /></label>
           <div className="sta">
-            {(!op.editId || !isWaste) && <button disabled={busy} onClick={() => save(false)}>{busy ? "กำลังบันทึก…" : op.editId ? "บันทึกที่แก้" : "ย้าย"}</button>}
-            {(!op.editId || isWaste) && !fromShop && <button className="ghost red" disabled={busy} onClick={() => save(true)}>{op.editId ? "บันทึกของเสียที่แก้" : "ของเสีย"}</button>}
+            {isSale && <button disabled={busy} onClick={saveSale}>{busy ? "กำลังบันทึก…" : op.editId ? "บันทึกที่แก้" : "บันทึกขาย"}</button>}
+            {!isSale && (!op.editId || !isWaste) && <button disabled={busy} onClick={() => save(false)}>{busy ? "กำลังบันทึก…" : op.editId ? "บันทึกที่แก้" : "ย้าย"}</button>}
+            {!isSale && !op.editId && !fromShop && <button className="ghost" disabled={busy} onClick={startSale}>ขาย</button>}
+            {!isSale && (!op.editId || isWaste) && !fromShop && <button className="ghost red" disabled={busy} onClick={() => save(true)}>{op.editId ? "บันทึกของเสียที่แก้" : "ของเสีย"}</button>}
             <button className="ghost" onClick={() => setOp(null)}>ยกเลิก</button>
             <button type="button" className="ghost" onClick={() => setHist(hist === it.id ? null : it.id)}>{hist === it.id ? "ปิดประวัติ" : "ดูประวัติ"}</button>
           </div>
           {fromShop && oq > 0 && <p className="small muted" style={{ flexBasis: "100%", margin: "2px 0" }}>{icCost(it) > 0
             ? <>{LOC_NAME[op.to]}ค้าง{LOC_NAME[op.from]} {fmt(r2(oq * icCost(it)), 2)} บาท (ราคาทุน {fmt(icCost(it) * w.f, 2)}/{w.u}) · ตั้งหนี้ระหว่างร้านให้เอง · คลังกลางไม่ลด</>
             : <span className="red">สินค้านี้ยังไม่มีราคาทุน</span>}</p>}
-          {cost != null && !fromShop && <p className="small muted" style={{ flexBasis: "100%", margin: "2px 0" }}>{isWaste
+          {isSale && cost != null && saleAmt(op) > 0 && <p className="small" id="sale-sum" style={{ flexBasis: "100%", margin: "2px 0" }}>ยอดขาย <b>{fmt(saleAmt(op), 2)}</b> · ต้นทุน {fmt(cost, 2)} · {saleAmt(op) < cost ? <b className="red">ขาดทุน {fmt(r2(cost - saleAmt(op)), 2)}</b> : <>กำไร <b>{fmt(r2(saleAmt(op) - cost), 2)}</b></>} บาท <span className="muted">(ก่อนหัก VAT ขาย {fmt(r2(saleAmt(op) * 7 / 107), 2)})</span></p>}
+          {isSale && !op.editId && oq > A(s?.qty) && <p className="red b" style={{ flexBasis: "100%", margin: 0 }}>เกินที่มี ({fmt(A(s?.qty) / w.f)} {w.u})</p>}
+          {cost != null && !fromShop && !isSale && <p className="small muted" style={{ flexBasis: "100%", margin: "2px 0" }}>{isWaste
             ? <>ของเสีย: ตัดออกจากคลังกลาง ไม่เป็นต้นทุนของร้านไหน · ประมาณ {fmt(cost, 2)} บาท</>
             : <>ต้นทุนของ{LOC_NAME[op.to]} ประมาณ {fmt(cost, 2)} บาท (ราคาเฉลี่ย {fmt(A(s.avg_cost) * w.f, 2)}/{w.u} ไม่รวม VAT){oq > A(s.qty) && op.editId ? <b className="red"> · เกินที่มี ({fmt(A(s.qty) / w.f)})</b> : null}</>}</p>}
           {err && <p className="red" style={{ flexBasis: "100%", margin: 0 }}>{err}</p>}
@@ -2137,7 +2172,7 @@ function StockTab({ data, reload, setMsg }) {
           <label className="chk"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> แสดงที่หมดแล้ว</label>
           {low && <button type="button" className="ghost" onClick={() => setLowOn(false)}>ดูทั้งหมด</button>}
         </div>
-        <p className="small muted">แตะชื่อสินค้า → เลือกร้าน ใส่จำนวน → กด "ย้าย" (ร้านนั้นใช้ไป เป็นต้นทุนของร้าน) หรือ "ของเสีย" · ร้านเอาของจากร้านอื่น เลือก "ย้ายจาก" เป็นร้านนั้น (ตั้งหนี้ระหว่างร้าน คลังกลางไม่ลด) · ตั้งเตือนของใกล้หมดได้ในช่องล่างสุดของแต่ละรายการ</p>
+        <p className="small muted">แตะชื่อสินค้า → เลือกร้าน ใส่จำนวน → กด "ย้าย" (ร้านนั้นใช้ไป เป็นต้นทุนของร้าน) หรือ "ขาย" (ลูกค้ามาซื้อจากคลังกลางตรง) หรือ "ของเสีย" · ร้านเอาของจากร้านอื่น เลือก "ย้ายจาก" เป็นร้านนั้น (ตั้งหนี้ระหว่างร้าน คลังกลางไม่ลด) · ตั้งเตือนของใกล้หมดได้ในช่องล่างสุดของแต่ละรายการ</p>
         {editOnly && renderRow(editOnly, data.stockById[editOnly.id])}
         {!shownRows.length ? <p className="muted">{qs ? "ไม่พบ" : "ยังไม่มีของในคลังกลาง — ของที่ซื้อแบบ คชจ.ของ คลังกลาง จะมาอยู่ที่นี่"}</p> :
           cats.map((c) => { const inCat = shownRows.filter(({ it }) => (it.category || "") === c);
@@ -2172,6 +2207,21 @@ function StockTab({ data, reload, setMsg }) {
           </table></div>)}
       </div>
 
+      {sales.length > 0 && <div className="card" id="wh-sales">
+        <h2>ขายจากคลังกลาง วันนี้ ({sales.length} รายการ)</h2>
+        <div className="scroll"><table className="grid">
+          <thead><tr><th>สินค้า</th><th>จำนวน</th><th>ราคา</th><th>ยอดขาย</th><th>ต้นทุน</th><th style={{ textAlign: "left" }}>รับเงิน</th><th></th></tr></thead>
+          <tbody>{sales.map((m) => { const it = data.itemById[m.item_id] || {}, v = viewOf(it); return (
+            <tr key={m.id} style={op?.editId === m.id ? { background: "var(--warn)" } : null}>
+              <td>{it.name}{m.customer || m.note ? <div className="small muted">{[m.customer, m.note].filter(Boolean).join(" · ")}</div> : null}</td>
+              <td className="r nw">{qv(it, m.qty)} {v.u}</td><td className="r">{fmt(A(m.amount) / (A(m.qty) / v.f), 2)}</td><td className="r b">{fmt(m.amount, 2)}</td>
+              <td className="r">{fmt(r2(A(m.qty) * (A(m.unit_cost) + A(m.unit_vat))), 2)}</td><td className="small">{saleTo(m)}</td>
+              <td className="nw"><button className="link" onClick={() => editSale(m)}>แก้</button><button className="link red" onClick={() => del(m)}>ลบ</button></td></tr>); })}</tbody>
+          <tfoot><tr><td>รวม</td><td></td><td></td><td className="r">{fmt(r2(sales.reduce((t, m) => t + A(m.amount), 0)), 2)}</td><td className="r">{fmt(r2(sales.reduce((t, m) => t + A(m.qty) * (A(m.unit_cost) + A(m.unit_vat)), 0)), 2)}</td><td></td><td></td></tr></tfoot>
+        </table></div>
+        <p className="small muted">ยอดขายรวม VAT · เป็นยอดขายของคลังกลาง (แถว "คลังกลาง (ขายตรง)" หน้าภาพรวม) · เงินที่โอนเข้าบัญชีร้านไม่นับเป็นยอดขายของร้านนั้น</p>
+      </div>}
+
       {!loc && <StockTable data={data} all={all} setAll={setAll} />}
     </>
   );
@@ -2183,7 +2233,7 @@ function monthFlow(data) {
   for (const m of data.monthMoves) {
     const q = A(m.qty), v = r2(q * (A(m.unit_cost) + A(m.unit_vat)));
     let col, sg;
-    if (m.from_loc === "main") { col = m.kind === "waste" ? "waste" : m.kind === "use" ? "make" : m.to_loc; sg = 1; }
+    if (m.from_loc === "main") { col = m.kind === "waste" ? "waste" : m.kind === "sale" ? "sale" : m.kind === "use" ? "make" : m.to_loc; sg = 1; }
     else if (m.to_loc === "main") { col = m.from_loc; sg = -1; }
     if (!col) continue;
     const x = (f[m.item_id] ||= {});
@@ -2270,7 +2320,7 @@ function downloadCsv(name, head, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 const LOC_ALL = { ...LOC_NAME, main: "คลังกลาง" };
-const KIND_NAME = { draw: "เบิก", waste: "ของเสีย", transfer: "ย้าย", return: "คืน", produce: "ผลิต", adjust: "ปรับยอดนับ", use: "ใช้ทำของ", purchase: "ซื้อ" };
+const KIND_NAME = { draw: "เบิก", waste: "ของเสีย", transfer: "ย้าย", return: "คืน", produce: "ผลิต", adjust: "ปรับยอดนับ", use: "ใช้ทำของ", purchase: "ซื้อ", sale: "ขาย" };
 async function exportCsv(kind, data) {
   const from = monthStart(data.date), to = monthEnd(data.date), ym = data.date.slice(0, 7);
   const it = (id) => data.itemById[id] || {};
@@ -2286,9 +2336,9 @@ async function exportCsv(kind, data) {
   if (kind === "move") {
     const rows = await fetchAll("inv_moves", "*", (q) => q.gte("move_date", from).lte("move_date", to));
     rows.sort((a, b) => a.move_date.localeCompare(b.move_date) || a.created_at.localeCompare(b.created_at));
-    downloadCsv(`ย้ายของ-เบิก-ของเสีย-${ym}.csv`, ["วันที่", "ประเภท", "รายการ", "จำนวน", "หน่วย", "จาก", "ไป", "ต้นทุน/หน่วย", "VAT/หน่วย", "ต้นทุนรวม", "ลงจากหน้า", "หมายเหตุ"],
+    downloadCsv(`ย้ายของ-เบิก-ของเสีย-${ym}.csv`, ["วันที่", "ประเภท", "รายการ", "จำนวน", "หน่วย", "จาก", "ไป", "ต้นทุน/หน่วย", "VAT/หน่วย", "ต้นทุนรวม", "ลงจากหน้า", "หมายเหตุ", "ยอดขาย (รวม VAT)", "ลูกค้า"],
       rows.map((m) => [m.move_date, KIND_NAME[m.kind] || m.kind, it(m.item_id).name, m.qty, it(m.item_id).unit, LOC_ALL[m.from_loc] || "", LOC_ALL[m.to_loc] || "",
-        m.unit_cost ?? "", m.unit_vat ?? "", m.unit_cost != null ? r2(A(m.qty) * (A(m.unit_cost) + A(m.unit_vat))) : "", m.source, m.note]));
+        m.unit_cost ?? "", m.unit_vat ?? "", m.unit_cost != null ? r2(A(m.qty) * (A(m.unit_cost) + A(m.unit_vat))) : "", m.source, m.note, m.kind === "sale" ? m.amount : "", m.customer || ""]));
     return rows.length;
   }
   if (kind === "pay") {
@@ -2362,7 +2412,7 @@ function OverviewTab({ data, setTab, setMsg }) {
   const stockVal = r2(data.stock.reduce((t, s) => t + A(s.value), 0));
   const debt = r2(data.credits.reduce((t, p) => t + Math.max(0, A(p.amount) - (data.paidBy[p.id] || 0)), 0));
   let drawVal = 0, wasteVal = 0;
-  for (const f of Object.values(flow)) for (const [k, v] of Object.entries(f)) if (k.startsWith("v_")) { if (k === "v_waste") wasteVal += v; else drawVal += v; }
+  for (const f of Object.values(flow)) for (const [k, v] of Object.entries(f)) if (k.startsWith("v_")) { if (k === "v_waste") wasteVal += v; else if (k !== "v_sale") drawVal += v; }
   const openBills = data.bills.filter((b) => billLeft(data, b) > 0.004).length;
   const ym = data.date.slice(0, 7), lowN = data.items.filter((it) => isLow(data, it)).length;
   const Stat = ({ t, v, sub, red }) => <div className="stat"><small>{t}</small><b className={red ? "red" : ""}>{v}</b>{sub && <small className="muted">{sub}</small>}</div>;
@@ -2399,7 +2449,7 @@ function OverviewTab({ data, setTab, setMsg }) {
             <tfoot><tr><td>{icShow ? "รวม (ยอดจริง)" : "รวม"}</td><td className="r">{fmt(r2(T.sales - (icShow ? icS : 0)), 2)}</td><td className="r">{fmt(r2(T.cost - (icShow ? icC : 0)), 2)}</td><td className="r">{fmt(r2(T.exp), 2)}</td><td className="r">{fmt(r2(T.profit + (icShow ? icC - icS : 0)), 2)}</td>
               <td className="r">{fmt(r2(T.vdue), 2)}</td><td className="r b">{fmt(r2(T.after + (icShow ? icC - icS : 0)), 2)}</td></tr></tfoot>
           </table></div>)}
-        <p className="small muted">จากสมุดบัญชีของแต่ละร้าน (ลงจากหน้าร้าน + หน้าคลังกลาง) · ต้นทุนรวม VAT ซื้อ · VAT ต้องจ่าย = VAT ขาย − VAT ซื้อของเดือนนี้ (VAT ในบัญชีเริ่ม ธ.ค. 69 · โรงลูกชิ้นไม่คิด VAT ของที่ส่งร้านในชื่อเดียวกัน) · ยังไม่หักภาษีเงินได้
+        <p className="small muted">จากสมุดบัญชีของแต่ละร้าน (ลงจากหน้าร้าน + หน้าคลังกลาง) · ต้นทุนรวม VAT ซื้อ · VAT ต้องจ่าย = VAT ขาย − VAT ซื้อของเดือนนี้ (VAT ในบัญชีเริ่ม ธ.ค. 69 · โรงลูกชิ้นไม่คิด VAT ของที่ส่งร้านในชื่อเดียวกัน) · คลังกลาง (ขายตรง) = ของที่กดปุ่ม "ขาย" หน้าสต๊อก · ยังไม่หักภาษีเงินได้
           · โรงลูกชิ้นยังไม่มีต้นทุนก่อน พ.ย. 69 · ลูกชิ้นปิ้งยังไม่หักต้นทุนลูกชิ้น · ไม่แสดงเงินคงเหลือ เพราะบัญชียังไม่มียอดเงินตั้งต้น</p>
       </div>
       <SalesChart supabase={supabase} date={data.date} stamp={data} errText={errText} />
@@ -2944,7 +2994,7 @@ function FixedTab({ date, setMsg }) {
    ต้องจ่าย = ภาษีขาย − ภาษีซื้อ สะสม ณ สิ้นเดือน (หลังหักเดือนที่จ่ายแล้ว) · จ่ายไม่ตรง → ส่วนต่างลง 6380 ปรับปรุง VAT
    21 ธ.ค. 2569 บอสหนึ่งเลือก "แบบใหม่" (sql/56_vat_group.sql): แยกตามชื่อผู้เสียภาษี — ก๋วยเตี๋ยว+โรงลูกชิ้น+ซัน+เกด ยื่นใบเดียว
    (เงินออกจากร้านก๋วยเตี๋ยว ร้านอื่นในกลุ่มค้างร้านก๋วยเตี๋ยว) · ร้านลาบยื่นแยก · โรงลูกชิ้นคิด VAT ขายเฉพาะขายข้างนอก */
-const VAT_GROUPS = [["NS", "ชื่อร้านก๋วยเตี๋ยว", [["NS", "ก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"]]],
+const VAT_GROUPS = [["NS", "ชื่อร้านก๋วยเตี๋ยว", [["NS", "ก๋วยเตี๋ยว"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["WH", "คลังกลาง"]]],
   ["LS", "ชื่อร้านลาบ", [["LS", "ร้านลาบ"]]]];
 function VatCard({ period, date, setMsg }) {
   const [rows, setRows] = useState(null), [err, setErr] = useState(""), [pay, setPay] = useState(null), [busy, setBusy] = useState(false);
@@ -3009,14 +3059,14 @@ function VatCard({ period, date, setMsg }) {
                     <label style={{ flex: "1 1 120px" }}>หมายเหตุ<input value={pay.note} onChange={(ev) => setPay({ ...pay, note: ev.target.value })} style={{ width: "100%" }} /></label>
                   </div>
                   {A(pay.amt) !== gdue && pay.amt !== "" && <p className="small muted">ต่างจากที่ระบบคิด {fmt(r2(A(pay.amt) - gdue), 2)} บาท → ลงบัญชี "ปรับปรุง VAT" ของร้าน{multi ? "ก๋วยเตี๋ยว" : "นี้"} (เช่น ค่าปรับ/เงินเพิ่ม หรือ VAT ซื้อที่ระบบไม่มี)</p>}
-                  {multi && <p className="small muted">เงินออกจากร้านก๋วยเตี๋ยว · ส่วนของโรงลูกชิ้น/ซัน/เกด ขึ้นเป็นหนี้ระหว่างร้าน (ค้างร้านก๋วยเตี๋ยว)</p>}
+                  {multi && <p className="small muted">เงินออกจากร้านก๋วยเตี๋ยว · ส่วนของโรงลูกชิ้น/ซัน/เกด ขึ้นเป็นหนี้ระหว่างร้าน (ค้างร้านก๋วยเตี๋ยว) · ส่วนของคลังกลาง (ของที่ขายตรง) ถือเป็นเงินกองกลาง ไม่ตั้งหนี้</p>}
                   <div className="row"><button disabled={busy} onClick={() => save(gdue)}>{busy ? "กำลังบันทึก…" : "บันทึกจ่าย VAT"}</button>
                     <button className="ghost" onClick={() => setPay(null)}>ยกเลิก</button></div>
                 </td></tr>}
               </React.Fragment>);
           })}</tbody>
         </table></div>)}
-      <p className="small muted">แยกตามชื่อผู้เสียภาษี: ก๋วยเตี๋ยว โรงลูกชิ้น ซัน เกด ชื่อเดียวกัน ยื่นใบเดียว · ร้านลาบยื่นแยก ·
+      <p className="small muted">แยกตามชื่อผู้เสียภาษี: ก๋วยเตี๋ยว โรงลูกชิ้น ซัน เกด และของที่ขายจากคลังกลาง ชื่อเดียวกัน ยื่นใบเดียว · ร้านลาบยื่นแยก ·
         VAT ขาย = ยอดขายรวม VAT × 7/107 (ตั้งให้อัตโนมัติทุกครั้งที่เปิดกล่องนี้ ตั้งแต่ ธ.ค. 69) · โรงลูกชิ้นรวมค่าส่งที่เก็บจากลูกค้าด้วย แต่ไม่คิด VAT ของที่ส่งร้านในชื่อเดียวกัน (ก๋วยเตี๋ยว/ส.1/ซัน/เกด) ·
         VAT ซื้อ = จากใบกำกับที่จดในหน้าซื้อของ · ยื่นจริงต่างจากระบบ → ส่วนต่างลง "ปรับปรุง VAT" ให้เอง</p>
     </div>
@@ -3144,6 +3194,7 @@ function bankEditPath(r) {
   if (r.src_kind === "purchase" && r.source_id) return "wh/?tab=buy&find=" + r.source_id;
   if (r.src_kind === "shop") return PB_SHOP[r.entity] ?? null;
   if (r.src_kind === "icpay") return "wh/?tab=ic";
+  if (r.src_kind === "whsale") return "wh/?tab=stock";   // ขายจากคลังกลาง (DB 73)
   if (r.src_kind === "fixed") return "wh/?tab=fixed";
   if (String(r.voucher_no || "").startsWith("IC-")) return null;
   if (r.source_type === "gb_tr_ft") return BANK_SHOP.GBS;   // ลูกค้าซันโอนเข้าบัญชีโรงงาน → แก้ที่หน้าซัน

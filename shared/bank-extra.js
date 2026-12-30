@@ -3,7 +3,7 @@
    · คชจ.คงที่ที่จ่ายโอน: นับตาม "วันที่โอน" (monthly_expenses.pay_date) ไม่ใช่วันลงใบ (ใบลงวันสิ้นเดือนใบเดียว)
      ไม่มีวันที่โอน = นับวันสิ้นเดือน เท่ากับวันลงใบ
    คืน [{ title, amt }] — amt บวก = เงินออก · ลบ = เงินเข้า */
-export const BANK_EXTRA_SOURCES = ["vat_payment", "payroll", "bank_move"];
+export const BANK_EXTRA_SOURCES = ["vat_payment", "payroll", "bank_move", "wh_sale_in"];   // wh_sale_in = เงินขายของคลังกลางโอนเข้าบัญชีร้าน (DB 73)
 const NAME = { LS: "ร้านลาบ", NS: "ก๋วยเตี๋ยว", FT: "โรงลูกชิ้น", GBS: "ซัน", GBK: "เกด", HOME: "บ้าน" };
 const payerOf = (r) => r.pay_entity || (r.entity === "GBS" ? "FT" : r.entity);
 const N = (v) => Number(v) || 0;

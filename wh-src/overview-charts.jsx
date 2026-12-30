@@ -3,7 +3,7 @@
 //   รายเดือน "ทุกร้าน" เริ่มเดือนที่มียอดครบทุกร้าน (ก่อน ธ.ค. 69 มีแค่ร้านลาบ/โรงลูกชิ้น → รวมแล้วเทียบกันไม่ได้)
 import React, { useEffect, useState } from "react";
 
-const ENTS = [["", "ทุกร้าน"], ["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["NS", "ก๋วยเตี๋ยว"]];
+const ENTS = [["", "ทุกร้าน"], ["LS", "ร้านลาบ"], ["FT", "โรงลูกชิ้น"], ["GBS", "ซัน"], ["GBK", "เกด"], ["NS", "ก๋วยเตี๋ยว"], ["WH", "คลังกลาง"]];
 const M = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const WD = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 const n0 = (v) => Math.round(v).toLocaleString("en-US");
@@ -35,7 +35,7 @@ export function SalesChart({ supabase, date, stamp, errText }) {
   } else {
     const m0 = end.slice(0, 7) + "-01", first = {};
     for (const r of rows || []) if (r.k === "m" && (!first[r.entity] || r.bucket < first[r.entity])) first[r.entity] = r.bucket;
-    const from = ent ? first[ent] : Object.values(first).sort().pop();
+    const from = ent ? first[ent] : Object.entries(first).filter(([e]) => e !== "WH").map(([, v]) => v).sort().pop();   // คลังกลางขายเป็นครั้งคราว ไม่ใช้ตัดสินเดือนเริ่ม
     bars = Array.from({ length: 12 }, (_, i) => addM(m0, i - 11)).filter((m) => from && m >= from)
       .map((m) => ({ key: m, v: sum("m", m), l: M[+m.slice(5, 7) - 1], l2: String(+m.slice(0, 4) + 543).slice(2), part: m === m0 && !isMonthEnd(end) }));
     cur = sum("m", m0); title = range(m0, end);
