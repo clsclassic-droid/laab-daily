@@ -731,3 +731,6 @@ input[type="date"]::-webkit-date-and-time-value,input[type="month"]::-webkit-dat
 .workspace>.metrics.metrics-three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .calendar-nav{display:inline-flex;align-items:center;gap:7px;min-height:44px;margin:0 0 2px;padding:2px 6px 2px 4px;border:0;background:none;color:#172534;text-align:left;white-space:nowrap}
 .calendar-nav small{display:block;font-size:12px;line-height:1.25;color:#58697a}.calendar-nav strong{display:block;font-size:16px;line-height:1.25}.calendar-nav>svg{flex-shrink:0}
+
+/* 30 ธ.ค. 2569: บรรทัด "รวมค่าส่ง" ใต้ยอดขาย */
+.workspace>.metrics .metric-ship{display:block;margin-top:2px;color:#58697a}

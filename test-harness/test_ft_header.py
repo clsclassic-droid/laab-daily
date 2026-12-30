@@ -5,7 +5,7 @@ from common import *
 P = ["เนื้อเล็ก", "เนื้อใหญ่", "หมูเล็ก", "หมูใหญ่"]
 price = {x: 140 for x in P}
 def sale(i, d, c, q): return {"id": i, "kind": "sale", "date": d, "customer": c, "items": [{"product": P[0], "quantity": q}], "total": 140 * q, "paid": 0, "note": "", "priceGroup": "wholesale", "createdOrder": int(i[1:]), "unitPrices": price}
-recs = [sale("s1", "2026-12-23", "กรุงเก่า", 2), sale("s2", "2026-12-23", "โพนพิสัย", 10), sale("s3", "2026-12-22", "กรุงเก่า", 3)]
+recs = [{**sale("s1", "2026-12-23", "กรุงเก่า", 2), "shippingAmount": 100}, {**sale("s9", "2026-11-30", "กรุงเก่า", 1), "shippingAmount": 999}, sale("s2", "2026-12-23", "โพนพิสัย", 10), sale("s3", "2026-12-22", "กรุงเก่า", 3)]
 biz = {"prices": [{"id": "o", "date": "2026-01-01", "retail": price, "wholesale": price}], "customers": {"กรุงเก่า": {"priceGroup": "wholesale"}, "โพนพิสัย": {"priceGroup": "wholesale"}}, "aliases": {}, "payments": [], "stockCounts": [], "productInfo": {}}
 ov = {"stats": {"sales": 2100, "count": 3}, "received": 0, "outstanding": 2100, "balances": {}, "movements": {}, "remaining": {"s1": 280, "s2": 1400, "s3": 420}, "names": ["กรุงเก่า", "โพนพิสัย"], "dates": {"sale": ["2026-12-23", "2026-12-22"], "production": []}}
 MOCK = """(()=>{const J=%s;window.__posts=[];const f=async(u,o)=>{u=String(u);if(o&&o.method==='POST'){const b=JSON.parse(o.body);window.__posts.push(b);return new Response(JSON.stringify({record:b}),{status:200})}
@@ -34,6 +34,7 @@ with sync_playwright() as p:
         check(t + "ไม่มีปุ่มสลับ รายการ/ตาราง", pg.locator(".sale-view-switch").count() == 0 and pg.locator(".sales-matrix").count() == 1)
         ys = [a.bounding_box()["y"] for a in pg.locator(".metrics-three article").all()]
         check(t + "การ์ดยอด 3 ใบแถวเดียว", len(ys) == 3 and max(ys) - min(ys) < 2, ys)
+        ship = pg.locator(".metric-ship"); check(t + "บอกค่าส่งเดือนนี้ เห็นจริง", ship.count() == 1 and ship.is_visible() and ship.inner_text() == "รวมค่าส่ง 100", ship.all_inner_texts())
         check(t + "หน้าไม่ล้นจอ", pg.evaluate("document.documentElement.scrollWidth<=innerWidth"))
         if w == 774: check(t + "แท็บครบทุกร้านไม่ต้องเลื่อน", nav.evaluate("e=>e.scrollWidth<=e.clientWidth+1"), nav.evaluate("e=>[e.scrollWidth,e.clientWidth]"))
         pg.screenshot(path="/tmp/th/ft_header_%d.png" % w)
