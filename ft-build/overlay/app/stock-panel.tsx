@@ -10,7 +10,7 @@ import {Trash2,RotateCcw,Settings2,Check} from 'lucide-react';
 import {toast} from 'sonner';
 import type {Business,SaleLike} from '@/lib/business';
 const fmt=(n:number)=>n.toLocaleString('th-TH',{maximumFractionDigits:3});
-const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'ถุง'):'กก.';
+const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'แกลลอน'):'กก.';
 const productGroup=(p:string)=>p.startsWith('เนื้อ')?'beef':p.startsWith('หมู')?'pork':p.startsWith('น้ำจิ้ม')?'sauce':'noodle';
 const difference=(n:number)=>Math.abs(n)<0.000001?'ตรงกัน':(n<0?'ขาด ':'เกิน ')+fmt(Math.abs(n));
 function StockPanel({products,opening,balances,records,movementSummary,business,today,mutate,busy,onSaved}:{products:string[];opening:Record<string,number>;balances:Record<string,number>;records:SaleLike[];movementSummary?:StockMovements;business:Business;today:string;mutate:(i:unknown)=>Promise<boolean>;busy:boolean;onSaved?:(r:any)=>void}){

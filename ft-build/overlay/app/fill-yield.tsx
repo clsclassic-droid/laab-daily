@@ -28,9 +28,9 @@ export default function FillYield({recordId,items,disabled,onFilled}:{recordId:s
   catch(e){toast.error('บันทึกไม่ได้: '+(e as Error).message);}finally{setBusy(false);}
  }
  return <div className="stick-yield fill-yield"><strong>ได้กี่ขวด</strong>
-  <label><span>น้ำจิ้ม (ขวด30) <small className="muted">(ใช้ {fmt(bags)} ถุง)</small></span>
+  <label><span>น้ำจิ้ม (ขวด30) <small className="muted">(ใช้ {fmt(bags)} แกลลอน)</small></span>
    <input aria-label="ได้กี่ขวด" inputMode="numeric" value={draft} disabled={locked} placeholder="ขวด" onChange={e=>setDraft(e.target.value.replace(/[^0-9]/g,''))}/>
-   <small className="muted">{n>0&&bags>0?fmt(Math.round(n/bags*10)/10)+' ขวด/ถุง':''}</small></label>
+   <small className="muted">{n>0&&bags>0?fmt(Math.round(n/bags*10)/10)+' ขวด/แกลลอน':''}</small></label>
   {(dirty||short>0)&&<button type="button" className="stick-save" disabled={locked} onClick={save}>{busy?'กำลังบันทึก…':dirty?'บันทึกจำนวนขวด':'ตัดขวดเปล่าอีกครั้ง'}</button>}
   {!dirty&&short>0&&<small className="red">ขวดเปล่าในคลังกลางไม่พอ ตัดได้ {fmt(fill.empties)} ขาด {fmt(short)} ขวด — ลงซื้อขวดเปล่าแล้วกดตัดอีกครั้ง</small>}
   <small className="muted">เข้าสต๊อกน้ำจิ้มขวดที่โรงงาน และตัดขวดเปล่าจากคลังกลางให้เอง</small>

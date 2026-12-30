@@ -8,7 +8,7 @@ import {canonical,type Business} from '@/lib/business';
 import {groupSaleDays} from '@/lib/sale-days';
 import type {Entry} from './record-grid';
 const fmt=(n:number)=>n.toLocaleString('th-TH',{maximumFractionDigits:3});
-const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'ถุง'):'กก.';
+const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'แกลลอน'):'กก.';
 const dateText=(d:string)=>new Date(d+'T12:00:00Z').toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'numeric'});
 function HistoryPanel({records,business,month,date,remaining,onEdit,onShowMonth}:{records:Entry[];business:Business;month:string;date:string;remaining:Record<string,number>;onEdit:(r:Entry)=>void;onShowMonth:()=>void}){
 const label=(p:string)=>productName(p,business),unit=(p:string)=>productUnit(p,business);

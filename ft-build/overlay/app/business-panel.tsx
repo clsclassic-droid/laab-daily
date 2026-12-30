@@ -11,7 +11,7 @@ import DashboardDateRange from './dashboard-date-range';
 import type {Entry} from './record-grid';
 import {canonical,customerAccounts,isPurchase,dueDate,pricesAt,saleBreakdown,type Business,type CustomerRule} from '@/lib/business';
 const fmt=(n:number)=>n.toLocaleString('th-TH',{maximumFractionDigits:2});
-const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'ถุง'):'กก.';
+const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'แกลลอน'):'กก.';
 const dateText=(d:string)=>d?new Date(d+'T12:00:00Z').toLocaleDateString('th-TH'):'ไม่ระบุ';
 type Props={products?:string[];active:boolean;tab:string;records:Entry[];business:Business;today:string;mutate:(input:unknown)=>Promise<boolean>;busy:boolean};
 function BusinessPanel({products=[...catalogProducts],active,tab,records,business:b,today,mutate,busy}:Props){

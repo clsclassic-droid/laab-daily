@@ -18,7 +18,7 @@ import {makeDraft,updateDraft,draftRecord,type Entry,type Draft} from '@/lib/rec
 export {makeDraft,updateDraft,draftRecord} from '@/lib/record-draft';
 export type {Item,Entry,Draft} from '@/lib/record-draft';
 const fmt=(n:number)=>n.toLocaleString('th-TH',{maximumFractionDigits:2});
-const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'ถุง'):'กก.';
+const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'แกลลอน'):'กก.';
 function RecordGrid({kind,data,products,month,today,disabled,onSaved,onSelectMonth,active,business,remaining,selectedDate,onShowMonth,onSelectDate}:{onSelectDate?:(d:string)=>void;selectedDate?:string;onShowMonth?:()=>void;business:Business;remaining:Record<string,number>;active:boolean;kind:string;data:Entry[];products:string[];month:string;today:string;disabled:boolean;onSaved:(r:Entry)=>void;onSelectMonth:(m:string)=>void}){
 const label=(p:string)=>productName(p,business),unit=(p:string)=>productUnit(p,business);
 const saveLocks=useRef(new Set<string>());

@@ -23,7 +23,7 @@ import FillYield,{FILL_CUSTOMER} from './fill-yield';
 let mzCanvas:HTMLCanvasElement|null=null;const mzCache=new Map<string,number>();
 function mzTextWidth(t:string,weight:number,size:number){const k=weight+'|'+size+'|'+t,hit=mzCache.get(k);if(hit!==undefined)return hit;if(typeof document==='undefined')return t.length*size*.62;mzCanvas??=document.createElement('canvas');const c=mzCanvas.getContext('2d');if(!c)return t.length*size*.62;c.font=weight+' '+size+'px '+(getComputedStyle(document.body).fontFamily||'Tahoma,Arial,sans-serif');const w=c.measureText(t).width;if(mzCache.size>5000)mzCache.clear();mzCache.set(k,w);return w;}
 const fmt=(n:number)=>n.toLocaleString('th-TH',{maximumFractionDigits:2});
-const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'ถุง'):'กก.';
+const unit=(p:string)=>p.startsWith('น้ำจิ้ม')?(p.includes('ขวด')?'ขวด':'แกลลอน'):'กก.';
 const dateText=(d:string)=>new Date(d+'T12:00:00Z').toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'numeric'});
 export function saleTotal(q:Record<string,string>,rates:Record<string,number>){return Math.round(Object.entries(q).reduce((n,[p,value])=>n+Number(value||0)*(rates[p]||0),0)*100)/100;}
 /* 19 พ.ย. 2569 บอสหนึ่ง: ลูกค้าในเครือพื้นฟ้า · error พื้นส้ม (ช่องชื่อลูกค้าในตาราง) */
