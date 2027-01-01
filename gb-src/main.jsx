@@ -479,10 +479,13 @@ function MovesTab({ day, ent, reload, setMsg }) {
     if (!confirm(g.adj ? `ลบการปรับยอดนับนี้? สต๊อกโรงงานจะกลับไปเป็นยอดก่อนปรับ\n${g.notes.join("\n")}` : bills.length ? `ลบรายการย้ายนี้? บิลที่หน้าโรงลูกชิ้น${fromFt ? " (ลงจากหน้าโรงลูกชิ้น)" : ""} จะถูกยกเลิกด้วย` : "ลบรายการย้ายนี้?")) return;
     try { await removeGroup(g); if (g.adj) await dropCount(g); await reload(); if (g.adj) setMsg("ลบการปรับยอดนับแล้ว"); } catch (e) { setMsg(e.message); }
   };
-  // ลบแถวปรับยอดนับ = ยกเลิกการนับของวันนั้น → ลบยอดนับที่จำไว้ด้วย
+  // ลบแถวปรับยอดนับ = ยกเลิกการนับครั้งนั้น → ลบยอดนับที่จำไว้ด้วย
+  // 1 ม.ค. 2570 (บอสหนึ่ง "แก้เลย"): ถ้าวันนั้นยังมีการนับครั้งอื่นเหลืออยู่ → ยอดที่จำไว้กลับไปเป็นของครั้งที่เหลือ (เดิมค้างเป็นของครั้งที่ลบ)
   async function dropCount(g) {
     for (const id of Object.keys(g.q)) {
-      if (day.moves.some((m) => m.source === "gb-count" && String(m.item_id) === id && !g.ids.includes(m.id))) continue;   // วันนี้ยังมีการนับอีกครั้ง
+      const rest = day.moves.filter((m) => m.source === "gb-count" && String(m.item_id) === id && !g.ids.includes(m.id)).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).pop();
+      const was = rest && /นับจริง (-?[\d.]+)/.exec(rest.note || "");
+      if (was) { chk(await supabase.from("inv_counts").update({ qty: A(was[1]), created_at: rest.created_at }).eq("count_date", day.date).eq("location", "factory").eq("kind", "spot").eq("item_id", id)); continue; }
       chk(await supabase.from("inv_counts").delete().eq("count_date", day.date).eq("location", "factory").eq("kind", "spot").eq("item_id", id));
     }
   }

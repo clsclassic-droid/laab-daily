@@ -13,10 +13,11 @@ MSG = "ปรับยอด error ของวันนับ"
 C7A, C7B, C10, C24 = ("2026-12-07", "2026-12-07T09:40:00+00:00"), ("2026-12-07", "2026-12-07T03:00:00+00:00"), ("2026-12-10", "2026-12-10T09:27:00+00:00"), ("2026-12-24", "2026-12-24T10:42:00+00:00")
 adj = {"id": "a1", "item_id": "s1", "ft_sale_id": None, "kind": "adjust", "qty": 1579, "from_loc": None, "to_loc": "factory", "move_date": "2026-12-07", "source": "gb-count"}
 with sync_playwright() as p:
-    for name, counts, want in [("นับวันเดียวกัน หลังลงบิล", (C24, C10, C7A), "7 ธ.ค."), ("นับวันเดียวกัน ก่อนลงบิล", (C10, C7B), "10 ธ.ค."), ("นับก่อนลงบิลอย่างเดียว", (C7B,), None), ("ยังไม่เคยนับ", (), None)]:
+    for name, counts, want in [("นับวันเดียวกันและวันหลัง", (C24, C10, C7A), "10 ธ.ค."), ("นับวันเดียวกัน ก่อนลงบิล", (C10, C7B), "10 ธ.ค."), ("นับวันเดียวกันอย่างเดียว ก่อนบิล", (C7B,), None), ("นับวันเดียวกันอย่างเดียว หลังบิล", (C7A,), None), ("ยังไม่เคยนับ", (), None)]:
         b, pg, errs = open_page(p, seed([adj], counts), {}, "/test-harness/stick.html?id=Lb1&d=2026-12-07", "/tmp/th/stick.js", "**/stick.js*")
         pg.wait_for_selector(".stick-yield input"); t = pg.locator(".stick-yield").inner_text()
         check(name + ": ข้อความ", (MSG in t and "เมื่อ " + want in t) if want else MSG not in t, t)
+        check(name + ": บอกว่าสต๊อกเปลี่ยนตาม เฉพาะนับวันเดียวกันอย่างเดียว", ("สต๊อกจะเปลี่ยนตาม" in t) == ("อย่างเดียว" in name), t)
         put(pg, "300"); put(pg, "580"); m = [x for x in mv(pg) if x["id"] != "a1"]
         check(name + ": แก้ 300→580 เหลือแถวไม้แถวเดียว", len(m) == 1 and m[0]["qty"] == 580 and m[0]["source"] == "ft-skewer" and m[0]["move_date"] == "2026-12-07", m)
         put(pg, ""); check(name + ": ลบเลข แถว error ไม่ถูกหน้าเว็บลบ", [x["id"] for x in mv(pg)] == ["a1"], mv(pg))

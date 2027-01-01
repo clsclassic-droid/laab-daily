@@ -39,5 +39,14 @@ with sync_playwright() as p:
     check("ลบเนื้อ → กลับเป็น 550 หมูไม่เปลี่ยน", adj.count() == 1 and stock() == ["550", "464"], (adj.count(), stock()))
     check("ยอดนับที่จำไว้ของเนื้อหาย ของหมูอยู่", [c["id"] for c in pg.evaluate("window.__db.inv_counts")] == ["c2"])
     check("ไม่มี error", not [e for e in errs if "ERR_FAILED" not in e], errs[:2]); b.close()
+# 1 ม.ค. 2570: นับ 2 ครั้งในวันเดียว ลบครั้งหลัง → ยอดที่จำไว้กลับเป็นครั้งแรก
+seed2 = dict(seed, inv_moves=[seed["inv_moves"][0], mv("a1", "s1", 749, "factory", None, "adjust", "gb-count", "05:23:00", "นับจริง 0 (ระบบ 749)"), mv("a3", "s1", 210, None, "factory", "adjust", "gb-count", "11:59:00", "นับจริง 210 (ระบบ 0)")],
+             inv_counts=[{"id": "c1", "count_date": D, "location": "factory", "kind": "spot", "item_id": "s1", "qty": 210, "created_at": D + "T11:59:00+00:00"}])
+with sync_playwright() as p:
+    b, pg, errs = open_page(p, seed2, {}, "/gb/index.html?d=" + D + "&ent=GBS", "/tmp/th/gb.js", "**/gb/app.js*")
+    pg.wait_for_selector("text=ปรับยอดนับ"); pg.wait_for_timeout(400)
+    pg.locator("tr.adj", has_text="นับจริง 210").get_by_role("button", name="ลบ").click(); pg.wait_for_timeout(700)
+    c = pg.evaluate("window.__db.inv_counts"); check("ลบการนับครั้งหลัง → จำยอดครั้งแรก 0 เวลา 05:23", len(c) == 1 and c[0]["qty"] == 0 and "T05:23" in c[0]["created_at"], c)
+    check("เหลือแถวปรับยอดครั้งแรก", [m["id"] for m in pg.evaluate("window.__db.inv_moves") if m["source"] == "gb-count"] == ["a1"]); b.close()
 print("ไม่ผ่าน:" if fails else "ผ่านทั้งหมด", fails or "")
 raise SystemExit(1 if fails else 0)
